@@ -60,6 +60,25 @@ def download() -> None:
     RAW_DOGAMI.write_bytes(r.content)
 
 
+def extract_washington() -> bool:
+    """Unpack only the vector geodatabase from the Washington bulk download, if it is present."""
+    if WA_GDB.exists() or not WA_ZIP.exists():
+        return WA_GDB.exists()
+    import zipfile
+    target = WA_GDB.parent
+    target.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(WA_ZIP) as z:
+        for name in z.namelist():
+            if "WGS_TSUNAMI_HAZARD.gdb/" in name and not name.endswith("/"):
+                rel = name[name.index("WGS_TSUNAMI_HAZARD.gdb/"):]
+                out = (target / rel).resolve()
+                if target.resolve() not in out.parents:
+                    raise ValueError(f"unexpected path in archive: {name}")
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(z.read(name))
+    return WA_GDB.exists()
+
+
 def _oregon():
     if not RAW_DOGAMI.exists():
         return [], []
@@ -194,4 +213,5 @@ if __name__ == "__main__":
     a = ap.parse_args()
     if a.download or not RAW_DOGAMI.exists():
         download()
+    extract_washington()
     print(build())

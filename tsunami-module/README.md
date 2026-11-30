@@ -13,7 +13,10 @@ tool.
 ## What it shows
 
 - The official alert status from the National Tsunami Warning Center, first and
-  always visible, with its message number, issue time and "data as of".
+  always visible, with its message number, issue time and "data as of". When
+  the newest official message is about a different earthquake (an aftershock,
+  for example), the page says so and also shows the last official message for
+  the earthquake being modelled.
 - The earthquake: epicentre, magnitude, origin time, and the candidate rupture.
 - When a wave could reach each Tribal location if a tsunami was generated, as a
   time with a range, plus the advancing wavefront on a map with a time slider.
@@ -21,6 +24,7 @@ tool.
   with the method named, mapped to a band that mirrors the official levels.
 - Tide gauge and DART buoy readings where they are available, with each source
   marked ok, stale or unavailable.
+- Official tsunami hazard zones for Oregon and Washington as scenario context.
 - A side-by-side comparison whenever the model and the official status differ.
 
 ## Rules the module follows
@@ -38,35 +42,55 @@ tool.
    shown as not reported. The clock is never used in place of a record time.
 4. **Public data only.**
 5. **Nothing is sent.** The module makes maps, tables and files. A person
-   reviews them and decides what to send.
+   reviews them and decides what to send. The "my location" button on the map
+   uses the browser's location only inside the page; it is not sent anywhere.
 
 ## Set up (once)
 
 Commands are for PowerShell 7 on Windows, run from this folder. You need
-Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). Node 20 or newer is
+needed only to run the map's tests.
 
 ```powershell
 uv venv --python 3.11 .venv
-uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
+uv pip install --python .venv\Scripts\python.exe -e ".[dev,hazard]"
 ```
 
 What it does: makes a private Python environment in `.venv` and installs the
-module and its libraries into it. Nothing is installed system-wide.
+module and its libraries into it. Nothing is installed system-wide. The
+`hazard` extra adds the two libraries that read Washington's hazard-zone
+geodatabase; leave it out if you do not need that layer.
 Expected output: a list of installed packages ending with `atni-shield-tsunami`.
 
 ```powershell
 .venv\Scripts\python.exe -m tsunami.cli build-data
 ```
 
-What it does: downloads the public inputs into `data\cache` (about 45 MB:
-ETOPO 2022 bathymetry subsets and Natural Earth land), builds the two
-bathymetry grids, builds the Tribal location layer from the US Census
-TIGER/Line AIANNH file, and writes `data\cache\MANIFEST.json` with the source,
-retrieval time, checksum and license of every file.
+What it does: downloads the public inputs into `data\cache` (about 65 MB:
+ETOPO 2022 bathymetry subsets, Natural Earth land, Oregon's tsunami evacuation
+zones), builds the two bathymetry grids and the shaded basemap images, builds
+the Tribal location layer, builds the hazard-zone layer, and writes
+`data\cache\MANIFEST.json` with the source, retrieval time, checksum, licence
+and data tier of every file.
 Expected output: a `have` or `fetch` line per download, `grid A`, `grid B`,
-`sites -> 146 coastal features`, and `manifest -> ...`. Takes about a minute.
-The AIANNH file is read from `H:\raw-data\census-tiger\TIGER2024-AIANNH`; set
-the environment variable `TSUNAMI_AIANNH_ZIP` to point somewhere else.
+`sites -> 217 coastal features`, `basemap -> 3 shaded depth images`,
+`hazard zones -> ...`, and `manifest -> ...`. Takes one to two minutes.
+
+Inputs read in place, never copied (set the environment variable to point
+elsewhere):
+
+| Input | Default location | Variable |
+| --- | --- | --- |
+| US Census TIGER/Line 2024 AIANNH | `H:\raw-data\census-tiger\TIGER2024-AIANNH\tl_2024_us_aiannh.zip` | `TSUNAMI_AIANNH_ZIP` |
+| US Census 2024 county boundaries | `H:\raw-data\census-cartographic\GENZ2024\cb_2024_us_county_500k.zip` | `TSUNAMI_COUNTY_ZIP` |
+| ATNI Cascadia Nation registry (BC First Nations) | `<ATNI_TRIBAL_DATA>\cascadia-registry` | `TSUNAMI_CASCADIA_REGISTRY` |
+
+Optional, Washington hazard zones: the Washington Geological Survey's map
+service needs a token, so the layer comes from its public bulk download
+(about 2.2 GB). To add it, save
+`https://fortress.wa.gov/dnr/geologydata/publications/data_download/ger_portal_tsunami_hazard.zip`
+as `data\cache\hazard\ger_portal_tsunami_hazard.zip` and run `build-data`
+again; it unpacks only the vector geodatabase it needs.
 
 ## Run it
 
@@ -79,11 +103,13 @@ the environment variable `TSUNAMI_AIANNH_ZIP` to point somewhere else.
 What it does: starts a local server on this computer only (127.0.0.1), fetches
 the current official bulletin, looks for an open tsunami-capable earthquake,
 runs the model for it, and keeps polling: bulletins every 60 seconds, tide
-gauges every 120 seconds.
-Expected output: `starting in live mode`, then `map: http://127.0.0.1:8787/`.
-Open that address in a browser. The first model run takes about 15 seconds.
-Stop with Ctrl+C. To follow one earthquake, add `--event-id us6000uee5` (the
-USGS event id).
+gauges every 120 seconds, the earthquake record every 5 minutes. When the
+earthquake record changes, the model runs again.
+Expected output: `starting in live mode ...`, then `map: http://127.0.0.1:8787/`.
+Open that address in a browser. The official status shows at once; arrival
+times and the wavefront appear about 30 seconds later, when the first model run
+finishes. Stop with Ctrl+C. To follow one earthquake, add
+`--event-id us6000uee5` (the USGS event id).
 
 ### 2. Replay a recorded event with no network
 
@@ -91,9 +117,10 @@ USGS event id).
 .venv\Scripts\python.exe -m tsunami.cli replay
 ```
 
-What it does: runs the whole pipeline (earthquake record, official bulletin,
-gauges, travel time, impact estimate, map) from the files in `fixtures\` for
-the 2026-11-30 Rat Islands M7.4 earthquake. It touches no network.
+What it does: runs the whole pipeline (earthquake record, official bulletins,
+gauges, travel time, impact estimate, map) from the files in
+`fixtures\replay\2026-11-30_rat_islands\` for the 2026-11-30 Rat Islands M7.4
+earthquake. It touches no network.
 Expected output: the travel-time validation table, then
 `map: http://127.0.0.1:8787/`. The page shows a `REPLAY` banner. Add
 `--no-serve` to write the outputs and exit without starting the map.
@@ -117,22 +144,33 @@ writes the files; a person reviews and sends them.
 
 What it does: runs only the travel-time model for the recorded event and
 writes `out\eta_sites.csv`, `out\eta_sites.geojson` and
-`out\isochrones.geojson`. Expected output: about ten seconds of progress, then
+`out\isochrones.geojson`. Expected output: about 30 seconds of progress, then
 the validation table against the official NTWC arrival times.
+
+```powershell
+.venv\Scripts\python.exe -m tsunami.cli export-static --dir web\fixtures
+```
+
+What it does: writes every API payload from the recorded event as a JSON file,
+so the map can be opened without the server:
+`http://127.0.0.1:8765/index.html?api=./fixtures&static=1` after
+`.venv\Scripts\python.exe -m http.server 8765 --bind 127.0.0.1 --directory web`.
+Expected output: nine file paths.
 
 ```powershell
 .venv\Scripts\python.exe -m pytest
 ```
 
-What it does: runs the Python tests. Expected output: a row of dots and
-`N passed`.
+What it does: runs the Python tests (physics, ingest, precedence rule). Uses
+recorded data only. Expected output: a row of dots and `N passed`.
 
 ```powershell
-node --test tests\web
+node --test "tests/web/*.test.mjs"
 ```
 
-What it does: runs the map's logic tests with Node's built-in test runner.
-Expected output: `# pass N` and `# fail 0`.
+What it does: runs the map's logic tests with Node's built-in test runner. The
+quoted pattern is needed; `node --test tests\web` does not find the files.
+Expected output: `pass N` and `fail 0`.
 
 ## Outputs
 
@@ -148,47 +186,62 @@ Expected output: `# pass N` and `# fail 0`.
 
 ## How the numbers are made
 
-**Arrival time.** A tsunami in deep water travels at the long-wave speed,
-the square root of gravity times depth. The module finds the shortest travel
-time from the rupture to every wet cell with Dijkstra's algorithm over a
+**Arrival time.** A tsunami in deep water travels at the long-wave speed, the
+square root of gravity times depth. The module finds the shortest travel time
+from the rupture to every wet cell with Dijkstra's algorithm over a
 16-neighbour grid graph. Two grids are used: the North Pacific basin at 2
-arc-minutes and a Pacific Northwest nest at 15 arc-seconds, both from NOAA
-ETOPO 2022. The source is a rupture patch whose length comes from Wells and
-Coppersmith (1994); when the earthquake's fault plane is not yet known, both
-candidate planes are used, which can only make the modelled arrival earlier.
+arc-minutes, and a nest from northern California to Haida Gwaii at 15
+arc-seconds, both from NOAA ETOPO 2022. The source is a rupture patch whose
+length comes from Wells and Coppersmith (1994); when the earthquake's fault
+plane is not yet known, both candidate planes are used, which can only make the
+modelled arrival earlier.
 
 For the 2026-11-30 event the model was checked against the official NTWC
 arrival-time table (67 places, no tuning per place):
 
 | Group | Places | Median error | Largest error |
 | --- | --- | --- | --- |
-| Outer coast and Alaska | 53 | 4.7 min | 75.7 min |
+| Outer coast and Alaska | 53 | 4.7 min | 72.8 min |
 | Salish Sea and Puget Sound | 14 | 5.0 min | 41.1 min |
 
 The large misses are places the grids cannot resolve: British Columbia inlets,
 and Oak Harbor and La Conner, which sit behind Deception Pass and the Swinomish
 Channel. Each arrival time is shown with a range: the larger of 10 minutes or 5
 percent of the travel time on the open coast, and the larger of 20 minutes or 8
-percent in sheltered inland water.
+percent in sheltered inland water. 91 percent of the official times fall inside
+these ranges.
 
-**Wave size.** See `out\impact_estimate.json` for the methods, their sources
-and every assumption. Two independent methods are run and the envelope is
-reported as low, central and high, at least a factor of 3 either side of
-central. A location's band is set by the high end of its range. The estimate
-is coarse by design and is always shown beside the official status, never in
-place of it.
+**Wave size.** Two independent methods are run and the envelope is reported as
+low, central and high, at least a factor of 3 either side of central:
+
+- Method E, empirical: Abe's relation between magnitude, distance and coastal
+  tsunami height.
+- Method P, physical: seafloor movement from an Okada (1985) elastic
+  dislocation for each candidate fault plane, spread with distance, corrected
+  for direction relative to the fault and for dispersion, and carried to the
+  shore with Green's law.
+
+A location's band uses the official thresholds (advisory from 0.3 m, warning
+from 1.0 m, NWS Instruction 10-701) and is set by the high end of its range.
+Method P has not been validated against past events and is expected to run
+high far from the source, so its high end is deliberately wide. Every
+assumption is listed in `out\impact_estimate.json`. The estimate is always
+shown beside the official status, never in place of it.
 
 ## Limits
 
-- British Columbia First Nations are not in the location layer yet. No
-  locations are invented; the layer waits for a public source supplied by ATNI.
-- Location names and area types are the US Census Bureau's (TIGER/Line 2024
-  AIANNH). A boundary here is a statistical representation, not a statement of
-  jurisdiction.
-- Official hazard zones are loaded for Oregon only (DOGAMI distant-tsunami
-  evacuation zone). They are context, not the expected inundation for an event.
+- Locations: US Tribal areas from the US Census Bureau (names and area types
+  are the Census Bureau's); British Columbia First Nations from Indigenous
+  Services Canada locations and Natural Resources Canada reserve lands. A
+  boundary here is a representation, not a statement of jurisdiction.
+- For a US area the arrival time is the earliest point along its shoreline. For
+  a BC First Nation it is the community location, or the nearest coastal
+  reserve land when the community location is inland.
+- Official hazard zones are loaded for Oregon and Washington, distant (Alaska)
+  scenarios only. They are context, not the expected inundation for an event.
 - Narrow channels and harbours below the grid resolution are not resolved.
 - Sheltered-water wave sizes are poorly constrained by these methods.
+- DART buoy positions are not shown yet.
 
 ## Embedding
 
@@ -196,12 +249,14 @@ place of it.
 <div id="tsunami"></div>
 <script type="module">
   import { mount } from "./web/embed.js";
-  mount(document.getElementById("tsunami"), { apiBase: "/api", region: "WA" });
+  const view = mount(document.getElementById("tsunami"), { apiBase: "/api", region: "WA" });
+  // view.destroy() removes it again
 </script>
 ```
 
 `web/iframe.html` is a ready-made page for an iframe. The map library
-(MapLibre GL JS) is vendored in `web/vendor`; nothing is loaded from a CDN.
+(MapLibre GL JS 6.14.0, BSD-3-Clause) is vendored in `web/vendor`; nothing is
+loaded from a CDN.
 
 ## Layout
 
@@ -210,14 +265,20 @@ place of it.
     src/tsunami/physics/      travel time, rupture, amplitude, impact
     src/tsunami/pipeline/     model runs, static maps, snapshot
     src/tsunami/api/          precedence rule, payloads, local server
-    web/                      map UI and embed wrapper
+    web/                      map page and embed wrapper
 
 ## Data sources
 
-NOAA / NWS National Tsunami Warning Center; U.S. Geological Survey earthquake
-catalog; NOAA CO-OPS tide gauges; NOAA NDBC DART buoys; NOAA NCEI ETOPO 2022
-(DOI 10.25921/fd45-gt74); Natural Earth; U.S. Census Bureau TIGER/Line 2024
-AIANNH; Oregon DOGAMI Open-File Report O-13-19.
+NOAA / NWS National Tsunami Warning Center; National Weather Service API;
+U.S. Geological Survey earthquake catalog; NOAA CO-OPS tide gauges; NOAA NDBC
+DART buoys; NOAA NCEI ETOPO 2022 (DOI 10.25921/fd45-gt74); Natural Earth;
+U.S. Census Bureau TIGER/Line 2024 AIANNH and 2024 county boundaries;
+Indigenous Services Canada and Natural Resources Canada through the ATNI
+Cascadia Nation registry (contains information licensed under the Open
+Government Licence - Canada); Province of British Columbia, Emergency
+Management and Climate Readiness response regions (Open Government Licence -
+British Columbia); Oregon DOGAMI Open-File Report O-13-19; Washington
+Geological Survey Digital Data Series 22.
 
 ## License
 

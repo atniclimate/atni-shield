@@ -144,6 +144,16 @@ def main(argv=None) -> int:
         meta = sites.build_sites()
         print(f"sites  -> {meta['feature_count']} coastal features "
               f"(of {meta['features_in_region_before_coastal_filter']} in the region)")
+    from . import basemap, hazard
+    if args.grids or everything or not (paths.BASEMAP / "basemap.json").exists():
+        print("basemap ->", len(basemap.build()["bathymetry"]), "shaded depth images")
+    try:
+        if not hazard.RAW_DOGAMI.exists():
+            hazard.download()
+        hazard.extract_washington()
+        print("hazard zones ->", hazard.build())
+    except Exception as exc:   # context layer only: the module works without it
+        print(f"hazard zones skipped: {exc}")
     m = write_manifest()
     print(f"manifest -> {paths.MANIFEST} ({len(m['entries'])} entries)")
     return 0
