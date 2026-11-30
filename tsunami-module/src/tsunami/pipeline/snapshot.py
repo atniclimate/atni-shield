@@ -38,7 +38,7 @@ SOURCES_FOOTER = [
                               "context only, not the expected inundation for this event."),
 ]
 
-CSV_COLUMNS = ["site_id", "name", "name_full", "area_type", "state", "official_level", "official_basis",
+CSV_COLUMNS = ["site_id", "name", "name_full", "area_type", "state", "admin_area", "official_level", "official_basis",
                "eta_utc", "eta_earliest_utc", "eta_latest_utc", "eta_local", "eta_minutes",
                "eta_uncertainty_minutes", "model_band", "amplitude_low_m", "amplitude_central_m",
                "amplitude_high_m", "amplitude_methods", "relation", "water_class", "eta_note", "model_notes",

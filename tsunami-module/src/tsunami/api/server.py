@@ -270,6 +270,14 @@ def create_app(hub: Hub):
     from fastapi.staticfiles import StaticFiles
 
     app = FastAPI(title="ATNI-SHIELD tsunami module", docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def revalidate(request, call_next):
+        # Page files change between versions; a browser must check before reusing a copy,
+        # so nobody watching an event keeps running yesterday's page code.
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
     static_cache: dict[str, dict] = {}
     headers = {"Cache-Control": "no-store"}
 

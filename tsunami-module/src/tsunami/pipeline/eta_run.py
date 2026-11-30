@@ -209,7 +209,7 @@ def site_etas(sol: dict, event: dict) -> list[dict]:
     return rows
 
 
-CSV_COLUMNS = ["site_id", "name", "name_full", "area_type", "state", "water_class",
+CSV_COLUMNS = ["site_id", "name", "name_full", "area_type", "state", "admin_area", "water_class",
                "eta_utc", "eta_earliest_utc", "eta_latest_utc", "eta_local",
                "eta_minutes", "eta_uncertainty_minutes", "eta_scope", "eta_note",
                "shore_lat", "shore_lon", "grid", "wet_cell_distance_m", "wet_cell_far", "country", "time_zone",

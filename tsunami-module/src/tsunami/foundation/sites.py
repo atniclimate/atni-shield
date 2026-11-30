@@ -186,13 +186,14 @@ def _area(site_id: str, name: str, name_full: str, geom) -> dict:
 
 
 def _state_lookup(county_zip: Path):
+    """Point to (state code, county-equivalent name) from the Census county boundaries."""
     r = shapefile.Reader(str(county_zip))
     geoms, codes = [], []
     for sr in r.iterShapeRecords():
         st = sr.record["STUSPS"]
         if st in STATES:
             geoms.append(shape(sr.shape.__geo_interface__))
-            codes.append(st)
+            codes.append((st, sr.record["NAMELSAD"]))
     tree = shapely.STRtree(geoms)
 
     def lookup(lon: float, lat: float):
@@ -203,7 +204,28 @@ def _state_lookup(county_zip: Path):
         k = tree.nearest(pt)
         if k is not None and geoms[int(k)].distance(pt) < 0.5:
             return codes[int(k)]
-        return None
+        return (None, None)
+
+    return lookup
+
+
+def _bc_region_lookup(registry_dir: Path):
+    """Point to BC Emergency Management and Climate Readiness response region name, or None."""
+    path = registry_dir / "geo" / "bc-regions.json"
+    if not path.exists():
+        return lambda lon, lat: None
+    fc = json.loads(path.read_text(encoding="utf-8"))
+    geoms = [shape(f["geometry"]) for f in fc["features"]]
+    names = [f["properties"].get("name") for f in fc["features"]]
+    tree = shapely.STRtree(geoms)
+
+    def lookup(lon: float, lat: float):
+        pt = shapely.Point(lon, lat)
+        hits = tree.query(pt, predicate="intersects")
+        if len(hits):
+            return names[int(hits[0])]
+        k = tree.nearest(pt)
+        return names[int(k)] if k is not None and geoms[int(k)].distance(pt) < 0.5 else None
 
     return lookup
 
@@ -225,7 +247,7 @@ def _us_sites(placer: _Placer, aiannh_zip: Path, county_zip: Path):
         if placed is None:
             continue
         site_id = "aiannh-" + rec["GEOID"]
-        state = state_of(lon0, lat0)
+        state, county = state_of(lon0, lat0)
         cands[site_id] = placed[6]
         feats.append(_feature(site_id, placed, {
             "name": rec["NAME"], "name_full": rec["NAMELSAD"],
@@ -233,6 +255,7 @@ def _us_sites(placer: _Placer, aiannh_zip: Path, county_zip: Path):
             "census_mtfcc": rec["MTFCC"],
             "recognition": {"F": "federal", "S": "state"}.get(rec["AIANNHR"]),
             "state": state, "country": "US", "time_zone": STATE_ZONE.get(state or ""),
+            "admin_area": county, "admin_area_type": "county or equivalent (US Census)",
             "eta_scope": SCOPE_AREA, "source": SOURCE["name"]}))
         areas.append(_area(site_id, rec["NAME"], rec["NAMELSAD"], geom))
     return feats, areas, cands, n_region
@@ -244,6 +267,7 @@ def _bc_sites(placer: _Placer, registry_dir: Path):
     if not index_path.exists():
         return [], [], {}, 0, f"registry not found at {registry_dir}"
     index = json.loads(index_path.read_text(encoding="utf-8"))
+    region_of = _bc_region_lookup(registry_dir)
     feats, areas, cands, n_region = [], [], {}, 0
     for n in index["nations"]:
         if n.get("kind") != "first-nation" or "BC" not in (n.get("jurisdictions") or []):
@@ -281,6 +305,8 @@ def _bc_sites(placer: _Placer, registry_dir: Path):
                           else "First Nation location point (Indigenous Services Canada)"),
             "census_mtfcc": None, "recognition": None,
             "state": "BC", "country": "CA", "time_zone": n.get("tz") or STATE_ZONE["BC"],
+            "admin_area": region_of(*(extra[0] if extra else (placed[0], placed[1]))),
+            "admin_area_type": "emergency response region (BC Emergency Management and Climate Readiness)",
             "eta_scope": scope, "source": SOURCE_BC["name"]}))
         if geom is not None:
             areas.append(_area(site_id, name, name, geom))
