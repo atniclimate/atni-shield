@@ -184,6 +184,39 @@ Expected output: `pass N` and `fail 0`.
 | `out\eta_map_pnw.png`, `out\eta_map_basin.png` | Static maps |
 | `out\snapshot_*.html` | The one-file shareable snapshot |
 
+## How the public page stays current
+
+The public copy at https://atniclimate.github.io/atni-shield/tsunami/ is
+rebuilt about every 10 minutes, and sooner when an official feed changes. No
+personal computer is involved.
+
+1. A small Cloudflare Worker (`ops/cloudflare/tsunami-watch.js`) looks at the
+   official feeds once a minute: NTWC bulletins, NWS tsunami and coastal
+   alerts, Environment Canada alerts for British Columbia, and USGS large
+   earthquakes. When one changed, or 10 minutes have passed, it starts the
+   GitHub workflow. Its status page says when it last did so and why:
+   https://atni-shield-tsunami-watch.atniclimate.workers.dev/status
+2. The workflow (`.github/workflows/tsunami-pages.yml`) fetches every source
+   fresh, runs the model, checks the result and deploys the static site:
+
+        python -m tsunami.pipeline.publish --out _site --event-id <id or empty>
+
+   It writes the whole site into `_site` and prints a short summary (data-as-of
+   time, official level, source status). It stops without publishing when a
+   check fails: a site not stamped T0, a missing payload, or an open
+   earthquake the model could not run. The last good copy then stays up.
+3. The page says "Updated about every 10 min - data as of ..." and, while
+   open, re-reads its own data folder every 2 minutes. If no rebuild has
+   happened for 30 minutes it says "May be out of date".
+
+The built model inputs (grids, site layer, basemap, hazard zones: public T0
+data, about 18 MB) are not in the repository. The workflow gets them from the
+Worker's private store and proves who it is with the signed identity token
+GitHub gives each run. The repository variable `TSUNAMI_EVENT_ID` pins one
+USGS event; leave it empty to follow the newest open earthquake. The Worker
+needs one secret, `GITHUB_TOKEN`: a fine-grained token with "Actions: write"
+on this repository only.
+
 ## How the numbers are made
 
 **Arrival time.** A tsunami in deep water travels at the long-wave speed, the
@@ -269,8 +302,10 @@ loaded from a CDN.
 
 ## Data sources
 
-NOAA / NWS National Tsunami Warning Center; National Weather Service API;
-U.S. Geological Survey earthquake catalog; NOAA CO-OPS tide gauges; NOAA NDBC
+NOAA / NWS National Tsunami Warning Center; National Weather Service API
+(tsunami and coastal alerts); Environment and Climate Change Canada weather
+alerts for British Columbia (contains information licensed under the Open
+Government Licence - Canada); U.S. Geological Survey earthquake catalog; NOAA CO-OPS tide gauges; NOAA NDBC
 DART buoys; NOAA NCEI ETOPO 2022 (DOI 10.25921/fd45-gt74); Natural Earth;
 U.S. Census Bureau TIGER/Line 2024 AIANNH and 2024 county boundaries;
 Indigenous Services Canada and Natural Resources Canada through the ATNI
