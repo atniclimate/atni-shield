@@ -896,7 +896,7 @@ export function mount(element, options) {
     coastalChip.classList.toggle("tsu-chip-coastal-warning", !!(coastal.top && coastal.top.kind === "warning"));
     if (coastal.show) {
       setKids(coastalChip, coastal.chip);
-      coastalChip.setAttribute("aria-label", coastal.chip + ". Official NWS coastal alert, separate from the tsunami status. Show details.");
+      coastalChip.setAttribute("aria-label", coastal.chip + ". Official coastal alert, separate from the tsunami status. Show details.");
     }
     const ctx = contextChipView(state);
     ctxChip.hidden = !ctx.show;
@@ -920,21 +920,23 @@ export function mount(element, options) {
     liveChip.setAttribute("aria-expanded", open && kind === "live" ? "true" : "false");
     coastalChip.setAttribute("aria-expanded", open && kind === "coastal" ? "true" : "false");
     elChipPanel.hidden = !open;
-    elChipPanel.setAttribute("aria-label", kind === "coastal" ? "Official NWS coastal alerts" : "About this copy");
+    elChipPanel.setAttribute("aria-label", kind === "coastal" ? "Official coastal alerts" : "About this copy");
     if (!open) { setKids(elChipPanel); return; }
     if (kind === "coastal") {
       const fetched = state && state.coastal_alerts && state.coastal_alerts.retrieved_at ? " Fetched " + fmtUtc(state.coastal_alerts.retrieved_at) + "." : "";
       keepFocus(elChipPanel, () => setKids(elChipPanel,
-        panelHead("Coastal alerts (NWS)", () => setChipOpen(false, true), "chip-close"),
-        h("p", { class: "tsu-coastal-note" }, "Official National Weather Service alerts for coastal flooding, high surf and storm surge. " +
+        panelHead("Coastal alerts", () => setChipOpen(false, true), "chip-close"),
+        h("p", { class: "tsu-coastal-note" }, "Official alerts from the US National Weather Service and Environment Canada for coastal flooding, high surf and storm surge. " +
           "They are separate from the tsunami status and do not change it."),
         h("ul", { class: "tsu-coastal-list" }, coastal.items.map((a) => h("li", { class: "tsu-coastal-item tsu-coastal-" + a.kind },
           h("p", { class: "tsu-coastal-event" }, a.event, " ", h("span", { class: "tsu-coastal-until" }, a.until)),
+          h("p", { class: "tsu-coastal-issuer" }, a.issuer + (a.region ? ", " + a.region : "")),
           h("p", { class: "tsu-coastal-area" }, a.area),
           a.headline ? h("p", { class: "tsu-coastal-headline" }, a.headline) : null,
           a.instruction ? h("p", { class: "tsu-coastal-instr" }, a.instruction) : null,
-          a.url ? h("p", null, link(a.url, "Full NWS alert text")) : null))),
-        h("p", null, "Check ", link("https://www.weather.gov", "weather.gov"), " for the latest." + fetched)));
+          a.url ? h("p", null, link(a.url, "Full alert text (" + a.issuer + ")")) : null))),
+        coastal.problems.map((t) => h("p", { class: "tsu-card-err" }, t)),
+        h("p", null, "Check ", link("https://www.weather.gov", "weather.gov"), " and ", link("https://weather.gc.ca/warnings/index_e.html?prov=bc", "weather.gc.ca"), " for the latest." + fetched)));
       return;
     }
     keepFocus(elChipPanel, () => setKids(elChipPanel,
@@ -1638,7 +1640,7 @@ export function mount(element, options) {
         p.inconsistency ? h("p", { class: "tsu-row-warn" }, p.inconsistency) : null,
         official, eta, model,
         coastalForSite(S.data.state || null, site).map((a) => h("p", { class: "tsu-sheet-row tsu-sheet-coastal tsu-coastal-" + a.kind },
-          h("span", { class: "tsu-k" }, "NWS "), h("strong", null, a.event), " here, " + a.until + ". ",
+          h("span", { class: "tsu-k" }, a.issuer + " "), h("strong", null, a.event), " for this area, " + a.until + ". ",
           h("button", { type: "button", class: "wave-btn tsu-btn-inline", "data-fk": "sheet-coastal", onclick: () => setChipOpen(true, false, "coastal") }, "Details"))),
         h("p", { class: "tsu-sheet-hazard" }, p.hazard),
         more);

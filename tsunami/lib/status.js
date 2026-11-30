@@ -467,6 +467,8 @@ export function eventView(state) {
 export const ATTRIBUTIONS = [
   "USGS Earthquake Hazards Program (earthquake record)",
   "NOAA National Tsunami Warning Center (official bulletins)",
+  "NOAA National Weather Service (tsunami and coastal alerts)",
+  "Environment and Climate Change Canada (weather alerts for British Columbia; contains information licensed under the Open Government Licence - Canada)",
   "NOAA CO-OPS (tide gauges)",
   "NOAA National Data Buoy Center (DART buoys)",
   "NOAA NCEI ETOPO 2022 (bathymetry)",
