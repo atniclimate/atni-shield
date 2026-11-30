@@ -4,7 +4,8 @@ name: Tsunami page
 #
 # Started by the Cloudflare watcher (tsunami-module/ops/cloudflare/tsunami-watch.js)
 # when an official feed changes, and at least every 10 minutes. The schedule
-# below is only a backup clock for when the watcher cannot start a run.
+# below is only a backup clock for when the watcher cannot start a run: a
+# scheduled run does nothing when a build succeeded in the last 8 minutes.
 #
 # Each run fetches every source fresh (NTWC, NWS, Environment Canada, USGS,
 # gauges), runs the model for the open earthquake, checks the result, and
@@ -22,7 +23,7 @@ on:
         required: false
         default: manual
   schedule:
-    - cron: "7,37 * * * *"
+    - cron: "3-59/10 * * * *"
   push:
     branches: [main]
     paths:
@@ -35,6 +36,7 @@ run-name: "Tsunami page: ${{ inputs.reason || github.event_name }}"
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -51,7 +53,33 @@ env:
   INPUTS_AUDIENCE: atni-shield-tsunami-inputs
 
 jobs:
+  # The backup clock steps aside when the watcher (or a push) built recently.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      skip: ${{ steps.recent.outputs.skip }}
+    steps:
+      - name: Recent build?
+        id: recent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          skip=false
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow tsunami-pages.yml --status success \
+              --limit 1 --json updatedAt --jq '.[0].updatedAt // empty' || true)
+            if [ -n "$last" ]; then
+              age=$(( $(date -u +%s) - $(date -u -d "$last" +%s) ))
+              echo "last successful build finished $age s ago ($last)"
+              if [ "$age" -lt 480 ]; then skip=true; fi
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
   publish:
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
