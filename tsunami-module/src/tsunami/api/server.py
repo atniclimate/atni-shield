@@ -47,6 +47,8 @@ class Hub:
         self.impact: dict | None = None
         self.eta: dict | None = None            # result of pipeline.eta_run.run
         self.site_zones: dict = {}
+        self.official_by_code: dict = {}        # newest status seen for each warning-centre event code
+        self.quake_by_code: dict = {}           # earthquake parameters last stated in each message series
         self.model_key: str | None = None
         self.model_error: str | None = None
         self.isochrones = EMPTY_FC
@@ -97,11 +99,13 @@ class Hub:
 
     def load_replay(self) -> None:
         from ..ingest import replay
+        self._seed_official_history()
         bundle = replay.load_fixture_bundle(self.fixture)
         with self.lock:
             self.event = bundle.get("event")
             self.official = bundle.get("official_status")
             self.observations = bundle.get("observations")
+            self._remember(self.official)
         self._load_site_zones()
         self.recompute_model()
 
@@ -110,7 +114,8 @@ class Hub:
             from ..ingest import nws
             fc = assemble.read_json(paths.SITES_GEOJSON, EMPTY_FC)
             sites = [{"site_id": f["properties"]["site_id"], "shore_lat": f["geometry"]["coordinates"][1],
-                      "shore_lon": f["geometry"]["coordinates"][0]} for f in fc["features"]]
+                      "shore_lon": f["geometry"]["coordinates"][0],
+                      "country": f["properties"].get("country")} for f in fc["features"]]
             zones = nws.site_zones(sites, cache=self.cache)
             with self.lock:
                 self.site_zones = zones or {}
@@ -142,8 +147,46 @@ class Hub:
             st = ntwc.fetch_official_status(cache=self.cache)
             with self.lock:
                 self.official = st
+                self._remember(st)
         except Exception as exc:
             self.log(f"bulletin poll failed: {exc!r}")
+
+    def _remember(self, st: dict | None) -> None:
+        code = (st or {}).get("event_code")
+        if not code or st.get("status") == "unavailable":
+            return
+        quake = st.get("earthquake") or {}
+        if quake.get("latitude") is not None and quake.get("longitude") is not None:
+            self.quake_by_code[code] = quake      # later messages of a series may omit the parameters
+        self.official_by_code[code] = st
+
+    def _official_series(self) -> dict:
+        """Newest status per event code, each carrying the earthquake its series last stated."""
+        out = {}
+        for code, st in self.official_by_code.items():
+            quake = st.get("earthquake") or {}
+            if quake.get("latitude") is None and code in self.quake_by_code:
+                st = {**st, "earthquake": self.quake_by_code[code]}
+            out[code] = st
+        return out
+
+    def _seed_official_history(self) -> None:
+        """Read the recorded message series so an earlier event's last message is known at start."""
+        try:
+            from ..ingest import replay
+            from ..ingest import ntwc
+            numbers = replay.recorded_messages(self.fixture)
+            for path in sorted(replay.bundle_dir(self.fixture).glob("ntwc_msg_*_*.txt")):
+                parsed = ntwc.parse_bulletin(path.read_text(encoding="utf-8", errors="replace"))
+                code = parsed.get("event_code") or path.stem.split("_")[2]   # ntwc_msg_<code>_<number>
+                with self.lock:           # learn which earthquake each recorded series is about
+                    self._remember({**parsed, "event_code": code, "status": parsed.get("status") or "ok"})
+            if numbers:      # then keep the full record of the last message in the series
+                st = replay.load_fixture_bundle(self.fixture, message_number=max(numbers)).get("official_status")
+                with self.lock:
+                    self._remember(st)
+        except Exception as exc:
+            self.log(f"recorded bulletin history unavailable: {exc!r}")
 
     def poll_observations(self) -> None:
         from ..ingest import observations
@@ -178,6 +221,7 @@ class Hub:
         if self.mode == "replay":
             self.load_replay()
             return
+        self._seed_official_history()
         self.poll_official()          # the official status is on screen before anything else
         self._thread = threading.Thread(target=self._run, name="tsunami-poller", daemon=True)
         self._thread.start()
@@ -210,7 +254,8 @@ class Hub:
         with self.lock:
             st = assemble.build_state(mode=self.mode, event=self.event, official=self.official,
                                       observations=self.observations, impact=self.impact, sites_fc=sites_fc,
-                                      validation=(self.eta or {}).get("validation"), now=_now())
+                                      validation=(self.eta or {}).get("validation"), now=_now(),
+                                      official_by_code=self._official_series())
             st["model_error"] = self.model_error
         return st
 
@@ -287,14 +332,33 @@ def create_app(hub: Hub):
     return app
 
 
+def export_static(hub: Hub, out_dir: Path) -> list[Path]:
+    """Write every API payload as <name>.json, for the UI's static mode and for tests."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    payloads = {
+        "state": hub.state_payload(), "sites": hub.sites_payload(), "isochrones": hub.isochrones,
+        "source": hub.source, "observations": hub.observations_payload(),
+        "site_areas": assemble.read_json(paths.SITES / "tribal_site_areas.geojson", EMPTY_FC),
+        "land": assemble.land_geojson("50m"),
+        "hazard_zones": assemble.read_json(paths.CACHE / "hazard" / "hazard_zones.geojson", EMPTY_FC),
+        "basemap": {"land": "land", "bathymetry": [], "attribution": "NOAA NCEI ETOPO 2022; Natural Earth"},
+    }
+    written = []
+    for name, obj in payloads.items():
+        path = out_dir / f"{name}.json"
+        path.write_text(json.dumps(obj), encoding="utf-8")
+        written.append(path)
+    return written
+
+
 def serve(*, mode: str = "live", fixture: str = "2026-11-30_rat_islands", event_id: str | None = None,
           host: str = "127.0.0.1", port: int = 8787) -> None:
     import uvicorn
     hub = Hub(mode=mode, fixture=fixture, event_id=event_id)
-    print(f"starting in {mode} mode; first model run takes about 15 seconds")
+    print(f"starting in {mode} mode; the model run takes about 30 seconds"
+          + (" and finishes before the map address is printed" if mode == "replay"
+             else "; arrival times appear on the map when it finishes"))
     hub.start()
-    if mode == "live" and event_id:
-        hub.poll_event()
     print(f"map: http://{host}:{port}/   (Ctrl+C to stop)")
     try:
         uvicorn.run(create_app(hub), host=host, port=port, log_level="warning")

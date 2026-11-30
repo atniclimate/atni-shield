@@ -38,6 +38,56 @@ def _age(record_time, now):
     return None if t is None or now is None else max(0, int((now - t).total_seconds()))
 
 
+def official_context(event: dict | None, official: dict | None, by_code: dict | None = None) -> dict:
+    """Does the newest official message concern the earthquake being modelled?
+
+    The warning centre issues separate message series for separate earthquakes (an aftershock
+    gets its own). The newest message is always the one shown as the current official status.
+    When it is about a different earthquake than the modelled one, say so, and carry the last
+    message of the modelled event's own series when it has been seen.
+    """
+    out = {"event_match": None, "note": None, "modelled_event_official": None}
+    eq = (official or {}).get("earthquake") or {}
+    if eq.get("latitude") is None:        # a later message of a series may omit the parameters
+        series = (by_code or {}).get((official or {}).get("event_code")) or {}
+        eq = series.get("earthquake") or eq
+    if not event or not official or eq.get("latitude") is None or eq.get("longitude") is None:
+        return out
+    from ..foundation.geo import haversine_m
+    dist_km = float(haversine_m(event["latitude"], event["longitude"], eq["latitude"], eq["longitude"])) / 1000.0
+    t_ev, t_eq = _parse(event.get("origin_time")), _parse(eq.get("origin_time"))
+    dt_min = abs((t_ev - t_eq).total_seconds()) / 60.0 if t_ev and t_eq else None
+    match = dist_km <= 300.0 and (dt_min is None or dt_min <= 15.0)
+    out["event_match"] = bool(match)
+    if match:
+        return out
+    earlier = None
+    for code, st in (by_code or {}).items():
+        if code == official.get("event_code"):
+            continue
+        q = (st or {}).get("earthquake") or {}
+        if q.get("latitude") is None:
+            continue
+        d = float(haversine_m(event["latitude"], event["longitude"], q["latitude"], q["longitude"])) / 1000.0
+        tq = _parse(q.get("origin_time"))
+        if d <= 300.0 and (not t_ev or not tq or abs((t_ev - tq).total_seconds()) <= 900.0):
+            earlier = st
+    out["modelled_event_official"] = None if earlier is None else {
+        k: earlier.get(k) for k in ("center", "event_code", "message_number", "issued", "headline", "max_level",
+                                    "areas", "elsewhere", "cancelled", "final", "source_url", "retrieved_at")}
+    note = (f"The newest official message ({official.get('center') or 'warning centre'} message "
+            f"{official.get('message_number')}, issued {official.get('issued') or 'time not reported'}) is about a "
+            f"different earthquake (M{eq.get('magnitude')}, origin {eq.get('origin_time') or 'time not reported'}) "
+            f"than the one modelled here (M{event.get('magnitude')}, origin {event.get('origin_time') or 'time not reported'}).")
+    if earlier is not None:
+        note += (f" The last official message for the modelled earthquake was message {earlier.get('message_number')}, "
+                 f"issued {earlier.get('issued') or 'time not reported'}: {(earlier.get('headline') or '').strip('. ')}.")
+    else:
+        note += " The last official message for the modelled earthquake is not in this session's records; see tsunami.gov."
+    out["note"] = note
+    return out
+
+
 def build_sites(eta_fc: dict, official: dict | None, impact: dict | None,
                 site_zones: dict | None = None) -> dict:
     """Site view: ETA rows plus official level, model band and their relation."""
@@ -52,7 +102,14 @@ def build_sites(eta_fc: dict, official: dict | None, impact: dict | None,
         imp = by_site.get(p["site_id"])
         amp = (imp or {}).get("amplitude_m") or {}
         methods = [k for k, v in ((imp or {}).get("by_method") or {}).items() if v]
-        p.update(precedence.apply(p, official, imp, (site_zones or {}).get(p["site_id"])))
+        zone = (site_zones or {}).get(p["site_id"])
+        p.update(precedence.apply(p, official, imp, zone))
+        alerted_zones = (official or {}).get("zones")
+        p["nws_zone"] = zone
+        # True / False only when the NWS alert list was read and this site's zone is known.
+        # False does not lower the official level; it tells the reader that an alert shown at
+        # state level does not name this location's zone.
+        p["nws_zone_alerted"] = (zone in alerted_zones) if (zone and alerted_zones is not None) else None
         p.update({
             "amplitude_low_m": amp.get("low"), "amplitude_central_m": amp.get("central"),
             "amplitude_high_m": amp.get("high"),
@@ -95,7 +152,8 @@ def _source_row(sid, label, payload, record_time=None, now=None):
 
 
 def build_state(*, mode: str, event: dict | None, official: dict | None, observations: dict | None,
-                impact: dict | None, sites_fc: dict, validation: dict | None, now: datetime) -> dict:
+                impact: dict | None, sites_fc: dict, validation: dict | None, now: datetime,
+                official_by_code: dict | None = None) -> dict:
     stations = (observations or {}).get("stations") or []
 
     def group(kind):
@@ -144,6 +202,7 @@ def build_state(*, mode: str, event: dict | None, official: dict | None, observa
         "event": event,
         "official": official,
         "sources": sources,
+        "official_context": official_context(event, official, official_by_code),
         "comparison": build_comparison(sites_fc, official),
         "local_source": {"active": bool(local.get("active")), "message": LOCAL_MESSAGE,
                          "nearest_site_km": local.get("nearest_site_km")},

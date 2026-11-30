@@ -1,0 +1,287 @@
+"""NWS API adapter: active tsunami alerts by forecast zone, and site -> zone lookup.
+
+Endpoints (confirmed with one request each on 2026-11-30):
+  https://api.weather.gov/alerts/active?event=Tsunami%20Warning,Tsunami%20Advisory,Tsunami%20Watch
+  https://api.weather.gov/points/LAT,LON      (properties.forecastZone)
+
+Only alerts with status "Actual" count. Test messages are ignored. Network
+failure never raises.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+
+from .. import paths
+from .common import BULLETIN_STALE_S, age_seconds, higher, iso_z, parse_iso
+
+ALERTS_URL = ("https://api.weather.gov/alerts/active"
+              "?event=Tsunami%20Warning,Tsunami%20Advisory,Tsunami%20Watch")
+POINTS_URL = "https://api.weather.gov/points/%.4f,%.4f"
+KEY_ALERTS = "nws_alerts_active_tsunami.json"
+SITE_ZONES_FILE = paths.SITES / "site_zones.json"
+SITE_AREAS_FILE = paths.SITES / "tribal_site_areas.geojson"
+
+# First two letters of NWS marine zone codes (coastal waters, offshore, lakes).
+MARINE_PREFIXES = frozenset(("AM", "AN", "GM", "LC", "LE", "LH", "LM", "LO", "LS",
+                             "PH", "PK", "PM", "PS", "PZ", "SL"))
+
+EVENT_LEVELS = {"tsunami warning": "warning", "tsunami advisory": "advisory",
+                "tsunami watch": "watch"}
+POLITE_DELAY_S = 0.35
+# Fractions of the way from the shoreline point to the land point that are tried in turn.
+INLAND_STEPS = (0.03, 0.1, 0.25, 0.5, 1.0)
+_UGC_RE = re.compile(r"^[A-Z]{2}Z\d{3}$")
+
+
+def _is_json_object(text):
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        return "not JSON: %s" % exc
+    return None if isinstance(data, dict) else "not a JSON object"
+
+
+def _blank_alerts(error, source_url=ALERTS_URL):
+    return {"zones": {}, "alerts": [], "status": "unavailable", "record_time": None,
+            "retrieved_at": None, "age_seconds": None, "source_url": source_url, "error": error}
+
+
+def parse_alerts(text: str) -> dict:
+    """{"zones": {UGC: level}, "alerts": [...], "updated": time or None} from the API GeoJSON."""
+    data = json.loads(text)
+    alerts, zones = [], {}
+    for feature in data.get("features") or []:
+        props = (feature or {}).get("properties") or {}
+        level = EVENT_LEVELS.get(str(props.get("event") or "").strip().lower())
+        if level is None:
+            continue
+        if props.get("status") != "Actual":
+            continue  # Test, Exercise, Draft
+        if props.get("messageType") == "Cancel":
+            continue
+        ugc = [z for z in ((props.get("geocode") or {}).get("UGC") or []) if isinstance(z, str)]
+        for url in props.get("affectedZones") or []:
+            code = str(url).rstrip("/").rsplit("/", 1)[-1]
+            if _UGC_RE.match(code) and code not in ugc:
+                ugc.append(code)
+        alerts.append({
+            "event": props.get("event"), "level": level,
+            "headline": props.get("headline") or None,
+            "sent": iso_z(parse_iso(props.get("sent"))),
+            "expires": iso_z(parse_iso(props.get("expires"))),
+            "zones": ugc,
+            "source_url": props.get("@id") or feature.get("id") or None,
+            "area_text": props.get("areaDesc") or None,
+        })
+        for code in ugc:
+            zones[code] = higher(zones.get(code), level)
+    return {"zones": zones, "alerts": alerts, "updated": iso_z(parse_iso(data.get("updated")))}
+
+
+def fetch_active_tsunami_alerts(*, cache) -> dict:
+    """Active NWS tsunami warnings, advisories and watches by zone. Never raises on network failure."""
+    entry = cache.fetch(KEY_ALERTS, ALERTS_URL, history=True, validate=_is_json_object)
+    if not entry.has_data:
+        return _blank_alerts(entry.error or "no data")
+    try:
+        parsed = parse_alerts(entry.text)
+    except (ValueError, TypeError, AttributeError) as exc:
+        return _blank_alerts("could not parse NWS alerts: %s" % exc, entry.source_url)
+    sent = [a["sent"] for a in parsed["alerts"] if a["sent"]]
+    record_time = max(sent) if sent else parsed["updated"]
+    ref = cache.reference_time(entry.retrieved_at)
+    if entry.fresh:
+        status = "ok"
+    else:
+        since = age_seconds(ref, entry.retrieved_at)
+        status = "ok" if (since is not None and since <= BULLETIN_STALE_S) else "stale"
+    return {"zones": parsed["zones"], "alerts": parsed["alerts"], "status": status,
+            "record_time": record_time, "retrieved_at": entry.retrieved_at,
+            "age_seconds": age_seconds(ref, record_time),
+            "source_url": entry.source_url, "error": entry.error}
+
+
+# ---------------------------------------------------------------------------
+# site -> zone
+
+
+def point_key(site_id: str) -> str:
+    return "nws_point_%s.json" % re.sub(r"[^A-Za-z0-9_-]", "_", str(site_id))
+
+
+def zone_from_point(text: str):
+    """UGC public forecast zone from a /points response, or None."""
+    try:
+        props = json.loads(text).get("properties") or {}
+    except (ValueError, AttributeError):
+        return None
+    code = str(props.get("forecastZone") or "").rstrip("/").rsplit("/", 1)[-1]
+    return code if _UGC_RE.match(code) else None
+
+
+def _load_store(path: Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    sites = data.get("sites") if isinstance(data, dict) else None
+    return sites if isinstance(sites, dict) else {}
+
+
+def _save_store(path: Path, sites: dict) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"description": "NWS public forecast zone (UGC) per site, from api.weather.gov/points. T0 public data.",
+               "tier": "T0", "sites": sites}
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=1, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
+
+
+def is_marine_zone(code) -> bool:
+    return bool(code) and code[:2] in MARINE_PREFIXES
+
+
+def area_points(path=None) -> dict:
+    """{site_id: (lat, lon)} of a point inside each site's land area polygon.
+
+    A shoreline point often falls in an NWS marine zone (PKZ, PZZ). Tsunami
+    alerts are issued for public land zones, so the lookup falls back to a
+    point inside the site's own area. Returns {} when the layer is absent.
+    """
+    path = Path(path) if path is not None else SITE_AREAS_FILE
+    try:
+        from shapely.geometry import shape
+
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, ImportError):
+        return {}
+    out = {}
+    for feature in data.get("features") or []:
+        try:
+            site_id = (feature.get("properties") or {}).get("site_id")
+            geom = shape(feature["geometry"])
+            if geom.geom_type == "MultiPolygon":
+                geom = max(geom.geoms, key=lambda g: g.area)
+            point = geom.representative_point()
+        except Exception:
+            continue
+        if site_id:
+            out[site_id] = (round(point.y, 5), round(point.x, 5))
+    return out
+
+
+def site_zones(sites: list, *, cache, store_path=None, delay_s: float = POLITE_DELAY_S,
+               land_points=None, retry_failed: bool = False) -> dict:
+    """NWS public forecast zone (UGC) per site_id, or None when there is none or the lookup failed.
+
+    The shoreline point is asked first. When it lies in a marine zone, points
+    toward the inside of the site's land area are asked in turn
+    (site["land_lat"], site["land_lon"] when given, otherwise from the site
+    area layer) and the first public zone met is kept. A marine zone is never
+    returned as the public zone. A site whose "country" is given and is not
+    "US" has no NWS zone and is not asked.
+
+    Answers are kept in data/cache/sites/site_zones.json, including "no public
+    zone" answers, and a site that has an answer is never asked again (unless
+    retry_failed is set). A lookup that failed on the network is not stored and
+    is tried again next time. In replay mode only stored answers are read.
+    """
+    store_path = Path(store_path) if store_path is not None else SITE_ZONES_FILE
+    store = _load_store(store_path)
+    out = {}
+    state = {"requests": 0, "unsaved": 0}
+
+    def ask(key, lat, lon):
+        """(entry or None, conclusive). Conclusive: the API answered for this point."""
+        url = POINTS_URL % (float(lat), float(lon))
+        stored = cache.load(key)
+        if stored is not None and (stored.source_url == url or cache.replay):
+            return stored, True
+        if cache.replay:
+            return None, False
+        if state["requests"] and delay_s:
+            time.sleep(delay_s)
+        state["requests"] += 1
+        entry = cache.fetch(key, url, validate=_is_json_object)
+        if entry.fresh and entry.has_data:
+            return entry, True
+        # 404: the point is outside NWS coverage. That is an answer, not a failure.
+        return None, entry.http_status == 404 and not entry.has_data
+
+    def keep(site_id, record):
+        if cache.replay:
+            return
+        store[site_id] = record
+        state["unsaved"] += 1
+        if state["unsaved"] >= 10:
+            _save_store(store_path, store)
+            state["unsaved"] = 0
+
+    for site in sites or []:
+        site_id = site.get("site_id")
+        if site_id is None:
+            continue
+        lat, lon = site.get("shore_lat"), site.get("shore_lon")
+        country = site.get("country")
+        if country is not None and country != "US":
+            out[site_id] = None
+            continue
+        known = store.get(site_id)
+        if (isinstance(known, dict) and known.get("shore_lat") == lat and known.get("shore_lon") == lon
+                and (known.get("zone") or not retry_failed)):
+            out[site_id] = known.get("zone")
+            continue
+        if lat is None or lon is None:
+            out[site_id] = None
+            continue
+        record = {"zone": None, "marine_zone": None, "basis": None,
+                  "shore_lat": lat, "shore_lon": lon, "source_url": None, "retrieved_at": None}
+        entry, conclusive = ask(point_key(site_id), lat, lon)
+        zone = zone_from_point(entry.text) if entry is not None else None
+        if zone and not is_marine_zone(zone):
+            record.update(zone=zone, basis="shore_point", source_url=entry.source_url,
+                          retrieved_at=entry.retrieved_at)
+        else:
+            if zone:
+                record["marine_zone"] = zone
+                record.update(source_url=entry.source_url, retrieved_at=entry.retrieved_at)
+            land = None
+            if site.get("land_lat") is not None and site.get("land_lon") is not None:
+                land = (site["land_lat"], site["land_lon"])
+            elif zone:
+                if land_points is None:
+                    land_points = area_points()
+                land = land_points.get(site_id)
+            if land is not None:
+                # Step from the shore toward the land point and keep the first
+                # public zone met, so a large area that reaches far inland is
+                # still given its coastal zone.
+                for index, fraction in enumerate(INLAND_STEPS):
+                    plat = float(lat) + (float(land[0]) - float(lat)) * fraction
+                    plon = float(lon) + (float(land[1]) - float(lon)) * fraction
+                    suffix = "_land" if fraction >= 1.0 else "_step%d" % index
+                    entry2, answered = ask(point_key(site_id + suffix), plat, plon)
+                    conclusive = conclusive and answered
+                    zone2 = zone_from_point(entry2.text) if entry2 is not None else None
+                    if zone2 and not is_marine_zone(zone2):
+                        record.update(zone=zone2, basis="toward_area_point", fraction=fraction,
+                                      land_lat=round(plat, 4), land_lon=round(plon, 4),
+                                      source_url=entry2.source_url, retrieved_at=entry2.retrieved_at)
+                        break
+        out[site_id] = record["zone"]
+        if record["zone"]:
+            keep(site_id, record)
+        elif conclusive:
+            record["basis"] = "no_public_zone"
+            record["checked_at"] = iso_z(cache.now())
+            keep(site_id, record)
+    if state["unsaved"]:
+        _save_store(store_path, store)
+    return out
+
+
+__all__ = ["fetch_active_tsunami_alerts", "site_zones", "parse_alerts", "zone_from_point", "point_key"]

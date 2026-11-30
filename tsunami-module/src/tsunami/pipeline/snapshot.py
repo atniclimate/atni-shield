@@ -28,8 +28,14 @@ SOURCES_FOOTER = [
     ("Water levels", "NOAA CO-OPS tide gauges (tidesandcurrents.noaa.gov); NOAA NDBC DART buoys (ndbc.noaa.gov)"),
     ("Bathymetry", "NOAA NCEI ETOPO 2022 15 arc-second global relief model, DOI 10.25921/fd45-gt74"),
     ("Coastline", "Natural Earth land polygons (public domain)"),
-    ("Tribal locations", "U.S. Census Bureau TIGER/Line 2024 AIANNH. Names and area types are the Census "
-                         "Bureau's. A boundary here is a statistical representation, not a statement of jurisdiction."),
+    ("Tribal locations", "United States: U.S. Census Bureau TIGER/Line 2024 AIANNH; names and area types are the "
+                         "Census Bureau's. British Columbia: First Nation locations from Indigenous Services Canada and "
+                         "reserve lands from Natural Resources Canada, through the ATNI Cascadia Nation registry. Contains "
+                         "information licensed under the Open Government Licence - Canada. A boundary here is a "
+                         "representation, not a statement of jurisdiction."),
+    ("Official hazard zones", "Oregon DOGAMI Open-File Report O-13-19 (distant tsunami evacuation zone); Washington "
+                              "Geological Survey Digital Data Series 22 (Alaska M9.2 scenario hazard areas). Scenario "
+                              "context only, not the expected inundation for this event."),
 ]
 
 CSV_COLUMNS = ["site_id", "name", "name_full", "area_type", "state", "official_level", "official_basis",
@@ -104,10 +110,15 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
         add("<div class='replay'>REPLAY - built from recorded data, not live. Check tsunami.gov for the current status.</div>")
     if (state.get("local_source") or {}).get("active"):
         add(f"<div class='local'>{_e(state['local_source']['message'])}</div>")
+    _lv, head, _rest = static_map.official_lines(state.get("official"))
     add(f"<section class='official' style='border-color:{LEVEL_COLOR.get(level, '#555')}'>"
-        f"<h1 style='color:{LEVEL_COLOR.get(level, '#555')}'>OFFICIAL STATUS: {html.escape(LEVEL_TEXT.get(level, level))}</h1>")
+        f"<h1 style='color:{LEVEL_COLOR.get(level, '#555')}'>{html.escape(head)}</h1>")
     for a in official.get("areas") or []:
-        add(f"<div>{_level_badge(a.get('level'))} {_e(a.get('text'))}</div>")
+        if a.get("cancelled_level"):
+            add(f"<div><b>{html.escape(LEVEL_TEXT.get(a['cancelled_level'], a['cancelled_level']))} CANCELLED</b> for "
+                f"{_e(a.get('text'))}. Current level there: {_level_badge(a.get('level'))}</div>")
+        else:
+            add(f"<div>{_level_badge(a.get('level'))} {_e(a.get('text'))}</div>")
     if (official.get("elsewhere") or {}).get("text"):
         add(f"<div style='margin-top:6px'>{_e(' '.join(official['elsewhere']['text'].split()))}</div>")
     if not official:
@@ -117,6 +128,9 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
         f"Retrieved {_e(official.get('retrieved_at'))} from {_e(official.get('source_url'))}.<br>"
         f"<b>Data as of {_e(state.get('data_as_of'))}</b> (newest record used). {html.escape(lab['official_first'])} "
         "Verify at tsunami.gov before acting on anything below.</div></section>")
+    ctx_note = (state.get("official_context") or {}).get("note")
+    if ctx_note:
+        add(f"<div class='unofficial' style='background:#fff6e0;border-color:#8a6d00;color:#5c4800'>{html.escape(ctx_note)}</div>")
     add(f"<div class='unofficial'>{html.escape(lab['unofficial'])}<br><span style='font-weight:400'>"
         "Everything below this line that is not marked official comes from this module's model. "
         f"{html.escape(lab['eta_definition'])}</span></div>")
@@ -153,12 +167,16 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
         add(_img(path, alt))
 
     add("<h2>Tribal locations, earliest modelled arrival first</h2>"
-        "<table><tr><th>Census area name</th><th>State</th><th>Official level</th><th>Arrival (UTC)</th>"
+        "<table><tr><th>Location (source name)</th><th>State / province</th><th>Official level</th><th>Arrival (UTC)</th>"
         "<th>Arrival (local)</th><th>Range</th><th>Model band (unofficial)</th><th>Model amplitude range</th><th>Notes</th></tr>")
     for f in sites_fc["features"]:
         p = f["properties"]
         unc = p.get("eta_uncertainty_minutes")
         notes = [n for n in [p.get("eta_note")] + list(p.get("model_notes") or []) if n]
+        if p.get("eta_scope") and p.get("country") == "CA":
+            notes.insert(0, "time is for the " + p["eta_scope"])
+        if p.get("low_lying") is True:
+            notes.append(p.get("low_lying_note") or "intersects an official hazard zone")
         if p.get("official_basis") == "state_text":
             notes.append("official level read at state level; it may cover only part of the state")
         add(f"<tr><td>{_e(p.get('name_full'))}</td><td>{_e(p.get('state'))}</td><td>{_level_badge(p.get('official_level'))}</td>"

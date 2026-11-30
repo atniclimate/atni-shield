@@ -54,6 +54,15 @@ def _cmd_replay(args) -> int:
     return 0
 
 
+def _cmd_export_static(args) -> int:
+    from .api import server
+    hub = server.Hub(mode="replay", fixture=args.name)
+    hub.start()
+    for p in server.export_static(hub, Path(args.dir)):
+        print(p)
+    return 0
+
+
 def _cmd_snapshot(args) -> int:
     from .pipeline import snapshot
     paths_written = snapshot.write_snapshot(mode="replay" if args.replay else "live", fixture=args.name,
@@ -90,6 +99,11 @@ def main(argv=None) -> int:
     p.add_argument("--name", default=DEFAULT_REPLAY)
     p.add_argument("--event-id", help="USGS event id (live mode)")
     p.set_defaults(fn=_cmd_snapshot)
+
+    p = sub.add_parser("export-static", help="write the replay's API payloads as static JSON files")
+    p.add_argument("--name", default=DEFAULT_REPLAY)
+    p.add_argument("--dir", default="web/fixtures")
+    p.set_defaults(fn=_cmd_export_static)
 
     args = ap.parse_args(argv)
     return args.fn(args)

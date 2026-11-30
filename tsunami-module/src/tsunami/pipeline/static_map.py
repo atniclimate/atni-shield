@@ -28,6 +28,7 @@ LEVEL_TEXT = {"warning": "TSUNAMI WARNING", "advisory": "TSUNAMI ADVISORY", "wat
               "under_evaluation": "Level being evaluated", "not_reported": "Official status not reported"}
 LEVEL_COLOR = {"warning": "#b3261e", "advisory": "#b25e00", "watch": "#8a6d00", "information": "#1d5fa8",
                "no_threat": "#2e6b3a", "under_evaluation": "#5b5b5b", "not_reported": "#5b5b5b"}
+NL = chr(10)
 OCEAN, LAND, INK = "#dfe9f1", "#f4f1ea", "#1c2530"
 
 
@@ -77,19 +78,39 @@ def _iso_lines(ax, iso_fc, grids, step, lon360: bool, bbox=None):
     return lc
 
 
+def official_lines(official: dict | None) -> tuple[str, str, str]:
+    """(level key, headline line, areas and elsewhere line) for display. Text comes from the bulletin."""
+    official = official or {}
+    level = official.get("max_level") or "not_reported"
+    headline = (official.get("headline") or "").strip(". ").strip()
+    line1 = "OFFICIAL: " + (headline if headline else LEVEL_TEXT.get(level, level))
+    parts = []
+    for a in official.get("areas") or []:
+        if a.get("cancelled_level"):
+            parts.append(f"{LEVEL_TEXT.get(a['cancelled_level'], a['cancelled_level'])} CANCELLED for {a.get('text', '')}")
+        else:
+            parts.append(f"{LEVEL_TEXT.get(a.get('level'), a.get('level'))}: {a.get('text', '')}")
+    elsewhere = " ".join(((official.get("elsewhere") or {}).get("text") or "").split())
+    if elsewhere:
+        parts.append(elsewhere)
+    if not official:
+        line1 = "OFFICIAL: status not reported"
+        parts = ["No official bulletin could be read. Go to tsunami.gov."]
+    return level, line1, " | ".join(parts)
+
+
 def _header(fig, state: dict, subtitle: str):
     official = state.get("official") or {}
-    level = official.get("max_level") or "not_reported"
-    areas = "; ".join(a.get("text", "") for a in official.get("areas") or [])
-    elsewhere = (official.get("elsewhere") or {}).get("text") or ""
+    level, line1, line2 = official_lines(state.get("official"))
     num = official.get("message_number")
     issued = official.get("issued") or "time not reported"
-    line1 = f"OFFICIAL: {LEVEL_TEXT.get(level, level)}"
-    if areas:
-        line1 += f" - {areas}"
-    line2 = " ".join(elsewhere.split())
     line3 = (f"{official.get('center') or 'NTWC'} message {num if num is not None else 'not reported'}, "
              f"issued {issued}. Data as of {state.get('data_as_of') or 'not reported'}. Check tsunami.gov for the current status.")
+    if state.get("mode") == "replay":
+        line3 = "REPLAY of recorded data, not live. " + line3
+    ctx_note = (state.get("official_context") or {}).get("note")
+    if ctx_note:
+        line3 = line3 + " NOTE: " + ctx_note
     blocks = [(line1, 11.5, "bold", LEVEL_COLOR.get(level, INK), 118),
               (line2, 10, "normal", INK, 150),
               (line3, 8.5, "normal", INK, 175),
@@ -176,7 +197,7 @@ def pnw_map(state: dict, sites_fc: dict, iso_fc: dict, land_fc: dict, out: Path)
         cb.set_ticks(hrs * 60); cb.set_ticklabels([str(h) for h in hrs]); cb.ax.tick_params(labelsize=8)
     tx = fig.add_axes([0.56, 0.05, 0.43, 0.79]); tx.axis("off")
     tx.text(0.0, 1.0, "Modelled earliest arrival, IF a tsunami was generated", fontsize=10, fontweight="bold", va="top")
-    tx.text(0.0, 0.972, "No.  Census area name                       Arrival (local)      Range    Official level",
+    tx.text(0.0, 0.972, "No.  Location                            UTC     Local time     Range      Official level",
             fontsize=7.6, family="monospace", va="top")
     y = 0.948
     step = min(0.0235, 0.93 / max(1, len(rows)))
@@ -186,13 +207,15 @@ def pnw_map(state: dict, sites_fc: dict, iso_fc: dict, land_fc: dict, out: Path)
         rng = f"+/-{int(unc)} min" if unc is not None else "not reported"
         lvl = LEVEL_TEXT.get(p.get("official_level"), p.get("official_level") or "not reported")
         mark = "*" if p.get("water_class") == "sheltered" else " "
-        tx.text(0.0, y, f"{k:>2}.  {p['name'][:34]:<34}{mark}  {local:<13}  {rng:<10} {lvl}",
+        utc = (p.get("eta_utc") or "")[11:16] + "Z"
+        tx.text(0.0, y, f"{k:>2}.  {p['name'][:33]:<33}{mark} {utc:<6}  {local:<12}  {rng:<10} {lvl}",
                 fontsize=7.6, family="monospace", va="top", color=INK)
         y -= step
     tx.text(0.0, max(y - 0.01, 0.0),
-            "* sheltered inland water: arrival time is less certain there.\n"
-            "Names and areas are US Census Bureau AIANNH names and area types. Off-reservation trust lands\n"
-            "are in eta_sites.csv. Arrival = earliest point on the area's shoreline. British Columbia: no site layer yet.",
+            "* sheltered inland water: arrival time is less certain there. Sorted by arrival time (UTC)." + NL
+            + "US names and areas: US Census Bureau AIANNH; arrival = earliest point on the area's shoreline;" + NL
+            + "off-reservation trust lands are in the site CSV. BC: First Nation community locations (Indigenous" + NL
+            + "Services Canada, via the ATNI Cascadia Nation registry). BC local time is shown as a UTC offset.",
             fontsize=7, va="top", color="#444")
     _header(fig, state, "Travel-time model only: it says WHEN, not WHETHER or HOW BIG. " + _event_text(state.get("event")))
     fig.savefig(out, facecolor="white")
