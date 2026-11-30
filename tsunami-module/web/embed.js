@@ -61,6 +61,9 @@ const C = {
   inkFaint: "#8A94A6",
   white: "#FFFFFF",
   front: "#22D3EE",
+  // The modelled wavefront line (owner's choice: red). The isochrones carry no
+  // severity, so it is one solid colour, not a gradient.
+  wave: "#FF3B30",
   source: "#FF6BD6",
   gauge: "#14B8A6",
   hazard: "#FFD166",
@@ -2010,10 +2013,10 @@ export function mount(element, options) {
         "line-opacity": ["case", ["==", ["%", ["get", "minutes"], 60], 0], 0.6, 0.3]
       }
     });
-    map.addLayer({ id: "iso-passed", type: "line", source: "iso", filter: none, paint: { "line-color": C.front, "line-width": 0.9, "line-opacity": 0.4 } });
+    map.addLayer({ id: "iso-passed", type: "line", source: "iso", filter: none, paint: { "line-color": C.wave, "line-width": 0.9, "line-opacity": 0.45 } });
     map.addLayer({ id: "iso-now", type: "line", source: "iso", filter: none, paint: { "line-color": C.ink, "line-width": 1.8, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "iso-front-case", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.base, "line-width": 6, "line-opacity": 0.7 } });
-    map.addLayer({ id: "iso-front", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.front, "line-width": 3 } });
+    map.addLayer({ id: "iso-front", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.wave, "line-width": 3 } });
 
     const patch = ["==", ["get", "kind"], "rupture_patch"];
     const epi = ["==", ["get", "kind"], "epicenter"];

@@ -614,7 +614,7 @@
 .tsu-root .legend-swatch.tsu-sw-ring { border-radius: 50%; border: 2.5px solid var(--tsu-advisory); }
 .tsu-root .legend-swatch.tsu-sw-reached { border-radius: 50%; border: 2px solid #FFFFFF; background: var(--tsu-hover); }
 .tsu-root .legend-swatch.tsu-sw-me { border-radius: 50%; border: 2px solid #FFFFFF; background: #3B82F6; }
-.tsu-root .legend-swatch.tsu-sw-line { height: 0; width: 1.25rem; border-top: 3px solid var(--tsu-front); }
+.tsu-root .legend-swatch.tsu-sw-line { height: 0; width: 1.25rem; border-top: 3px solid #FF3B30; }
 .tsu-root .legend-swatch.tsu-sw-line.tsu-sw-now { border-top: 2px dashed var(--tsu-ink); }
 .tsu-root .legend-swatch.tsu-sw-line.tsu-sw-iso { border-top: 1px solid var(--tsu-ink-faint); }
 .tsu-root .legend-swatch.tsu-sw-area { border: 1px solid var(--tsu-ink); background: rgba(232, 236, 240, 0.1); }
