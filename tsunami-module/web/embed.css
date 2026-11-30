@@ -49,7 +49,7 @@
   --tsu-watch: #EAB308;
   --tsu-information: #9DB4FF;
   --tsu-no-threat: #22C55E;
-  --tsu-under-evaluation: #C792EA;
+  --tsu-under-evaluation: #A855F7;
   --tsu-front: #22D3EE;
   --tsu-source: #FF6BD6;
   --tsu-gauge: #14B8A6;
@@ -313,8 +313,9 @@
 .tsu-root .tsu-pill.status-unknown { border-color: rgba(255, 255, 255, 0.55); }
 .tsu-root .tsu-pill-btn {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.25rem 0.5rem;
   width: 100%;
   min-height: var(--tsu-touch);
   padding: 0.25rem 0.75rem 0.25rem 0.375rem;
@@ -327,27 +328,40 @@
 }
 .tsu-root .tsu-pill-btn:hover { background: rgba(255, 255, 255, 0.06); }
 .tsu-root .tsu-pill-level { flex: 0 0 auto; font-size: 0.875rem; padding: 0.125rem 0.625rem; border-radius: 1rem; letter-spacing: 0.05em; }
+/* The headline is never cut: the words that change its meaning ("IS
+   CANCELLED") come at the end. It wraps to at most three lines. */
 .tsu-root .tsu-pill-text {
-  flex: 1 1 auto; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  order: 1; flex: 1 1 0; min-width: 0;
+  white-space: normal; text-overflow: clip; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3;
   font-size: 0.875rem; font-weight: 700; line-height: 1.3;
 }
-.tsu-root .tsu-pill-flags { display: none; flex: 0 0 auto; gap: 0.25rem; }
+.tsu-root .tsu-pill-level { order: 0; }
+.tsu-root .tsu-pill-btn > svg, .tsu-root .tsu-chev { order: 2; }
+/* Source and connection flags (stale, unavailable, no data) always show; on a
+   phone they take their own line. CANCELLED and FINAL MESSAGE are already in
+   the wrapped headline there. */
+.tsu-root .tsu-pill-flags { order: 3; display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: 0.25rem; padding-left: 0.375rem; }
+.tsu-root .tsu-pill-flags:not(:has(.tsu-tag:not(.tsu-st-flag))) { display: none; }
+.tsu-root .tsu-pill-flags .tsu-st-flag { display: none; }
 .tsu-root .tsu-pill-btn > svg, .tsu-root .tsu-chev { width: 1.125rem; height: 1.125rem; flex: 0 0 auto; transition: transform 0.15s ease; }
 .tsu-root .tsu-pill-btn[aria-expanded="true"] > svg, .tsu-root .tsu-pill-btn[aria-expanded="true"] .tsu-chev { transform: rotate(180deg); }
 
-/* Chips: small, one line each, wrapping. The visible chip is 2rem tall; its
-   hit area is 2.75rem. */
-.tsu-root .tsu-chips { display: flex; flex-wrap: wrap; gap: 0.375rem; pointer-events: none; }
+/* Chips: small, one line each, wrapping. The visible chip is 1.75rem tall;
+   its hit area is 2.75rem. */
+.tsu-root .tsu-chips { display: flex; flex-wrap: wrap; gap: 0.25rem 0.375rem; pointer-events: none; }
+/* Scrolled past the map: only the pill stays pinned. */
+.tsu-root .flood-dashboard.tsu-past-map .tsu-chips { display: none; }
+.tsu-root .flood-dashboard.tsu-past-map .dashboard-header { background: rgba(6, 12, 22, 0.94); box-shadow: 0 0.25rem 0.875rem rgba(0, 0, 0, 0.45); }
 .tsu-root .tsu-chip {
   pointer-events: auto;
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  min-height: 2rem;
+  min-height: 1.75rem;
   max-width: 100%;
-  padding: 0.125rem 0.75rem;
+  padding: 0.125rem 0.5rem;
   border-radius: 1rem;
   border: 1px solid var(--tsu-glass-border);
   background: rgba(6, 13, 24, 0.86);
@@ -362,7 +376,7 @@
   text-decoration: none;
   cursor: pointer;
 }
-.tsu-root .tsu-chip::after { content: ""; position: absolute; left: 0; right: 0; top: -0.375rem; bottom: -0.375rem; }
+.tsu-root .tsu-chip::after { content: ""; position: absolute; left: 0; right: 0; top: -0.5rem; bottom: -0.5rem; }
 .tsu-root .tsu-chip:hover { background: rgba(24, 34, 50, 0.92); }
 .tsu-root .tsu-chip-live { background: rgba(44, 35, 4, 0.92); border-color: var(--tsu-amber-line); color: var(--tsu-amber-ink); }
 .tsu-root .tsu-chip-live:hover, .tsu-root .tsu-chip-live[aria-expanded="true"] { background: rgba(70, 55, 8, 0.95); }
@@ -392,7 +406,8 @@
   right: 0.5rem;
   margin-top: 0.25rem;
   z-index: 40;
-  max-height: calc(var(--tsu-vh) * 0.7);
+  /* The space actually left under the banners and the header. */
+  max-height: calc(var(--tsu-vh) - var(--tsu-pre-h, 0px) - var(--tsu-head-h, 0px) - 1rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.5rem 0.875rem 0.875rem;
@@ -529,11 +544,24 @@
   position: absolute;
   right: 0.5rem;
   top: calc(var(--tsu-head-h, 0px) + 0.5rem);
+  /* Never under the time bar or the sheet: the column stops above them and
+     scrolls if the screen is short. */
+  bottom: calc(var(--tsu-foot-h, 0px) + 0.5rem + env(safe-area-inset-bottom, 0px));
   z-index: 1000;
   display: flex;
   flex-direction: column;
   gap: 0.375rem;
+  padding: 4px;
+  margin: -4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  pointer-events: none;
 }
+.tsu-root .tsu-ctl > * { pointer-events: auto; flex: 0 0 auto; }
+/* With the sheet expanded on a phone the controls step aside entirely. */
+.tsu-root .tribal-map-container:has(.tsu-sheet[data-mode="full"]) .tsu-ctl { display: none; }
+.tsu-root .maplibregl-canvas:focus-visible { outline: 3px solid var(--tsu-focus); outline-offset: -3px; }
 .tsu-root .tsu-ctl-btn {
   width: var(--tsu-touch);
   height: var(--tsu-touch);
@@ -621,6 +649,9 @@
 .tsu-root .legend-swatch.tsu-sw-hazard { border: 1px dashed #FFD166; background: rgba(255, 209, 102, 0.28); }
 
 .tsu-root .tsu-epi-label {
+  /* Phone: hidden (the epicentre is often off screen; the status panel names
+     the earthquake). Shown on the wide layout. */
+  display: none;
   pointer-events: none;
   font-size: 0.75rem;
   font-weight: 700;
@@ -713,12 +744,15 @@
   font-size: 0.875rem;
   line-height: 1.4;
 }
-.tsu-root .tsu-sheet[data-mode="peek"] { max-height: calc(var(--tsu-vh) * 0.42); }
+.tsu-root .tsu-sheet[data-mode="peek"] { max-height: calc(var(--tsu-vh) * 0.38); }
 /* With a place open on a phone, the zoom pair steps aside so the control
    column never runs under the sheet (pinch, two fingers and + / - keys still zoom). */
 .tsu-root .tribal-map-container:has(.tsu-sheet:not([data-mode="hint"])) .tsu-ctl-zoom-in,
 .tsu-root .tribal-map-container:has(.tsu-sheet:not([data-mode="hint"])) .tsu-ctl-zoom-out { display: none; }
-.tsu-root .tsu-sheet[data-mode="full"] { max-height: calc(var(--tsu-vh) - var(--tsu-pre-h, 0px) - var(--tsu-head-h, 0px) - 5rem); }
+/* Expanded: at most about 60 percent of the screen, so a strip of map stays;
+   the time bar steps aside while the details are read. */
+.tsu-root .tsu-sheet[data-mode="full"] { max-height: min(calc(var(--tsu-vh) * 0.6), calc(var(--tsu-vh) - var(--tsu-pre-h, 0px) - var(--tsu-head-h, 0px) - 5rem)); }
+.tsu-root .tsu-mapfoot:has(.tsu-sheet[data-mode="full"]) > .wave-time-panel { display: none; }
 .tsu-root .tsu-sheet-grip {
   flex: 0 0 auto;
   height: 1.5rem;
@@ -732,7 +766,16 @@
 .tsu-root .tsu-sheet-grip::before { content: ""; width: 2.5rem; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.5); }
 .tsu-root .tsu-sheet[data-mode="hint"] .tsu-sheet-grip { display: none; }
 .tsu-root .tsu-sheet[data-mode="hint"] { padding-top: 0.5rem; }
-.tsu-root .tsu-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* Padding inside the scroll box so focus rings (3px + 2px offset) are not clipped. */
+.tsu-root .tsu-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 5px; margin: 0 -5px -5px; }
+/* In peek the bottom edge fades, to show that the sheet scrolls. */
+.tsu-root .tsu-sheet[data-mode="peek"] .tsu-sheet-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.25rem), rgba(0, 0, 0, 0.35));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.25rem), rgba(0, 0, 0, 0.35));
+}
+/* Nothing chosen: one compact row, the hint beside the list button. */
+.tsu-root .tsu-sheet[data-mode="hint"] .tsu-sheet-body { display: flex; align-items: center; gap: 0.5rem 0.75rem; }
+.tsu-root .tsu-sheet[data-mode="hint"] { padding-bottom: 0.375rem; padding-top: 0.25rem; }
 .tsu-root .tsu-find-msg {
   flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: center;
   padding-bottom: 0.375rem; font-size: 0.8125rem; color: #FFFFFF;
@@ -741,9 +784,9 @@
 .tsu-root .tsu-find-msg .wave-btn { min-height: var(--tsu-touch); padding: 0 0.75rem; margin-left: 0; }
 .tsu-root .tsu-geo-msg { color: var(--tsu-ink); }
 .tsu-root .tsu-geo-bad { color: #FFD9DA; }
-.tsu-root .tsu-sheet-hint { font-size: 0.9375rem; line-height: 1.4; color: #FFFFFF; }
+.tsu-root .tsu-sheet-hint { flex: 1 1 auto; min-width: 0; font-size: 0.8125rem; line-height: 1.35; color: #FFFFFF; }
 .tsu-root .tsu-sheet-listbtn {
-  margin-top: 0.5rem; min-height: var(--tsu-touch); padding: 0 0.875rem;
+  flex: 0 0 auto; margin-top: 0; min-height: var(--tsu-touch); padding: 0 0.75rem;
   border-radius: var(--tsu-radius); background: rgba(255, 255, 255, 0.08); border: 1px solid var(--tsu-rule);
   color: #FFFFFF; font-size: 0.875rem; font-weight: 700; cursor: pointer;
 }
@@ -796,6 +839,8 @@
 /* ---- arrival list ---- */
 
 .tsu-root .tsu-side { min-width: 0; display: flex; flex-direction: column; margin: 0.75rem 0.5rem 0; border-radius: var(--tsu-radius); }
+/* Jumps to the list or a card land below the pinned header, not under it. */
+.tsu-root .tsu-side, .tsu-root .dashboard-card { scroll-margin-top: calc(var(--tsu-pre-h, 0px) + var(--tsu-head-h, 0px) + 0.5rem); }
 .tsu-root .tsu-side-head { padding: 0.5rem 0.75rem 0.375rem; display: flex; flex-direction: column; gap: 0.25rem; border-bottom: 1px solid var(--tsu-rule-soft); }
 .tsu-root .tsu-h { font-family: var(--font-display); font-size: 1rem; font-weight: 700; color: #FFFFFF; }
 .tsu-root .tsu-input {
@@ -910,8 +955,13 @@
 .tsu-root .tsu-contact-nums { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
 .tsu-root .tsu-contact-nums .contact-phone { font-size: 1rem; }
 .tsu-root .tsu-contact-sms { color: var(--tsu-front); font-size: 0.8125rem; }
+/* Every number and link in the contact and resource lists is a 44px target. */
+.tsu-root .tsu-contact-nums .contact-phone, .tsu-root .tsu-contact-sms,
+.tsu-root .tsu-contact-links a, .tsu-root .tsu-link-list a {
+  display: inline-flex; align-items: center; min-height: var(--tsu-touch); min-width: var(--tsu-touch); padding: 0 0.25rem;
+}
 .tsu-root .tsu-contact-note { color: var(--tsu-ink-soft); font-size: 0.75rem; }
-.tsu-root .tsu-contact-links { font-size: 0.75rem; color: var(--tsu-ink-faint); }
+.tsu-root .tsu-contact-links { font-size: 0.8125rem; color: var(--tsu-ink-faint); }
 .tsu-root .tsu-contact-links a, .tsu-root .tsu-link-list a { color: var(--tsu-front); }
 .tsu-root .tsu-link-groups { columns: 17rem; column-gap: 1.25rem; }
 .tsu-root .tsu-link-group { break-inside: avoid; margin-bottom: 0.625rem; }
@@ -982,7 +1032,8 @@
 .tsu-root .maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: rgba(10, 16, 28, 0.97); }
 .tsu-root .maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: rgba(10, 16, 28, 0.97); }
 .tsu-root .maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: rgba(10, 16, 28, 0.97); }
-.tsu-root .maplibregl-popup-close-button { color: #FFFFFF; font-size: 22px; width: 36px; height: 36px; line-height: 1; border-radius: 0 var(--tsu-radius) 0 0; }
+.tsu-root .maplibregl-popup-close-button { color: #FFFFFF; font-size: 22px; width: 44px; height: 44px; line-height: 1; border-radius: 0 var(--tsu-radius) 0 0; }
+.tsu-root .maplibregl-popup-content { padding-right: 44px; }
 .tsu-root .maplibregl-popup-close-button:hover { background: var(--tsu-hover); }
 .tsu-root .tsu-pop { display: flex; flex-direction: column; gap: 4px; }
 .tsu-root .tsu-pop p, .tsu-root .tsu-pop dl, .tsu-root .tsu-pop dd { margin: 0; }
@@ -1007,12 +1058,12 @@
   .tsu-root .flood-dashboard {
     --dash-pad: 0.75rem;
     padding: 0.75rem;
-    --tsu-map-h: clamp(26rem, calc(var(--tsu-vh) - var(--tsu-head-h, 0px) - var(--tsu-pre-h, 0px) - 4.5rem), 64rem);
+    --tsu-map-h: clamp(26rem, calc(var(--tsu-vh) - var(--tsu-head-h, 0px) - var(--tsu-pre-h, 0px) - 5.25rem), 64rem);
   }
   .tsu-root .flood-dashboard > .tsu-top { pointer-events: auto; margin-bottom: 0.5rem; }
   .tsu-root .dashboard-header {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(18rem, 1fr) minmax(0, auto);
     align-items: center;
     gap: 0.375rem 1rem;
     padding: 0.375rem 0.5rem 0.375rem 0.875rem;
@@ -1028,9 +1079,14 @@
   .tsu-root .alert-banner.tsu-pill { box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(255, 255, 255, 0.04); }
   .tsu-root .tsu-pill.status-warning { background: rgba(58, 8, 10, 0.9); }
   .tsu-root .tsu-pill.status-watch { background: rgba(46, 33, 4, 0.9); }
-  .tsu-root .tsu-pill-btn { min-height: 2.5rem; }
-  .tsu-root .tsu-pill-flags { display: inline-flex; }
-  .tsu-root .tsu-chips { flex-wrap: nowrap; justify-content: flex-end; pointer-events: auto; }
+  .tsu-root .tsu-pill-btn { min-height: var(--tsu-touch); flex-wrap: nowrap; }
+  .tsu-root .tsu-pill-text { -webkit-line-clamp: 2; line-clamp: 2; }
+  .tsu-root .tsu-pill-flags,
+  .tsu-root .tsu-pill-flags:not(:has(.tsu-tag:not(.tsu-st-flag))) { display: inline-flex; flex: 0 0 auto; flex-wrap: nowrap; order: 2; padding-left: 0; }
+  .tsu-root .tsu-pill-flags .tsu-st-flag { display: inline-block; }
+  .tsu-root .tsu-pill-btn > svg, .tsu-root .tsu-chev { order: 3; }
+  /* Chips wrap rather than squeezing the headline. */
+  .tsu-root .tsu-chips { flex-wrap: wrap; justify-content: flex-end; max-width: 38rem; pointer-events: auto; }
   .tsu-root .tsu-chip { box-shadow: none; white-space: nowrap; }
   .tsu-root .tsu-status-panel, .tsu-root .tsu-chip-panel { left: auto; right: 0; width: min(44rem, 100%); max-height: calc(var(--tsu-vh) * 0.75); }
   .tsu-root .tsu-status-panel { left: 0; right: auto; }
@@ -1052,19 +1108,22 @@
   }
   .tsu-root .tsu-find { flex-wrap: wrap; }
   .tsu-root .tsu-combo { flex: 1 1 18rem; }
-  .tsu-root .tsu-combo-input { min-height: 2.25rem; font-size: 0.875rem; }
-  .tsu-root .tsu-combo-opt { min-height: 2.25rem; }
+  .tsu-root .tsu-combo-input { min-height: var(--tsu-touch); font-size: 0.875rem; }
+  .tsu-root .tsu-combo-opt { min-height: var(--tsu-touch); }
+  .tsu-root .state-btn { min-height: var(--tsu-touch); }
   .tsu-root .tsu-search-close { display: none; }
   .tsu-root .state-buttons { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0; }
   .tsu-root .tsu-narrow-only { display: none; }
   .tsu-root .tsu-wide-only { display: inline; }
 
-  .tsu-root .tsu-main { grid-template-columns: minmax(0, 1fr) clamp(21rem, 26%, 30rem); gap: 0.625rem; }
+  .tsu-root .tsu-main { grid-template-columns: minmax(0, 1fr) clamp(21rem, 30%, 32rem); gap: 0.625rem; }
   .tsu-root .tribal-map-container { border-radius: var(--tsu-radius); border: 1px solid var(--tsu-rule-soft); }
   .tsu-root .tsu-map-msg { padding-top: 1.5rem; }
   .tsu-root .maplibregl-ctrl-scale { display: block; }
   .tsu-root .tsu-map-note { padding: 0.375rem 0.125rem 0; }
-  .tsu-root .tsu-ctl { top: 0.5rem; }
+  .tsu-root .tsu-ctl { top: 0.5rem; bottom: auto; overflow: visible; }
+  .tsu-root .tribal-map-container:has(.tsu-sheet[data-mode="full"]) .tsu-ctl { display: flex; }
+  .tsu-root .tsu-epi-label { display: block; }
   .tsu-root .tsu-ctl-search { display: none; }
   .tsu-root .tribal-map-container:has(.tsu-sheet:not([data-mode="hint"])) .tsu-ctl-zoom-in,
   .tsu-root .tribal-map-container:has(.tsu-sheet:not([data-mode="hint"])) .tsu-ctl-zoom-out { display: grid; }
@@ -1073,10 +1132,10 @@
     max-height: calc(var(--tsu-map-h) - var(--tsu-foot-h, 0px) - 1.5rem);
   }
   .tsu-root .tsu-legend-items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tsu-root .tsu-toggle { min-height: 2rem; }
+  .tsu-root .tsu-toggle { min-height: var(--tsu-touch); }
   .tsu-root .tsu-mapfoot { left: 0.5rem; right: auto; bottom: 0.5rem; width: min(27rem, calc(100% - 4.5rem)); }
   .tsu-root .wave-time-panel { row-gap: 0.125rem; }
-  .tsu-root .wave-time-panel .tsu-play, .tsu-root .wave-time-panel .tsu-now { min-height: 2.25rem; min-width: 2.75rem; }
+  .tsu-root .wave-time-panel .tsu-play, .tsu-root .wave-time-panel .tsu-now { min-height: var(--tsu-touch); min-width: var(--tsu-touch); }
   .tsu-root .wave-sub {
     position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; white-space: normal;
     grid-column: 1 / -1; padding: 0 0.125rem 0.125rem; font-size: 0.6875rem; line-height: 1.3; color: var(--tsu-ink-soft);
@@ -1084,11 +1143,12 @@
   .tsu-root .tsu-sheet { border-radius: var(--tsu-radius); }
   .tsu-root .tsu-sheet[data-mode="peek"] { max-height: calc(var(--tsu-map-h) * 0.55); }
   .tsu-root .tsu-sheet[data-mode="full"] { max-height: calc(var(--tsu-map-h) - 6rem); }
+  .tsu-root .tsu-mapfoot:has(.tsu-sheet[data-mode="full"]) > .wave-time-panel { display: grid; }
   .tsu-root .tsu-sheet-listbtn { display: none; }
 
   .tsu-root .tsu-side { height: var(--tsu-map-h); margin: 0; }
   .tsu-root .tsu-list { overflow-y: auto; flex: 1 1 auto; max-height: none; }
-  .tsu-root .tsu-input { font-size: 0.875rem; min-height: 2.25rem; }
+  .tsu-root .tsu-input { font-size: 0.875rem; min-height: var(--tsu-touch); }
   .tsu-root .tsu-row { min-height: 0; padding: 0.3rem 0.75rem; }
 
   .tsu-root .dashboard-grid { padding: 0; margin-top: 0.75rem; }
@@ -1114,6 +1174,26 @@
     background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   .tsu-root .tsu-ctl-btn.active, .tsu-root .tsu-ctl-btn[aria-expanded="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* States that are only a tint or a shadow get an outline here. */
+  .tsu-root .tsu-row-on, .tsu-root .state-btn.active, .tsu-root .alert-filter-btn.active,
+  .tsu-root .wave-btn.active, .tsu-root .tsu-chip[aria-expanded="true"], .tsu-root .tsu-sheet-more[aria-expanded="true"],
+  .tsu-root .tsu-combo-active, .tsu-root .tsu-pill-btn[aria-expanded="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .tsu-root .maplibregl-canvas:focus-visible { outline-color: Highlight; }
+}
+
+/* Paper: the whole list, no map controls, the header in the flow. */
+@media print {
+  .tsu-root .flood-dashboard > .tsu-top { position: static; }
+  .tsu-root .tsu-pill-text { white-space: normal; display: block; overflow: visible; -webkit-line-clamp: unset; line-clamp: none; }
+  .tsu-root .tsu-pill-flags, .tsu-root .tsu-pill-flags .tsu-st-flag { display: inline-flex; }
+  .tsu-root .tsu-chip-panel[hidden] { display: none !important; }
+  .tsu-root .tsu-ctl, .tsu-root .wave-time-panel button, .tsu-root .tsu-sheet-listbtn, .tsu-root .tsu-sheet-more,
+  .tsu-root .tsu-panel-close, .tsu-root .selector-section, .tsu-root .tsu-filter, .tsu-root .maplibregl-popup { display: none !important; }
+  .tsu-root .tsu-stage { margin-top: 0; }
+  .tsu-root .tribal-map-container { height: 60vh; break-inside: avoid; }
+  .tsu-root .tsu-list { max-height: none; overflow: visible; }
+  .tsu-root .tsu-sheet-body { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  .tsu-root .tsu-contact-groups, .tsu-root .tsu-link-groups { columns: auto; }
   .tsu-root .tsu-sheet-grip::before { background: CanvasText; }
   .tsu-root .tsu-now-tick { border-left-color: CanvasText; }
 }

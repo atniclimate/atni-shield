@@ -41,8 +41,10 @@ export function pillView(state, region, { loading = false, connLost = false } = 
     });
   }
   for (const f of v.flags || []) flags.push({ key: "flag", text: f, title: "" });
-  const ariaLabel = "Official tsunami status" + (regionCode ? " for " + v.regionLabel : "") + ": " + v.levelLong + ". " +
-    headline + "." + flags.map((f) => " " + f.text + ".").join("") + " Show bulletin details.";
+  // The accessible name starts with the visible words (WCAG 2.5.3, label in name).
+  const ariaLabel = v.levelShort + " " + (regionCode ? regionCode + ": " : "") + headline + "." +
+    flags.map((f) => " " + f.text + ".").join("") +
+    " Official tsunami status" + (regionCode ? " for " + v.regionLabel : "") + ": " + v.levelLong + ". Show bulletin details.";
   return {
     levelKey: v.levelKey,
     levelShort: v.levelShort,
