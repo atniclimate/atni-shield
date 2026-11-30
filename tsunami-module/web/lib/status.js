@@ -475,3 +475,32 @@ export const ATTRIBUTIONS = [
   "Natural Earth (land)",
   "US Census Bureau TIGER/Line AIANNH (Tribal locations in the United States; those site names and areas are Census Bureau names and area types)"
 ];
+
+// ---- payloads that did not arrive, in plain words ------------------------------
+
+const LAYER_WORDS = {
+  state: "official status",
+  sites: "Tribal locations",
+  observations: "gauge and buoy readings",
+  isochrones: "modelled wave lines",
+  source: "earthquake source",
+  site_areas: "Tribal land outlines",
+  land: "coastline",
+  hazard_zones: "official hazard zones",
+  basemap: "sea floor shading"
+};
+
+// What a payload is, for a reader who has never seen its file name.
+export function layerWord(name) {
+  return Object.prototype.hasOwnProperty.call(LAYER_WORDS, name) ? LAYER_WORDS[name] : String(name);
+}
+
+// One line naming every part of the page that could not be loaded, or null
+// when nothing is missing. `loadErrors` maps payload name to its error text.
+export function missingLayersText(loadErrors) {
+  const names = Object.keys(loadErrors || {}).filter((n) => loadErrors[n]);
+  if (!names.length) return null;
+  const order = Object.keys(LAYER_WORDS);
+  names.sort((a, b) => (order.indexOf(a) < 0 ? 99 : order.indexOf(a)) - (order.indexOf(b) < 0 ? 99 : order.indexOf(b)));
+  return "Could not be loaded, so not shown: " + names.map(layerWord).join("; ") + ".";
+}

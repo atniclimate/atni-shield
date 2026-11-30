@@ -1300,3 +1300,33 @@
 }
 
 .tsu-root .tsu-coastal-block a { color: var(--tsu-front); }
+
+/* ---- fixes from the tester round ------------------------------------------- */
+
+/* The official headline is never cut: no line clamp at any width. When the
+   level badge and the headline cannot share a line (large text, a narrow
+   pill) the headline takes its own full line under the badge. */
+.tsu-root .tsu-pill-btn { flex-wrap: wrap; }
+.tsu-root .tsu-pill-text {
+  display: block; overflow: visible; -webkit-line-clamp: unset; line-clamp: none;
+  flex: 1 1 12rem; overflow-wrap: break-word;
+}
+/* CANCELLED and FINAL MESSAGE are shown at every width. */
+.tsu-root .tsu-pill-flags,
+.tsu-root .tsu-pill-flags:not(:has(.tsu-tag:not(.tsu-st-flag))) { display: flex; flex: 0 1 auto; flex-wrap: wrap; }
+.tsu-root .tsu-pill-flags .tsu-st-flag { display: inline-block; }
+@container tsu (min-width: 64rem) {
+  .tsu-root .tsu-pill-btn { flex-wrap: wrap; }
+  .tsu-root .tsu-pill-text { -webkit-line-clamp: unset; line-clamp: none; }
+}
+/* The time bar's words wrap; "modelled wave" is never cut. */
+.tsu-root .wave-clock { white-space: normal; overflow: visible; text-overflow: clip; }
+/* A sideways drag moves the slider; an up or down drag scrolls the page. */
+.tsu-root .tsu-slider { touch-action: pan-y; }
+/* No map: the message keeps clear of the control column. */
+.tsu-root .tsu-no-map .tsu-map-msg { padding-right: 4.5rem; }
+.tsu-root .tsu-missing { color: var(--tsu-amber, #FFD166); font-weight: 600; }
+.tsu-root .tsu-list-modelerr { margin: 0.25rem 0; }
+/* The chevron keeps its own place at the right edge whatever the text does. */
+.tsu-root .tsu-pill-btn { position: relative; padding-right: 2.125rem; }
+.tsu-root .tsu-pill-btn > .tsu-chev { position: absolute; right: 0.5rem; top: calc(50% - 0.5625rem); }

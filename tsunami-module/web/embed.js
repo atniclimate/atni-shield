@@ -30,7 +30,7 @@ import {
 import { buildSearchIndex, searchEntries } from "./lib/search.js";
 import {
   ALERT_FILTERS, ATTRIBUTIONS, HAZARD_ZONE_CAVEAT, alertBannerView, alertItemsView,
-  bannerView, comparisonView, eventView, modelErrorText, officialContextView, sourceSummary, sourcesView,
+  bannerView, comparisonView, eventView, layerWord, missingLayersText, modelErrorText, officialContextView, sourceSummary, sourcesView,
   stationViews, validationView
 } from "./lib/status.js";
 import { geoMessage, nearestSite, trackingView } from "./lib/tracking.js";
@@ -43,7 +43,7 @@ import {
 } from "./lib/coastal.js";
 import { EMERGENCY_LINE, SHAKING_LINE, resourcesView } from "./lib/resources.js";
 import {
-  bounds360, clampMinutes, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, padBounds
+  bounds360, clampMinutes, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, nowStep, padBounds
 } from "./lib/wavefront.js";
 import { ONCE, POLLED, endpointUrl, fetchJson, normalizeOptions, relativeToBase, solutionKey } from "./lib/data.js";
 
@@ -52,6 +52,8 @@ const STYLE_ATTR = "data-tsu-style";
 const EMPTY_FC = { type: "FeatureCollection", features: [] };
 // How often an auto-published static copy looks in its own folder for a newer build.
 const STATIC_REFRESH_SECONDS = 120;
+// How soon it looks again when a newer build was only partly readable.
+const REFRESH_RETRY_SECONDS = 20;
 
 // Map colours. MapLibre cannot read CSS custom properties, so the values in
 // embed.css are repeated here. Level colours are the reference dashboard's
@@ -342,12 +344,12 @@ export function mount(element, options) {
   const chipPanelId = uid("chip-panel");
   const pillBtn = h("button", { type: "button", class: "tsu-pill-btn", "aria-expanded": "false", "aria-controls": statusPanelId, "data-fk": "pill" });
   const elAlert = h("div", { class: "alert-banner tsu-pill status-unknown", role: "status", "aria-live": "polite", "aria-label": "Official tsunami status" }, pillBtn);
-  pillBtn.addEventListener("click", () => setStatusOpen(!S.statusOpen));
+  pillBtn.addEventListener("click", () => setStatusOpen(!S.statusOpen, false, "pill"));
 
   const liveChip = h("button", { type: "button", class: "tsu-chip tsu-chip-live", "aria-expanded": "false", "aria-controls": chipPanelId, hidden: true, "data-fk": "chip-live" });
   liveChip.addEventListener("click", () => setChipOpen(!(S.chipOpen && S.chipKind === "live"), false, "live"));
-  const ctxChip = h("button", { type: "button", class: "tsu-chip tsu-chip-ctx", "aria-controls": statusPanelId, hidden: true, "data-fk": "chip-ctx" });
-  ctxChip.addEventListener("click", () => setStatusOpen(true));
+  const ctxChip = h("button", { type: "button", class: "tsu-chip tsu-chip-ctx", "aria-expanded": "false", "aria-controls": statusPanelId, hidden: true, "data-fk": "chip-ctx" });
+  ctxChip.addEventListener("click", () => setStatusOpen(!(S.statusOpen && S.statusOpener === "ctx"), false, "ctx"));
   const modelChip = h("button", { type: "button", class: "tsu-chip tsu-chip-model", hidden: true, "data-fk": "chip-model" });
   modelChip.addEventListener("click", () => {
     if (compareCard.el.hidden) return;
@@ -418,7 +420,7 @@ export function mount(element, options) {
   // Wave timeline: a slim bar at the bottom of the map.
   const elWaveClock = h("div", { class: "wave-clock" }, "--");
   const elWaveSub = h("p", { class: "wave-sub" }, "--");
-  const playBtn = h("button", { type: "button", class: "wave-btn tsu-play", "aria-pressed": "false", "aria-label": "Play the wave timeline" }, "Play");
+  const playBtn = h("button", { type: "button", class: "wave-btn tsu-play", "aria-label": "Play the wave timeline" }, "Play");
   const nowBtn = h("button", { type: "button", class: "wave-btn tsu-now active", "aria-pressed": "true", title: "Follow the current time" }, "Now");
   const slider = h("input", {
     type: "range", id: uid("slider"), class: "tsu-slider", min: "0", max: "0", step: "5", value: "0",
@@ -435,6 +437,22 @@ export function mount(element, options) {
     setPlaying(false);
     S.followNow = false;
     setTime(Number(slider.value));
+  });
+  // A finger that lands on the slider and then scrolls the page did not mean
+  // to change the time. The browser cancels the touch when it takes it for a
+  // scroll, and the time goes back to what it was.
+  let sliderBefore = null;
+  slider.addEventListener("pointerdown", (ev) => {
+    sliderBefore = ev.pointerType === "touch" ? { t: S.t, follow: S.followNow, playing: S.playing } : null;
+  });
+  slider.addEventListener("pointerup", () => { sliderBefore = null; });
+  slider.addEventListener("pointercancel", () => {
+    const b = sliderBefore;
+    sliderBefore = null;
+    if (!b) return;
+    S.followNow = b.follow;
+    setTime(b.follow ? currentNowClamped() : b.t);
+    if (b.playing) setPlaying(true);
   });
 
   // Map key and layers, behind the key button (open by default on a wide screen).
@@ -540,16 +558,28 @@ export function mount(element, options) {
 
   // ---- panels: status, chip, search, key, sheet --------------------------------
 
-  function setStatusOpen(open, focusBack) {
+  // On a phone the panels share one small screen, so opening one closes the
+  // others: no panel may cover another panel's close button.
+  function closeOthers(keep) {
+    if (!isNarrow()) return;
+    if (keep !== "status" && S.statusOpen) setStatusOpen(false);
+    if (keep !== "chip" && S.chipOpen) setChipOpen(false);
+    if (keep !== "search" && S.searchOpen) setSearchOpen(false);
+    if (keep !== "legend" && S.legendOpen) setLegendOpen(false);
+  }
+
+  // `opener` is the control that asked (the pill or the other-earthquake
+  // chip); closing with the keyboard returns focus to it.
+  function setStatusOpen(open, focusBack, opener) {
     S.statusOpen = !!open;
-    if (S.statusOpen) S.chipOpen = false;
+    if (S.statusOpen) { S.chipOpen = false; S.statusOpener = opener === "ctx" ? "ctx" : "pill"; closeOthers("status"); }
     renderStatusPanel();
     renderChipPanel();
     if (S.statusOpen) {
       const close = elStatusPanel.querySelector(".tsu-panel-close");
       if (close) close.focus({ preventScroll: true });
     } else if (focusBack) {
-      pillBtn.focus({ preventScroll: true });
+      (S.statusOpener === "ctx" && !ctxChip.hidden ? ctxChip : pillBtn).focus({ preventScroll: true });
     }
   }
 
@@ -557,7 +587,7 @@ export function mount(element, options) {
     S.chipOpen = !!open;
     if (kind) S.chipKind = kind;
     else if (open) S.chipKind = "live";
-    if (S.chipOpen) S.statusOpen = false;
+    if (S.chipOpen) { S.statusOpen = false; closeOthers("chip"); }
     renderChipPanel();
     renderStatusPanel();
     if (!S.chipOpen && focusBack) (S.chipKind === "coastal" ? coastalChip : liveChip).focus({ preventScroll: true });
@@ -566,6 +596,7 @@ export function mount(element, options) {
 
   function setSearchOpen(open, focus) {
     S.searchOpen = !!open;
+    if (S.searchOpen) closeOthers("search");
     dash.classList.toggle("tsu-search-open", S.searchOpen);
     searchBtn.setAttribute("aria-expanded", S.searchOpen ? "true" : "false");
     searchBtn.classList.toggle("active", S.searchOpen);
@@ -575,6 +606,7 @@ export function mount(element, options) {
 
   function setLegendOpen(open, focusBack) {
     S.legendOpen = !!open;
+    if (S.legendOpen) closeOthers("legend");
     elLegend.hidden = !S.legendOpen;
     keyBtn.setAttribute("aria-expanded", S.legendOpen ? "true" : "false");
     keyBtn.classList.toggle("active", S.legendOpen);
@@ -589,16 +621,40 @@ export function mount(element, options) {
     renderSheet();
   }
 
-  // Escape closes the innermost open panel.
+  // Escape unwinds one step: a map popup, then the innermost open panel, then
+  // the selected place when focus is in its sheet or on the map.
   root.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || ev.defaultPrevented) return;
-    if (S.statusOpen) { ev.preventDefault(); setStatusOpen(false, true); }
+    const at = doc.activeElement;
+    const onMap = elMap.contains(at);
+    if (S.popup) { ev.preventDefault(); closePopup(); }
+    else if (S.statusOpen) { ev.preventDefault(); setStatusOpen(false, true); }
     else if (S.chipOpen) { ev.preventDefault(); setChipOpen(false, true); }
-    else if (S.legendOpen && elLegend.contains(doc.activeElement)) { ev.preventDefault(); setLegendOpen(false, true); }
-    else if (S.searchOpen && !combo.open && elSelector.contains(doc.activeElement)) { ev.preventDefault(); setSearchOpen(false, true); }
-    else if (S.sheet === "full" && elSheet.contains(doc.activeElement)) { ev.preventDefault(); setSheet("collapse"); }
-    else if (S.selectedId && elSheet.contains(doc.activeElement)) { ev.preventDefault(); closeSheet(); }
+    else if (S.legendOpen && (elLegend.contains(at) || at === keyBtn || onMap)) { ev.preventDefault(); setLegendOpen(false, !onMap); }
+    else if (S.searchOpen && !combo.open && elSelector.contains(at)) { ev.preventDefault(); setSearchOpen(false, true); }
+    else if (S.sheet === "full" && elSheet.contains(at)) {
+      ev.preventDefault();
+      setSheet("collapse");
+      // What was focused may have been in the part that just closed.
+      if (!elSheet.contains(doc.activeElement)) {
+        const more = elSheetBody.querySelector(".tsu-sheet-more");
+        if (more) more.focus({ preventScroll: true });
+      }
+    }
+    else if (S.selectedId && elSheet.contains(at)) { ev.preventDefault(); closeSheet(); }
+    else if (S.selectedId && onMap) { ev.preventDefault(); selectSite(null, "map"); }
   });
+
+  // A press outside an open status or copy panel closes it. The control that
+  // opens a panel is left alone: its own click decides.
+  doc.addEventListener("pointerdown", (ev) => {
+    if (S.destroyed || (!S.statusOpen && !S.chipOpen)) return;
+    const t = ev.target;
+    if (!t || !t.nodeType) return;
+    if (elStatusPanel.contains(t) || elChipPanel.contains(t) || elHeader.contains(t) || elSheet.contains(t)) return;
+    if (S.statusOpen) setStatusOpen(false);
+    if (S.chipOpen) setChipOpen(false);
+  }, { signal: abort.signal });
 
   // Swipe the sheet's grip up for more, down for less; a tap toggles.
   let gripStart = null;
@@ -650,13 +706,16 @@ export function mount(element, options) {
     });
   }
 
-  // Every data request of the page: <apiBase>/<name>, nothing else.
-  async function fetchEndpoints(names) {
-    const results = await Promise.allSettled(names.map((name) =>
-      fetchJson(win.fetch.bind(win), endpointUrl(opts.apiBase, name, opts.isStatic), abort.signal)));
-    return results.map((r, i) => (r.status === "fulfilled"
-      ? { name: names[i], ok: true, value: r.value }
-      : { name: names[i], ok: false, error: r.reason && r.reason.message ? r.reason.message : "request failed" }));
+  // Every data request of the page: <apiBase>/<name>, nothing else. The
+  // promise never rejects: a failure is a result with its reason.
+  function fetchOne(name) {
+    return fetchJson(win.fetch.bind(win), endpointUrl(opts.apiBase, name, opts.isStatic), abort.signal).then(
+      (value) => ({ name, ok: true, value }),
+      (err) => ({ name, ok: false, error: err && err.message ? err.message : "request failed" }));
+  }
+
+  function fetchEndpoints(names) {
+    return Promise.all(names.map(fetchOne));
   }
 
   async function loadEndpoints(names) {
@@ -684,7 +743,15 @@ export function mount(element, options) {
       // Read the three polled payloads together so they belong to one build.
       const got = {};
       for (const r of await fetchEndpoints(POLLED)) if (r.ok && r.value) got[r.name] = r.value;
-      if (S.destroyed || POLLED.some((name) => !got[name])) return;
+      if (S.destroyed) return;
+      if (POLLED.some((name) => !got[name])) {
+        // A newer build exists but one of its files did not arrive. Nothing
+        // is mixed; look again soon instead of waiting for the next round.
+        if (!S.refreshRetry) {
+          S.refreshRetry = win.setTimeout(() => { S.refreshRetry = null; refreshStatic().catch(() => {}); }, REFRESH_RETRY_SECONDS * 1000);
+        }
+        return;
+      }
       Object.assign(S.data, got);
       setClock(got.state);
       const key = solutionKey(S.data.state, S.data.sites);
@@ -716,23 +783,47 @@ export function mount(element, options) {
       applyData();
       return;
     }
-    const got = await loadEndpoints(POLLED.concat(ONCE));
+    // Every payload is asked for at once, and each part of the page is drawn
+    // as its payload arrives. The official status never waits for the map
+    // layers: it is on screen as soon as state has been read.
+    const pending = {};
+    for (const name of POLLED.concat(ONCE)) pending[name] = fetchOne(name);
+    const take = async (names) => {
+      const got = {};
+      for (const name of names) {
+        const r = await pending[name];
+        if (r.ok) { got[name] = r.value; delete S.loadErrors[name]; }
+        else S.loadErrors[name] = r.error;
+      }
+      return got;
+    };
+    const first = await take(["state"]);
     if (S.destroyed) return;
-    if (!got.state) {
+    if (!first.state) {
       S.conn.error = S.loadErrors.state || "request failed";
       S.conn.lost = true;
-      // Keep whatever static layers arrived (land) so the map frame is usable,
-      // but show no event data: there is none.
-      for (const name of ONCE) if (got[name]) S.data[name] = got[name];
+      // With no status there is no event to show. Only the coastline and the
+      // sea floor are kept, so the map frame is usable; wave lines, places
+      // and gauges that did arrive are not drawn without the status they
+      // belong to.
+      const frame = await take(["land", "basemap"]);
+      if (S.destroyed) return;
+      S.data = frame;
       applyData();
       return;
     }
     S.conn.everLoaded = true;
     S.conn.lost = false;
     S.conn.error = null;
-    Object.assign(S.data, got);
-    setClock(got.state);
-    S.solutionKey = solutionKey(got.state, got.sites);
+    S.data.state = first.state;
+    setClock(first.state);
+    applyData();
+    Object.assign(S.data, await take(["sites", "observations"]));
+    if (S.destroyed) return;
+    S.solutionKey = solutionKey(S.data.state, S.data.sites);
+    applyData();
+    Object.assign(S.data, await take(ONCE));
+    if (S.destroyed) return;
     applyData();
   }
 
@@ -788,10 +879,12 @@ export function mount(element, options) {
     return nowMinutes(originTime(), S.clock.now());
   }
 
+  // "Now" on the slider is the last step already reached, never the next one:
+  // the wave line drawn for now must not run ahead of the clock.
   function currentNowClamped() {
     const n = currentNowMinutes();
     if (n === null) return 0;
-    return clampMinutes(n, sliderMax(), S.isoIndex.step);
+    return nowStep(n, sliderMax(), S.isoIndex.step);
   }
 
   function goToNow() {
@@ -809,8 +902,8 @@ export function mount(element, options) {
     if (on === S.playing) return;
     if (on && sliderMax() === 0) return;
     S.playing = on;
+    // The name says what a press does; no pressed state on top of it.
     playBtn.textContent = on ? "Pause" : "Play";
-    playBtn.setAttribute("aria-pressed", on ? "true" : "false");
     playBtn.setAttribute("aria-label", on ? "Pause the wave timeline" : "Play the wave timeline");
     playBtn.classList.toggle("active", on);
     if (S.playTimer) { win.clearInterval(S.playTimer); S.playTimer = null; }
@@ -914,8 +1007,14 @@ export function mount(element, options) {
     keepFocus(elConn, () => {
       const state = S.data.state || null;
       const b = bannerView(state, { isStatic: opts.isStatic });
-      elLocal.hidden = !b.localSource;
-      if (b.localSource) setKids(elLocal, h("strong", null, b.localSourceMessage));
+      // An alert region: its words are replaced only when they change, so a
+      // screen reader does not repeat the same message at every rebuild.
+      const localText = b.localSource ? String(b.localSourceMessage) : "";
+      if (localText !== S.localText) {
+        S.localText = localText;
+        elLocal.hidden = !localText;
+        setKids(elLocal, localText ? h("strong", null, localText) : null);
+      }
       const where = opts.data ? "the preloaded data" : opts.apiBase;
       if (!S.conn.everLoaded && S.conn.error) {
         elConn.hidden = false;
@@ -1078,6 +1177,7 @@ export function mount(element, options) {
   // Everything the old header and its scrolling line carried, as a still list.
   function renderStatusPanel() {
     pillBtn.setAttribute("aria-expanded", S.statusOpen ? "true" : "false");
+    ctxChip.setAttribute("aria-expanded", S.statusOpen ? "true" : "false");
     elStatusPanel.hidden = !S.statusOpen;
     if (!S.statusOpen) { setKids(elStatusPanel); return; }
     const state = S.data.state || null;
@@ -1170,12 +1270,15 @@ export function mount(element, options) {
     const state = S.data.state || null;
     const labels = state && state.labels ? state.labels : {};
     const summary = sourceSummary(state);
+    // Parts of the picture that did not arrive, in plain words.
+    const missing = S.loading ? null : missingLayersText(S.loadErrors);
     setKids(elMapNote,
       h("span", null, "Arrival times: " + fmtText(labels.eta_definition, "definition not reported") + " "),
       h("span", { class: "tsu-source-line" }, "Sources: ",
         summary.length ? summary.map((s, i) => [i ? " | " : null, h("span", { class: "tsu-src tsu-src-" + s.statusKey }, s.text)])
           : "no source status received", ". "),
-      h("span", null, "Data as of " + fmtUtc(state ? state.data_as_of : null) + "."));
+      h("span", null, "Data as of " + fmtUtc(state ? state.data_as_of : null) + "."),
+      missing ? h("span", { class: "tsu-missing" }, " " + missing) : null);
   }
 
   // ---- render: list ----------------------------------------------------------
@@ -1194,7 +1297,10 @@ export function mount(element, options) {
     const countLine = shown + " of " + inRegion + " in " + where + ", earliest first. " +
       (S.coastalOnly ? "Only places inside a coastal alert area are listed. " : "") + clockNote(S.clock);
     const coastalLine = coastalCountText(coastalCounts(S.coastalIndex));
-    const sig = countLine + "|" + coastalLine + "|" + S.coastalOnly;
+    // A failed model run is said here, beside the model times and badges it
+    // affects, not only in the sources card at the foot of the page.
+    const modelError = modelErrorText(S.data.state || null);
+    const sig = countLine + "|" + coastalLine + "|" + S.coastalOnly + "|" + modelError;
     if (sig === S.listInfoSig) return;
     S.listInfoSig = sig;
     keepFocus(elListInfo, () => setKids(elListInfo,
@@ -1204,6 +1310,7 @@ export function mount(element, options) {
           type: "button", class: "wave-btn tsu-btn-inline" + (S.coastalOnly ? " active" : ""), "aria-pressed": S.coastalOnly ? "true" : "false",
           "data-fk": "coastal-only", onclick: () => { S.coastalOnly = !S.coastalOnly; renderList(); }
         }, "List only these")) : null,
+      modelError ? h("p", { class: "tsu-card-err tsu-list-modelerr" }, h("strong", null, "Model unavailable. "), modelError) : null,
       h("p", { class: "tsu-list-label" }, "Times, ranges and dashed MODEL badges: ", unofficial())));
   }
 
@@ -1258,7 +1365,11 @@ export function mount(element, options) {
           : (S.loading ? "Loading Tribal locations..." : "No Tribal location data received."));
       nodes.push(h("p", { class: "tsu-empty" }, msg));
     }
-    setKids(elList, nodes);
+    // Swapped in one step, and the scroll position put back: a refresh must
+    // not move the reader's place in the list.
+    const keepTop = elList.scrollTop;
+    elList.replaceChildren(...nodes);
+    if (elList.scrollTop !== keepTop) elList.scrollTop = keepTop;
     // One row is in the tab order: the selected one, or the first.
     const tabRow = (S.selectedId && S.rows.get(S.selectedId)) || S.rows.values().next().value;
     if (tabRow) tabRow.el.tabIndex = 0;
@@ -1267,6 +1378,7 @@ export function mount(element, options) {
       const r = S.rows.get(focusedId);
       r.el.tabIndex = 0;
       r.el.focus({ preventScroll: true });
+      if (elList.scrollTop !== keepTop) elList.scrollTop = keepTop;
     }
     renderListInfo();
   }
@@ -1313,9 +1425,10 @@ export function mount(element, options) {
       ev.preventDefault();
       selectSite(current, "list");
       return;
-    } else if (ev.key === "Escape" && S.selectedId) {
+    } else if (ev.key === "Escape" && S.selectedId && !S.popup && !S.statusOpen && !S.chipOpen) {
       ev.preventDefault();
       selectSite(null, "list");
+      if (current && S.rows.has(current)) S.rows.get(current).el.focus({ preventScroll: true });
       return;
     }
     if (next === null) return;
@@ -1326,23 +1439,43 @@ export function mount(element, options) {
     row.el.focus();
   }
 
+  // Closing the sheet puts keyboard focus back where the place was opened
+  // from. A list row is remembered by its place, not by its node: the list is
+  // redrawn on every selection and refresh.
   function closeSheet() {
-    const back = S.sheetOrigin && S.sheetOrigin.isConnected ? S.sheetOrigin : null;
+    const o = S.sheetOrigin || null;
     selectSite(null, "sheet");
     S.sheetOrigin = null;
-    const target = back || elSheetBody.querySelector(".tsu-sheet-listbtn") || searchBtn;
-    if (target) target.focus({ preventScroll: true });
+    let target = null;
+    if (o && o.row && S.rows.has(o.row)) target = S.rows.get(o.row).el;
+    else if (o && o.node && o.node.isConnected) target = o.node;
+    if (!target) target = elSheetBody.querySelector(".tsu-sheet-listbtn") || searchBtn;
+    if (!target) return;
+    // A row may be further down the page (phone): go back to it.
+    target.focus({ preventScroll: !(o && o.row) });
+  }
+
+  // True when most of the map is inside the window. On a phone the list is
+  // below the map, so a row can be chosen while the map is out of sight.
+  function mapOnScreen() {
+    const r = elMapContainer.getBoundingClientRect();
+    const seen = Math.min(r.bottom, win.innerHeight) - Math.max(r.top, 0);
+    return seen >= Math.min(r.height, win.innerHeight) * 0.6;
   }
 
   // One selection shared by the search, the list, the map and the sheet.
+  // Choosing the selected place again keeps it selected and shows it again;
+  // a place is cleared with the sheet's close button, Escape, or (with a
+  // mouse) a click on open water.
   function selectSite(id, from) {
+    closePopup();
     if (id && from !== "sheet") {
       const a = doc.activeElement;
-      S.sheetOrigin = from === "map" || from === "tap" ? (S.mapReady ? S.map.getCanvas() : null)
-        : a && a !== doc.body && root.contains(a) && !elSheet.contains(a) ? a : null;
+      S.sheetOrigin = from === "list" ? { row: id }
+        : from === "map" || from === "tap" ? { node: S.mapReady ? S.map.getCanvas() : null }
+          : a && a !== doc.body && root.contains(a) && !elSheet.contains(a) ? { node: a } : null;
     }
-    const same = id !== null && id === S.selectedId;
-    S.selectedId = same && from === "list" ? null : (id || null);
+    S.selectedId = id || null;
     if (S.selectedId && !S.viewById.has(S.selectedId)) S.selectedId = null;
     if (from !== "tap") S.tapText = null;
     S.sheet = sheetReduce(S.sheet, S.selectedId ? "select" : "clear");
@@ -1360,6 +1493,14 @@ export function mount(element, options) {
     renderSheet();
     renderResources();
     updateMapSelection(from === "list" || from === "select" ? "fly" : from === "map" || from === "tap" ? "reveal" : null);
+    // On a phone the map and the sheet are above the list. Go to them, so
+    // that choosing a row shows its place and does not change something
+    // off screen.
+    if (focusInList && S.selectedId && !mapOnScreen()) {
+      elMapContainer.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
+      const title = elSheetBody.querySelector(".tsu-sheet-title");
+      if (title) title.focus({ preventScroll: true });
+    }
   }
 
   // Scroll inside the list only when the list is its own scroll box (wide
@@ -1709,7 +1850,7 @@ export function mount(element, options) {
       if (!site) {
         setKids(elSheetBody,
           h("p", { class: "tsu-sheet-hint" }, S.views.length
-            ? "Touch a dot for its wave arrival time."
+            ? (S.noMap ? "Choose a place from the list or the search for its wave arrival time." : "Choose a place on the map for its wave arrival time.")
             : (S.loading ? "Loading Tribal locations..." : "No Tribal locations received.")),
           S.views.length ? h("button", {
             type: "button", class: "wave-btn tsu-sheet-listbtn", "data-fk": "sheet-list",
@@ -1905,6 +2046,7 @@ export function mount(element, options) {
           statusTag(s.statusKey, s.statusWord),
           s.lon !== null ? h("button", {
             type: "button", class: "wave-btn tsu-btn-inline", "data-fk": "gauge-" + s.id,
+            "aria-label": "Show " + s.name + " on the map",
             onclick: () => showStation(s, true)
           }, "Show on map") : null),
         h("dl", { class: "tsu-facts" },
@@ -1940,7 +2082,7 @@ export function mount(element, options) {
           fact("Fetched", s.retrievedAt),
           fact("Stale after", s.limit)),
         s.sourceUrl ? h("p", { class: "tsu-card-url" }, link(s.sourceUrl, s.sourceUrl)) : null));
-      const errs = Object.keys(S.loadErrors).map((name) => h("li", null, name + ": " + S.loadErrors[name]));
+      const errs = Object.keys(S.loadErrors).map((name) => h("li", null, layerWord(name) + ": " + S.loadErrors[name]));
       const modelError = modelErrorText(S.data.state || null);
       setKids(sourcesCard.body,
         modelError ? h("p", { class: "tsu-card-err" }, h("strong", null, "Model: UNAVAILABLE. "), modelError) : null,
@@ -2139,13 +2281,24 @@ export function mount(element, options) {
       if (!S.fitted) fitRegion(false);
     });
     map.on("click", onMapClick);
+    map.on("dblclick", () => { if (S.waterTimer) { win.clearTimeout(S.waterTimer); S.waterTimer = null; } });
+    // Once the reader has moved the map themselves, the page does not move
+    // it again unless they ask.
+    map.on("movestart", (e) => { if (e && e.originalEvent) S.moved = true; });
     map.on("mousemove", (e) => {
       const hit = hitTest(e.point);
       map.getCanvas().style.cursor = hit ? "pointer" : "";
     });
   }
 
+  // No map: the controls that only move the map go, and the hint stops
+  // pointing at dots that are not there.
   function mapMessage(text) {
+    S.noMap = true;
+    dash.classList.add("tsu-no-map");
+    for (const b of [zoomInBtn, zoomOutBtn, centerBtn, keyBtn]) b.hidden = true;
+    if (S.legendOpen) setLegendOpen(false);
+    renderSheet();
     elMapLoading.classList.add("hidden");
     elMapMsg.hidden = false;
     elMapMsg.textContent = text;
@@ -2250,6 +2403,7 @@ export function mount(element, options) {
     const map = S.map;
     const d = S.data;
     const set = (id, fc) => { const s = map.getSource(id); if (s) s.setData(fc && Array.isArray(fc.features) ? fc : EMPTY_FC); };
+    let refit = false;
     set("land", d.land);
     // The land layer is clipped to the basin. Keep the view inside that box
     // so its straight cut edges are never on screen.
@@ -2257,6 +2411,7 @@ export function mount(element, options) {
       S.landBoxFor = d.land;
       const clip = landClipBox(d.land);
       try { map.setMaxBounds(clip && isNarrow() ? [[clip[0][0], 0], [clip[1][0], 84]] : clip); } catch (err) { win.console.warn("tsunami map: could not set the view limits", err); }
+      if (S.fitted && !S.moved && !S.selectedId) refit = true;
     }
     set("hazard", d.hazard_zones);
     set("areas", d.site_areas);
@@ -2277,6 +2432,7 @@ export function mount(element, options) {
     updateMapTime();
     updateMapSelection(false);
     if (!S.fitted && S.views.length) { S.fitted = true; fitRegion(false); }
+    else if (refit) fitRegion(false);
   }
 
   // Optional shaded-depth images listed by the basemap payload. With preloaded
@@ -2457,22 +2613,48 @@ export function mount(element, options) {
     return null;
   }
 
+  // True when the event came from a mouse (or a pen), not a finger. A finger
+  // covers what it touches, so it gets help finding the nearest place; a
+  // mouse pointer is exact and gets exactly what it clicked.
+  function isMouseEvent(e) {
+    const o = e && e.originalEvent ? e.originalEvent : null;
+    if (o && typeof o.pointerType === "string" && o.pointerType) return o.pointerType !== "touch";
+    return !(win.matchMedia && win.matchMedia("(pointer: coarse)").matches);
+  }
+
   function onMapClick(e) {
     const f = hitTest(e.point);
+    const mouse = isMouseEvent(e);
+    if (S.waterTimer) { win.clearTimeout(S.waterTimer); S.waterTimer = null; }
     if (!f || f.layer.id === "rupture-fill" || f.layer.id === "hazard-fill") {
-      // Not on a dot: the nearest Tribal location within a finger's reach,
-      // with the distance said in the sheet.
-      const pick = tapPick(filterSites(S.views, { region: S.region, text: "", area: S.area }),
-        e.lngLat.lat, e.lngLat.lng, tapRadiusKm(e.lngLat.lat, S.map.getZoom()));
-      if (pick.site) {
-        closePopup();
-        S.tapText = tapText(pick);
-        selectSite(pick.site.id, "tap");
-        return;
-      }
-      if (!f) {
-        if (!S.selectedId) { S.tapText = tapText(pick); renderFindMsg(); }
-        return;
+      if (mouse) {
+        if (!f) {
+          // A click on open water closes a popup, or else lets go of the
+          // selected place. It waits a moment first, so that a double click
+          // to zoom changes nothing.
+          S.waterTimer = win.setTimeout(() => {
+            S.waterTimer = null;
+            if (S.destroyed) return;
+            if (S.popup) closePopup();
+            else if (S.selectedId) selectSite(null, "map");
+          }, 280);
+          return;
+        }
+      } else {
+        // A finger, not on a dot: the nearest Tribal location within its
+        // reach, with the distance said in the sheet.
+        const pick = tapPick(filterSites(S.views, { region: S.region, text: "", area: S.area }),
+          e.lngLat.lat, e.lngLat.lng, tapRadiusKm(e.lngLat.lat, S.map.getZoom()));
+        if (pick.site) {
+          S.tapText = tapText(pick);
+          selectSite(pick.site.id, "tap");
+          return;
+        }
+        if (!f) {
+          if (S.popup) closePopup();
+          else if (!S.selectedId) { S.tapText = tapText(pick); renderFindMsg(); }
+          return;
+        }
       }
     }
     const id = f.layer.id;
@@ -2604,6 +2786,8 @@ export function mount(element, options) {
     if (mapObserver) mapObserver.disconnect();
     for (const t of S.timers) win.clearInterval(t);
     if (S.playTimer) win.clearInterval(S.playTimer);
+    if (S.refreshRetry) win.clearTimeout(S.refreshRetry);
+    if (S.waterTimer) win.clearTimeout(S.waterTimer);
     closePopup();
     if (S.epiMarker) S.epiMarker.remove();
     if (S.map) { try { S.map.remove(); } catch (err) { /* already gone */ } }
