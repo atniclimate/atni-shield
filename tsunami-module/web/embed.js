@@ -47,6 +47,8 @@ import { ONCE, POLLED, endpointUrl, fetchJson, normalizeOptions, relativeToBase,
 const HERE = new URL(".", import.meta.url);
 const STYLE_ATTR = "data-tsu-style";
 const EMPTY_FC = { type: "FeatureCollection", features: [] };
+// How often an auto-published static copy looks in its own folder for a newer build.
+const STATIC_REFRESH_SECONDS = 120;
 
 // Map colours. MapLibre cannot read CSS custom properties, so the values in
 // embed.css are repeated here. Level colours are the reference dashboard's
@@ -605,7 +607,7 @@ export function mount(element, options) {
     S.searchIndex = buildSearchIndex(S.views);
     S.stations = stationViews(d.observations);
     S.isoIndex = isochroneIndex(d.isochrones);
-    if (S.selectedId && !S.viewById.has(S.selectedId)) S.selectedId = null;
+    if (S.selectedId && !S.viewById.has(S.selectedId)) { S.selectedId = null; S.sheet = sheetReduce(S.sheet, "clear"); }
     const max = S.isoIndex.last === null ? 0 : S.isoIndex.last;
     slider.max = String(max);
     slider.step = String(S.isoIndex.step);
@@ -629,16 +631,56 @@ export function mount(element, options) {
     });
   }
 
-  async function loadEndpoints(names) {
+  // Every data request of the page: <apiBase>/<name>, nothing else.
+  async function fetchEndpoints(names) {
     const results = await Promise.allSettled(names.map((name) =>
       fetchJson(win.fetch.bind(win), endpointUrl(opts.apiBase, name, opts.isStatic), abort.signal)));
+    return results.map((r, i) => (r.status === "fulfilled"
+      ? { name: names[i], ok: true, value: r.value }
+      : { name: names[i], ok: false, error: r.reason && r.reason.message ? r.reason.message : "request failed" }));
+  }
+
+  async function loadEndpoints(names) {
     const out = {};
-    results.forEach((r, i) => {
-      const name = names[i];
-      if (r.status === "fulfilled") { out[name] = r.value; delete S.loadErrors[name]; }
-      else S.loadErrors[name] = r.reason && r.reason.message ? r.reason.message : "request failed";
-    });
+    for (const r of await fetchEndpoints(names)) {
+      if (r.ok) { out[r.name] = r.value; delete S.loadErrors[r.name]; }
+      else S.loadErrors[r.name] = r.error;
+    }
     return out;
+  }
+
+  // A static copy that a scheduled job rebuilds (state.publication.auto):
+  // look in the same folder for a newer build and take it. A failed look
+  // changes nothing and shows no error bar: the chip already says when the
+  // copy has stopped being rebuilt. Selection, open panels, the map view and
+  // the slider stay as they are.
+  async function refreshStatic() {
+    if (S.destroyed || S.refreshing || !opts.isStatic || opts.data) return;
+    const cur = S.data.state || null;
+    if (!cur || !cur.publication || cur.publication.auto !== true) return;
+    S.refreshing = true;
+    try {
+      const peek = (await fetchEndpoints(["state"]))[0];
+      if (S.destroyed || !peek.ok || !peek.value || peek.value.server_time === cur.server_time) return;
+      // Read the three polled payloads together so they belong to one build.
+      const got = {};
+      for (const r of await fetchEndpoints(POLLED)) if (r.ok && r.value) got[r.name] = r.value;
+      if (S.destroyed || POLLED.some((name) => !got[name])) return;
+      Object.assign(S.data, got);
+      setClock(got.state);
+      const key = solutionKey(S.data.state, S.data.sites);
+      if (key !== S.solutionKey) {
+        S.solutionKey = key;
+        const again = await fetchEndpoints(["isochrones", "source", "site_areas", "hazard_zones"]);
+        if (S.destroyed) return;
+        for (const r of again) if (r.ok && r.value) S.data[r.name] = r.value;
+      }
+      applyData();
+    } catch (err) {
+      /* keep the last data */
+    } finally {
+      S.refreshing = false;
+    }
   }
 
   async function firstLoad() {
@@ -814,6 +856,7 @@ export function mount(element, options) {
     renderTime();
     updateMapTime();
     renderListInfo();
+    if (liveView().stale !== !!S.liveStale) renderChips();
     // Only the countdown changes with the clock; the rest of the sheet (and
     // its scroll position) is left alone.
     const sel = S.selectedId ? S.viewById.get(S.selectedId) : null;
@@ -883,8 +926,10 @@ export function mount(element, options) {
   // different-earthquake note, model-higher-than-official, and tsunami.gov.
   function renderChips() {
     const state = S.data.state || null;
-    const live = liveChipView(state, { isStatic: opts.isStatic });
+    const live = liveView();
+    S.liveStale = live.stale;
     liveChip.hidden = !live.show;
+    liveChip.classList.toggle("tsu-chip-stale", live.stale);
     if (live.show) {
       setKids(liveChip, live.short);
       liveChip.setAttribute("aria-label", live.short + ". Show details about this copy.");
@@ -911,9 +956,14 @@ export function mount(element, options) {
     renderChipPanel();
   }
 
+  // The device clock is used here only to measure how old the build is.
+  function liveView() {
+    return liveChipView(S.data.state || null, { isStatic: opts.isStatic, nowMs: Date.now() });
+  }
+
   function renderChipPanel() {
     const state = S.data.state || null;
-    const live = liveChipView(state, { isStatic: opts.isStatic });
+    const live = liveView();
     const coastal = coastalView(state);
     const kind = S.chipKind === "coastal" ? "coastal" : "live";
     const open = S.chipOpen && (kind === "coastal" ? coastal.show : live.show);
@@ -2434,6 +2484,9 @@ export function mount(element, options) {
   loadResources();
 
   S.timers.push(win.setInterval(tick, 5000));
+  if (opts.isStatic && !opts.data) {
+    S.timers.push(win.setInterval(() => { refreshStatic().catch(() => {}); }, STATIC_REFRESH_SECONDS * 1000));
+  }
   if (!opts.isStatic && !opts.data) {
     S.timers.push(win.setInterval(() => { poll().catch(() => {}); }, opts.pollSeconds * 1000));
   }

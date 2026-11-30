@@ -380,6 +380,9 @@
 .tsu-root .tsu-chip:hover { background: rgba(24, 34, 50, 0.92); }
 .tsu-root .tsu-chip-live { background: rgba(44, 35, 4, 0.92); border-color: var(--tsu-amber-line); color: var(--tsu-amber-ink); }
 .tsu-root .tsu-chip-live:hover, .tsu-root .tsu-chip-live[aria-expanded="true"] { background: rgba(70, 55, 8, 0.95); }
+/* An auto-published copy that has stopped being rebuilt: louder, still text first. */
+.tsu-root .tsu-chip-live.tsu-chip-stale, .tsu-root .tsu-chip-live.tsu-chip-stale:hover,
+.tsu-root .tsu-chip-live.tsu-chip-stale[aria-expanded="true"] { background: var(--tsu-stale); border-color: var(--tsu-stale); color: #1A1002; font-weight: 800; }
 .tsu-root .tsu-chip-ctx { border-color: #FFFFFF; }
 .tsu-root .tsu-chip-model { background: rgba(44, 35, 4, 0.9); border: 1.5px dashed #E0B341; color: var(--tsu-amber-ink); }
 /* Other official coastal hazards (NWS): their own sea colour, never a tsunami level colour. */
@@ -1171,6 +1174,7 @@
   .tsu-root .map-legend, .tsu-root .wave-time-panel, .tsu-root .selector-section, .tsu-root .tsu-panel-close,
   .tsu-root .tsu-sheet-more, .tsu-root .tsu-sheet-listbtn, .tsu-root .tsu-search-close { border: 1px solid CanvasText; }
   .tsu-root .tsu-badge.tsu-badge-model, .tsu-root .tsu-chip-model { border-style: dashed; }
+  .tsu-root .tsu-chip-live.tsu-chip-stale { color: CanvasText; border: 3px double CanvasText; }
   .tsu-root .tsu-glass, .tsu-root .tsu-pill, .tsu-root .tsu-chip, .tsu-root .tsu-ctl-btn {
     background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none;
   }

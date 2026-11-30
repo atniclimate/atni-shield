@@ -8,7 +8,7 @@
 
 import { UNOFFICIAL_LABEL } from "./levels.js";
 import { isNumber } from "./format.js";
-import { countdown, fmtUtcShort } from "./time.js";
+import { countdown, fmtUtc, fmtUtcShort, parseTime } from "./time.js";
 import {
   HAZARD_ZONE_CAVEAT, alertBannerView, bannerView, comparisonView, eventView, officialContextView,
   statusWord, tickerItems
@@ -61,13 +61,42 @@ export function pillView(state, region, { loading = false, connLost = false } = 
 
 // "Not live" chip for a replay or a static copy. The data-as-of time comes
 // from the data, never from the clock.
-export function liveChipView(state, { isStatic = false } = {}) {
+//
+// A static copy that a scheduled job rebuilds carries
+// state.publication = { auto: true, cadence_minutes: N }. It says how often it
+// is rebuilt, and turns into a warning when the build time (state.server_time)
+// is more than three cadences behind the reader's clock. The clock is only
+// compared against the build time; it never stands in for a record time.
+export function liveChipView(state, { isStatic = false, nowMs = null } = {}) {
   const b = bannerView(state, { isStatic });
-  if (!state || !b.replay) return { show: false, short: null, lines: [] };
+  if (!state || !b.replay) return { show: false, short: null, lines: [], auto: false, stale: false };
+  const pub = state.publication || null;
+  if (!isStatic || !pub || pub.auto !== true) {
+    return {
+      show: true,
+      short: "Not live - data as of " + fmtUtcShort(state.data_as_of, "not reported"),
+      lines: [b.replayText + ".", b.replayDetail, b.staticNote].filter(Boolean),
+      auto: false,
+      stale: false
+    };
+  }
+  const n = isNumber(pub.cadence_minutes) && pub.cadence_minutes > 0 ? pub.cadence_minutes : 10;
+  const asOf = fmtUtcShort(state.data_as_of, "not reported");
+  const built = parseTime(state.server_time);
+  const lines = [
+    "This page is rebuilt about every " + n + " minutes from official sources. Data as of " + fmtUtc(state.data_as_of) + ".",
+    "Page built " + fmtUtc(state.server_time) + ".",
+    "It is still a copy, not the official source."
+  ];
+  const ageMin = typeof nowMs === "number" && Number.isFinite(nowMs) && built !== null ? (nowMs - built) / 60000 : null;
+  const stale = ageMin !== null && ageMin > 3 * n;
+  if (stale) lines.unshift("This page has not been rebuilt for over " + Math.floor(ageMin) + " minutes. Check tsunami.gov.");
   return {
     show: true,
-    short: "Not live - data as of " + fmtUtcShort(state.data_as_of, "not reported"),
-    lines: [b.replayText + ".", b.replayDetail, b.staticNote].filter(Boolean)
+    short: (stale ? "May be out of date" : "Updated about every " + n + " min") + " - data as of " + asOf,
+    lines,
+    auto: true,
+    stale
   };
 }
 
