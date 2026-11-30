@@ -484,16 +484,17 @@
    word "Details" is kept for screen readers. No round shapes. */
 .tsu-root .tsu-band-q { display: none; }
 .tsu-root .tsu-band.tsu-band-quiet { float: right; position: relative; z-index: 1; flex-wrap: nowrap; align-items: center; column-gap: 0.375rem;
-  min-height: var(--tsu-touch); margin: 0.5rem 0.75rem 0.25rem 0; padding: 0 0.25rem 0 0.75rem; border-radius: 0; }
+  min-height: 2rem; margin: 0.5rem 0.75rem 0.25rem 0; padding: 0 0.625rem 0 0.25rem; border-radius: 0; cursor: pointer; }
 .tsu-root .tsu-band-quiet .tsu-band-lead { flex: none; padding: 0; }
-.tsu-root .tsu-band-quiet .tsu-band-level { font-size: var(--tsu-fs-14); letter-spacing: 0.04em; }
+.tsu-root .tsu-band-quiet .tsu-band-level { font-size: var(--tsu-fs-14); letter-spacing: 0.06em; }
 .tsu-root .tsu-band-quiet .tsu-band-verify,
 .tsu-root .tsu-band-quiet .tsu-band-chev { display: none; }
 .tsu-root .tsu-band-quiet .tsu-band-door-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.tsu-root .tsu-band-quiet .tsu-band-door { align-self: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; margin: 0; padding: 0; border-radius: 0; }
-.tsu-root .tsu-band-quiet .tsu-band-door::after { inset: -0.25rem; }
-.tsu-root .tsu-band-quiet .tsu-band-q { display: inline-flex; align-items: center; justify-content: center; width: 1.625rem; height: 1.625rem; border: 2px solid currentColor; border-radius: 0;
-  font: 700 var(--tsu-fs-16)/1 var(--tsu-font-display); }
+/* "? INFO": the "?" first, then the word; the whole button opens Details. */
+.tsu-root .tsu-band-quiet .tsu-band-door { order: -1; align-self: center; justify-content: center; min-width: 1.5rem; min-height: 2rem; margin: 0; padding: 0; border-radius: 0; }
+.tsu-root .tsu-band-quiet .tsu-band-door::after { inset: -0.375rem -0.25rem; }
+.tsu-root .tsu-band-quiet .tsu-band-q { display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.25rem; border: 1.5px solid currentColor; border-radius: 0;
+  font: 700 var(--tsu-fs-14)/1 var(--tsu-font-display); }
 .tsu-root .tsu-band-quiet .tsu-band-door[aria-expanded="true"] { background: transparent; color: inherit; }
 .tsu-root .tsu-band-quiet .tsu-band-door[aria-expanded="true"] .tsu-band-q { background: var(--tsu-face-selected); color: var(--tsu-ink-on-selected); border-color: var(--tsu-face-selected); }
 /* The tsunami box: top left, beside the button (a new block formatting

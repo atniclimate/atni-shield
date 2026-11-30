@@ -381,7 +381,8 @@ export function createStatus(ctx) {
     const quiet = QUIET_LEVELS.has(v.band.levelKey);
     const bandCls = "tsu-band tsu-lvl-" + v.band.levelKey + " tsu-band-ink-" + v.band.ink + (quiet ? " tsu-band-quiet" : "");
     changed = setClass(band, bandCls) || changed;
-    changed = setText(levelEl, v.band.levelShort) || changed;
+    // The quiet button reads "? INFO"; the full word stays for screen readers in Details.
+    changed = setText(levelEl, quiet && v.band.levelKey === "information" ? "INFO" : v.band.levelShort) || changed;
     changed = patchFlags(flagsEl, v.band.flags) || changed;
     const box = quiet && v.box && v.box.show ? v.box : null;
     changed = setClass(headEl, "tsu-status-head" + (box ? " tsu-status-box" + (box.confirmed ? " is-confirmed" : " is-unconfirmed") : "")) || changed;
