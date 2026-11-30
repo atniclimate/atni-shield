@@ -1,0 +1,5 @@
+node_modules/
+*.tgz
+# local-only: sample payloads and the CSS lift tool (it reads a local reference file)
+fixtures/
+tools/

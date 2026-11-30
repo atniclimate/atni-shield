@@ -1,0 +1,654 @@
+/* ATNI-SHIELD tsunami module UI. Every rule is scoped under .tsu-root.
+ *
+ * Cascade order (set by embed.js): vendor/maplibre-gl/maplibre-gl.css, then
+ * dashboard.css (the operator's reference dashboard styles, lifted and scoped
+ * by tools/lift_reference_css.py), then dashboard-photo.css (its background
+ * photo, optional), then this file. This file adds what the reference did not
+ * have (level badges, the unofficial-model label, the arrival list, banners,
+ * the search box, source status) and adjusts the reference where the
+ * operator's layout revisions and the module's rules need it: a tight header,
+ * the full browser width, glass overlays on the map, no heavy left borders.
+ *
+ * Map land, ink and ground colours are ATNI interface tokens, re-typed from
+ * I:\dynamic-drought-module\src\config\interface-tokens.ts at commit
+ * 9dbaf25bb4dd (the "Map-side mirrors" of app.css):
+ *   --surface-base #010B13, --surface-overlay #1E242C, --surface-hover #2A3138,
+ *   --ink #E8ECF0, --ink-soft #C6CBD4, --ink-faint #8A94A6, --ink-strong #FFFFFF.
+ * Level colours are the reference dashboard's danger colours. The same values
+ * are repeated in embed.js for the map, which cannot read CSS custom properties.
+ */
+
+.tsu-root {
+  --tsu-base: #010B13;
+  --tsu-overlay: #1E242C;
+  --tsu-hover: #2A3138;
+  --tsu-ink: #E8ECF0;
+  --tsu-ink-soft: #C6CBD4;
+  --tsu-ink-faint: #A3ACBA;
+  --tsu-ink-strong: #FFFFFF;
+  --tsu-rule: rgba(255, 255, 255, 0.18);
+  --tsu-rule-soft: rgba(255, 255, 255, 0.1);
+  --tsu-ocean: #06182B;
+  --tsu-warning: #EF4444;
+  --tsu-advisory: #F97316;
+  --tsu-watch: #EAB308;
+  --tsu-information: #9DB4FF;
+  --tsu-no-threat: #22C55E;
+  --tsu-under-evaluation: #C792EA;
+  --tsu-front: #22D3EE;
+  --tsu-source: #FF6BD6;
+  --tsu-gauge: #14B8A6;
+  --tsu-focus: #FFD166;
+  --tsu-stale: #FFB454;
+  --tsu-bad: #FF8A8E;
+  --tsu-ok: #7FD6A4;
+  /* Glass: dark enough that white text keeps WCAG AA contrast over the
+     lightest part of the map (shallow-water bathymetry), with a blur behind. */
+  --tsu-glass-bg: rgba(6, 13, 24, 0.72);
+  --tsu-glass-solid: #0A1422;
+  --tsu-glass-border: rgba(255, 255, 255, 0.2);
+  --tsu-text-max: 84ch;
+
+  container-type: inline-size;
+  container-name: tsu;
+  box-sizing: border-box;
+  background: #0A1628;
+  color: #FFFFFF;
+  text-align: left;
+  -webkit-text-size-adjust: 100%;
+}
+
+.tsu-root [hidden] { display: none !important; }
+.tsu-root a { overflow-wrap: anywhere; }
+.tsu-root .tsu-about a, .tsu-root .tsu-card a, .tsu-root .tsu-bulletin a, .tsu-root .tsu-status-note a,
+.tsu-root .active-alert-meta a, .tsu-root .tsu-pop a, .tsu-root .track-sub a { color: var(--tsu-front); }
+.tsu-root :focus-visible { outline: 3px solid var(--tsu-focus); outline-offset: 2px; }
+.tsu-root .tribe-select:focus-visible { outline: 3px solid var(--tsu-focus); outline-offset: 2px; }
+.tsu-root .tsu-sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+/* Glass surface for everything that sits on the map or the photo. */
+.tsu-root .tsu-glass {
+  background: var(--tsu-glass-bg);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.15);
+  border: 1px solid var(--tsu-glass-border);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tsu-root .tsu-glass { background: var(--tsu-glass-solid); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .tsu-root .tsu-glass { background: var(--tsu-glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* ---- page: the full browser width, small outer padding ---- */
+
+.tsu-root .flood-dashboard {
+  /* Set here, not on the root: the root is the query container and its own
+     container queries cannot restyle it. */
+  --tsu-map-h: clamp(20rem, 62vh, 34rem);
+  --dash-pad: 0.875rem;
+  max-width: none;
+  margin: 0;
+  padding: var(--dash-pad);
+}
+.tsu-root .dashboard-grid { gap: 0.875rem; }
+/* Calm: no hover lift on cards or alert rows. A transform on the map's card
+   would also shift the map under the pointer. */
+.tsu-root .dashboard-card:hover { transform: none; }
+.tsu-root .active-alert-item:hover { transform: none; }
+.tsu-root .dashboard-card { overflow: visible; min-width: 0; }
+.tsu-root .card-body, .tsu-root .selector-section, .tsu-root .dashboard-header { min-width: 0; }
+.tsu-root .card-header { padding: 0.4rem 0.9rem; }
+.tsu-root .card-body { padding: 0.75rem 0.9rem; }
+.tsu-root .card-footer { padding: 0.35rem 0.9rem; color: var(--text-secondary); }
+/* Readable line length inside text blocks, however wide the page is. */
+.tsu-root .track-note, .tsu-root .tsu-panel-note, .tsu-root .tsu-about p, .tsu-root .tsu-about li,
+.tsu-root .active-alert-headline, .tsu-root .tsu-compare-note, .tsu-root .tsu-card-detail,
+.tsu-root .tsu-map-note, .tsu-root .tsu-bulletin p, .tsu-root .tsu-bulletin li { max-width: var(--tsu-text-max); }
+
+/* ---- header: one tight row that stays on screen ---- */
+
+.tsu-root .flood-dashboard > .tsu-top { position: sticky; top: 0; z-index: 30; margin-bottom: 0.6rem; }
+.tsu-root .dashboard-header {
+  background: rgba(6, 12, 22, 0.94);
+  min-height: 0;
+  max-height: none;
+  margin-bottom: 0;
+  padding: 0.3rem 0.75rem 0.25rem;
+  box-shadow: 0 0.25rem 0.9rem rgba(0, 0, 0, 0.5);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.1rem 0.9rem;
+  align-items: center;
+}
+.tsu-root .dashboard-header .header-title { flex: none; }
+.tsu-root .header-title h1 { font-size: 1.15rem; line-height: 1.1; white-space: nowrap; }
+.tsu-root .alert-icon { display: none; }
+/* The main alert: a tint and a thin border, no heavy edge, no glow, no pulse. */
+.tsu-root .dashboard-header .alert-banner {
+  min-width: 0;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: none;
+  animation: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: #FFFFFF;
+  display: block;
+}
+.tsu-root .dashboard-header .alert-banner.status-warning { border-color: rgba(239, 68, 68, 0.8); }
+.tsu-root .dashboard-header .alert-banner.status-watch { border-color: rgba(234, 179, 8, 0.7); }
+.tsu-root .dashboard-header .alert-banner.status-none { border-color: rgba(34, 197, 94, 0.6); }
+.tsu-root .dashboard-header .alert-banner.status-info { background: rgba(157, 180, 255, 0.12); border-color: rgba(157, 180, 255, 0.6); }
+.tsu-root .dashboard-header .alert-banner.status-unknown { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.5); }
+.tsu-root .alert-content { display: flex; align-items: center; gap: 0.2rem 0.75rem; flex-wrap: wrap; min-width: 0; }
+.tsu-root .tsu-hmain { flex: 1 1 16rem; min-width: 0; }
+.tsu-root .alert-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.6rem; margin: 0; font-size: 0.95rem; line-height: 1.25; }
+.tsu-root .tsu-alert-headline { font-family: var(--font-display); font-weight: 700; color: #FFFFFF; }
+.tsu-root .tsu-alert-region { font-weight: 700; color: #FFFFFF; }
+.tsu-root .alert-detail { color: #FFFFFF; opacity: 1; font-size: 0.78rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.tsu-root .tsu-status-note { font-size: 0.72rem; font-weight: 700; color: #FFFFFF; letter-spacing: 0.02em; white-space: nowrap; }
+
+/* Ticker: one line of secondary official context. It scrolls; hover or focus
+   pauses it; with reduced motion it stands still and scrolls by hand. */
+.tsu-root .tsu-ticker {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: #FFF3D6;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  position: relative;
+}
+.tsu-root .tsu-ticker-track { display: inline-flex; white-space: nowrap; animation: tsu-ticker var(--tsu-ticker-s, 40s) linear infinite; will-change: transform; }
+.tsu-root .tsu-ticker:hover .tsu-ticker-track, .tsu-root .tsu-ticker:focus .tsu-ticker-track,
+.tsu-root .tsu-ticker:focus-within .tsu-ticker-track { animation-play-state: paused; }
+.tsu-root .tsu-ticker-run { display: inline-block; padding-right: 0; }
+.tsu-root .tsu-ticker-dot { color: var(--tsu-stale); font-weight: 700; padding: 0 0.4rem; }
+@keyframes tsu-ticker {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+/* ---- banners above the header (never in the ticker) ---- */
+
+.tsu-root .tsu-local {
+  background: var(--tsu-warning);
+  color: #1A0204;
+  padding: 0.7rem 1rem;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  border: 3px solid #FFFFFF;
+}
+.tsu-root .tsu-local strong { color: #1A0204; font-weight: 800; }
+.tsu-root .tsu-replay {
+  background: repeating-linear-gradient(135deg, #3A2E05 0 14px, #2C2304 14px 28px);
+  color: #FFE9A8;
+  padding: 0.1rem 0.75rem;
+  border: 1px solid #8A6D10;
+  font-size: 0.78rem;
+}
+.tsu-root .tsu-replay strong { color: #FFE14D; letter-spacing: 0.04em; }
+.tsu-root .tsu-conn { background: #3B0D10; color: #FFD9DA; padding: 0.45rem 0.75rem; border: 1px solid var(--tsu-warning); font-size: var(--text-small); }
+.tsu-root .tsu-conn strong { color: #FFFFFF; }
+
+/* ---- level badges: always text, colour second ---- */
+
+.tsu-root .tsu-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  line-height: 1.45;
+  white-space: nowrap;
+  color: #05090D;
+  background: #9AA7B2;
+  vertical-align: baseline;
+}
+.tsu-root .tsu-badge-big { font-size: 1.15rem; padding: 1px 11px; letter-spacing: 0.06em; }
+.tsu-root .tsu-badge-small { font-size: 0.68rem; padding: 0 5px; }
+.tsu-root .tsu-badge.tsu-lvl-warning { background: var(--tsu-warning); }
+.tsu-root .tsu-badge.tsu-lvl-advisory { background: var(--tsu-advisory); }
+.tsu-root .tsu-badge.tsu-lvl-watch { background: var(--tsu-watch); }
+.tsu-root .tsu-badge.tsu-lvl-information { background: var(--tsu-information); }
+.tsu-root .tsu-badge.tsu-lvl-no_threat { background: var(--tsu-no-threat); }
+.tsu-root .tsu-badge.tsu-lvl-under_evaluation { background: var(--tsu-under-evaluation); }
+.tsu-root .tsu-badge.tsu-lvl-cancelled { background: #FFFFFF; color: #05090D; border: 1px solid #FFFFFF; }
+.tsu-root .tsu-badge.tsu-lvl-not_reported, .tsu-root .tsu-badge.tsu-lvl-unknown {
+  background: transparent; color: #FFFFFF; border: 1px dashed var(--tsu-ink-soft);
+}
+/* A model band is never drawn like an official level: dashed frame, no fill. */
+.tsu-root .tsu-badge.tsu-badge-model { background: rgba(0, 0, 0, 0.35); border: 1.5px dashed currentColor; }
+.tsu-root .tsu-badge-model.tsu-lvl-warning { color: #FCA5A5; }
+.tsu-root .tsu-badge-model.tsu-lvl-advisory { color: #FDBA74; }
+.tsu-root .tsu-badge-model.tsu-lvl-information { color: #C7D4FF; }
+.tsu-root .tsu-badge-model.tsu-lvl-unknown { color: #FFFFFF; }
+
+.tsu-root .tsu-unofficial {
+  display: inline-block;
+  font-family: var(--font-body);
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  color: #FFE9A8;
+  border: 1px solid #8A6D10;
+  background: #2C2304;
+  border-radius: 3px;
+  padding: 0 5px;
+  text-transform: none;
+}
+
+.tsu-root .tsu-tag {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--tsu-ink-faint);
+  color: #FFFFFF;
+}
+.tsu-root .tsu-tag.tsu-st-ok { border-color: var(--tsu-ok); color: var(--tsu-ok); }
+.tsu-root .tsu-tag.tsu-st-stale { border-color: var(--tsu-stale); color: #1A1002; background: var(--tsu-stale); }
+.tsu-root .tsu-tag.tsu-st-unavailable { border-color: var(--tsu-bad); color: #1A0204; background: var(--tsu-bad); }
+.tsu-root .tsu-tag.tsu-st-flag { border-color: #FFFFFF; color: #05090D; background: #FFFFFF; }
+
+.tsu-root .tsu-kicker {
+  font-size: 0.72rem; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-secondary);
+}
+.tsu-root .tsu-k { color: var(--tsu-ink-faint); font-size: 0.82em; text-transform: uppercase; letter-spacing: 0.05em; margin-right: 2px; }
+.tsu-root .tsu-facts { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.tsu-root .tsu-fact { min-width: 0; }
+.tsu-root .tsu-fact dt { font-size: 0.68rem; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--tsu-ink-faint); }
+.tsu-root .tsu-fact dd { font-variant-numeric: tabular-nums; color: var(--tsu-ink); overflow-wrap: anywhere; }
+.tsu-root .tsu-plain { list-style: disc; padding-left: 1.25rem; }
+
+/* ---- find a location: search box, "My location", region buttons, one row ---- */
+
+.tsu-root .selector-section { padding: 0.45rem 0.6rem; margin-bottom: 0.6rem; position: relative; z-index: 20; }
+.tsu-root .tsu-find { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.4rem; }
+.tsu-root .tsu-combo { position: relative; flex: 1 1 18rem; min-width: 0; }
+.tsu-root .tsu-combo-input { min-height: 2.4rem; padding: 0.35rem 0.6rem; cursor: text; }
+.tsu-root .tsu-combo-input::placeholder { color: var(--text-secondary); opacity: 1; }
+.tsu-root .tsu-combo-list {
+  position: absolute; left: 0; right: 0; top: calc(100% + 2px); z-index: 60;
+  list-style: none; max-height: min(22rem, 55vh); overflow-y: auto;
+  background: rgba(6, 13, 24, 0.94);
+  box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.6);
+}
+.tsu-root .tsu-combo-opt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; padding: 0.3rem 0.6rem; cursor: pointer; border-bottom: 1px solid var(--tsu-rule-soft); }
+.tsu-root .tsu-combo-opt:hover { background: rgba(255, 255, 255, 0.08); }
+.tsu-root .tsu-combo-active, .tsu-root .tsu-combo-active:hover { background: rgba(34, 211, 238, 0.22); outline: 2px solid var(--tsu-front); outline-offset: -2px; }
+.tsu-root .tsu-combo-label { font-weight: 700; color: #FFFFFF; }
+.tsu-root .tsu-combo-sub { font-size: 0.76rem; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-combo-none { padding: 0.5rem 0.6rem; color: var(--tsu-ink-soft); }
+.tsu-root .state-buttons { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0; }
+.tsu-root .state-btn { padding: 0.3rem 0.7rem; min-height: 2.4rem; border-width: 1px; flex: 1 1 auto; }
+.tsu-root .state-btn.active { color: #06202A; }
+.tsu-root .state-btn.active:hover { background: var(--accent-primary); color: #06202A; }
+.tsu-root .tsu-me-btn { display: inline-flex; align-items: center; gap: 0.35rem; flex: 0 0 auto; }
+.tsu-root .tsu-me-btn svg { width: 1.1rem; height: 1.1rem; }
+.tsu-root .tsu-narrow-only { display: none; }
+.tsu-root .tsu-me-btn:disabled { opacity: 0.6; cursor: progress; }
+.tsu-root .tsu-find-msg { margin-top: 0.35rem; font-size: 0.82rem; color: #FFFFFF; display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; align-items: center; max-width: 120ch; }
+.tsu-root .tsu-geo-bad { color: #FFD9DA; }
+.tsu-root .alert-filter-btn.active, .tsu-root .map-view-btn.active { font-weight: 700; }
+
+/* ---- map card: the map is the dominant element ---- */
+
+.tsu-root .card-badge.tsu-badge-attn { background: #3A2E05; color: #FFE14D; border: 1px solid #8A6D10; }
+.tsu-root .tsu-src-stale { color: var(--tsu-stale); font-weight: 700; }
+.tsu-root .tsu-src-unavailable, .tsu-root .tsu-src-unknown { color: var(--tsu-bad); font-weight: 700; }
+.tsu-root .event-strip { padding: 0.25rem 0.7rem; margin-bottom: 0.5rem; gap: 0.1rem 1rem; }
+.tsu-root .event-mag { font-size: 1.2rem; }
+
+.tsu-root .tsu-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+.tsu-root .tsu-mapcol { min-width: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.tsu-root .tsu-map-note { font-size: var(--text-micro); color: var(--text-secondary); }
+
+/* Narrow: the legend sits under the map instead of over it. */
+.tsu-root .tribal-map-container { height: auto; min-height: 0; overflow: visible; display: flex; flex-direction: column; background: transparent; }
+.tsu-root .tribal-map { height: var(--tsu-map-h); background: var(--tsu-ocean); z-index: auto; }
+/* A popup opens over the time panel and the legend, never under them. */
+.tsu-root .maplibregl-popup { z-index: 1200; }
+.tsu-root .map-legend {
+  position: static; margin-top: 0.4rem; padding: 0.35rem 0.6rem; color: #FFFFFF;
+  display: flex; flex-direction: column; gap: 0.25rem; right: auto;
+  background: var(--tsu-glass-bg);
+}
+.tsu-root .tsu-legend-items { display: flex; flex-wrap: wrap; gap: 0.15rem 0.8rem; }
+.tsu-root .map-loading { bottom: auto; height: var(--tsu-map-h); }
+.tsu-root .map-loading.hidden { display: none; }
+.tsu-root .map-view-controls { top: calc(var(--tsu-map-h) / 2); }
+.tsu-root .map-view-btn, .tsu-root .map-center-btn { background: var(--tsu-glass-bg); color: #FFFFFF; }
+.tsu-root .map-view-btn.active { background: rgba(34, 211, 238, 0.3); color: #FFFFFF; border-color: var(--tsu-front); }
+.tsu-root .map-center-btn { bottom: auto; top: calc(var(--tsu-map-h) - 3.25rem); }
+.tsu-root .tsu-map-msg {
+  position: absolute; left: 0; right: 0; top: 0; height: var(--tsu-map-h); display: flex; align-items: center; justify-content: center;
+  padding: 1.5rem; text-align: center; background: var(--tsu-ocean); color: #FFFFFF; z-index: 1500;
+}
+.tsu-root .wave-time-panel { background: var(--tsu-glass-bg); width: min(22rem, calc(100% - 4.5rem)); padding: 0.3rem 0.6rem; }
+.tsu-root .wave-clock { font-variant-numeric: tabular-nums; }
+.tsu-root .tsu-wave-plus { color: var(--accent-primary); }
+.tsu-root .wave-sub { color: #FFFFFF; font-variant-numeric: tabular-nums; }
+.tsu-root .wave-btn { color: #FFFFFF; min-height: 2rem; }
+.tsu-root .wave-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.tsu-root .tsu-slider-wrap { position: relative; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; }
+.tsu-root .wave-controls .tsu-slider { width: 100%; cursor: pointer; }
+.tsu-root .tsu-now-tick {
+  position: absolute; top: 0; bottom: 0;
+  left: calc(8px + (100% - 16px) * var(--tsu-now, 0));
+  width: 0; border-left: 2px dashed #FFFFFF; pointer-events: none;
+}
+.tsu-root .tsu-btn-inline { margin-left: 0.5rem; }
+
+.tsu-root .tsu-map-caption { font-size: var(--text-micro); color: #FFFFFF; display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; align-items: center; }
+.tsu-root .tsu-hazard-cap { color: var(--tsu-focus); font-weight: 650; white-space: normal; }
+.tsu-root .tsu-layers { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 1rem; font-size: var(--text-micro); color: #FFFFFF; }
+.tsu-root .tsu-toggle { display: flex; align-items: center; gap: 0.35rem; }
+.tsu-root .tsu-toggle input { width: 0.95rem; height: 0.95rem; accent-color: var(--tsu-front); flex: 0 0 auto; }
+.tsu-root .tsu-toggle input:disabled + label { color: var(--text-secondary); }
+
+/* legend swatches */
+.tsu-root .legend-swatch.tsu-sw-dot { border-radius: 50%; border: 1.5px solid var(--tsu-base); background: #9AA7B2; }
+.tsu-root .legend-swatch.tsu-lvl-warning { background: var(--tsu-warning); }
+.tsu-root .legend-swatch.tsu-lvl-advisory { background: var(--tsu-advisory); }
+.tsu-root .legend-swatch.tsu-lvl-watch { background: var(--tsu-watch); }
+.tsu-root .legend-swatch.tsu-lvl-information { background: var(--tsu-information); }
+.tsu-root .legend-swatch.tsu-lvl-no_threat { background: var(--tsu-no-threat); }
+.tsu-root .legend-swatch.tsu-lvl-under_evaluation { background: var(--tsu-under-evaluation); }
+.tsu-root .legend-swatch.tsu-lvl-not_reported { background: var(--tsu-hover); border-color: var(--tsu-ink-faint); }
+.tsu-root .legend-swatch.tsu-sw-source { border-radius: 50%; background: var(--tsu-source); border: 1.5px solid #FFFFFF; }
+.tsu-root .legend-swatch.tsu-sw-gauge { border-radius: 50%; background: var(--tsu-base); border: 2.5px solid var(--tsu-gauge); }
+.tsu-root .legend-swatch.tsu-sw-ring { border-radius: 50%; border: 2.5px solid var(--tsu-advisory); }
+.tsu-root .legend-swatch.tsu-sw-reached { border-radius: 50%; border: 2px solid #FFFFFF; background: var(--tsu-hover); }
+.tsu-root .legend-swatch.tsu-sw-me { border-radius: 50%; border: 2px solid #FFFFFF; background: #3B82F6; }
+.tsu-root .legend-swatch.tsu-sw-line { height: 0; width: 1.25rem; border-top: 3px solid var(--tsu-front); }
+.tsu-root .legend-swatch.tsu-sw-line.tsu-sw-now { border-top: 2px dashed var(--tsu-ink); }
+.tsu-root .legend-swatch.tsu-sw-line.tsu-sw-iso { border-top: 1px solid var(--tsu-ink-faint); }
+.tsu-root .legend-swatch.tsu-sw-area { border: 1px solid var(--tsu-ink); background: rgba(232, 236, 240, 0.1); }
+.tsu-root .legend-swatch.tsu-sw-hazard { border: 1px dashed #FFD166; background: rgba(255, 209, 102, 0.28); }
+
+.tsu-root .tsu-epi-label {
+  pointer-events: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #FFFFFF;
+  background: rgba(1, 11, 19, 0.85);
+  border: 1px solid var(--tsu-source);
+  border-radius: 3px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* arrival list beside the map: two short lines per location */
+.tsu-root .tsu-side { min-width: 0; display: flex; flex-direction: column; }
+.tsu-root .tsu-side-head { padding: 0.4rem 0.6rem 0.35rem; display: flex; flex-direction: column; gap: 0.25rem; border-bottom: 1px solid var(--tsu-rule-soft); }
+.tsu-root .tsu-h { font-family: var(--font-display); font-size: 0.95rem; font-weight: 600; color: #FFFFFF; }
+.tsu-root .tsu-input {
+  width: 100%; font: inherit; font-size: 0.86rem; color: #FFFFFF; background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--glass-border-glow); padding: 0.25rem 0.5rem; min-height: 2rem;
+}
+.tsu-root .tsu-input::placeholder { color: var(--text-secondary); opacity: 1; }
+.tsu-root .tsu-list-info { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.7rem; line-height: 1.35; color: var(--text-secondary); }
+.tsu-root .tsu-list { min-height: 0; }
+.tsu-root .tsu-empty { padding: 0.7rem 0.6rem; color: var(--text-secondary); }
+
+.tsu-root .tsu-row {
+  padding: 0.28rem 0.6rem 0.3rem;
+  border-bottom: 1px solid var(--tsu-rule-soft);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.3;
+}
+.tsu-root .tsu-row:hover { background: rgba(255, 255, 255, 0.06); }
+.tsu-root .tsu-row:focus-visible { outline-offset: -3px; }
+.tsu-root .tsu-row-on, .tsu-root .tsu-row-on:hover { background: rgba(34, 211, 238, 0.14); box-shadow: inset 0 0 0 1px var(--tsu-front); }
+.tsu-root .tsu-row-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.4rem; min-width: 0; }
+.tsu-root .tsu-row-name { font-weight: 700; color: #FFFFFF; font-size: 0.88rem; min-width: 0; overflow-wrap: anywhere; }
+.tsu-root .tsu-row-state { color: var(--tsu-ink-faint); font-weight: 650; font-size: 0.72rem; flex: 0 0 auto; }
+.tsu-root .tsu-row-badges { margin-left: auto; display: inline-flex; gap: 0.25rem; flex: 0 0 auto; }
+.tsu-root .tsu-row-eta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; font-size: 0.74rem; font-variant-numeric: tabular-nums; color: var(--tsu-ink); }
+.tsu-root .tsu-row-times { min-width: 0; }
+.tsu-root .tsu-row-local { color: var(--tsu-ink-soft); }
+.tsu-root .tsu-row-cd { margin-left: auto; flex: 0 0 auto; font-weight: 650; color: #FFFFFF; text-align: right; }
+.tsu-root .tsu-row-cd.tsu-cd-passed { color: var(--tsu-ink-soft); font-weight: 500; }
+.tsu-root .tsu-row-cd.tsu-cd-no_eta, .tsu-root .tsu-row-cd.tsu-cd-no_clock { color: var(--tsu-ink-faint); font-weight: 500; }
+.tsu-root .tsu-row-both-note { font-size: 0.78rem; color: #FFFFFF; }
+.tsu-root .tsu-row-lower { color: var(--tsu-ink-soft); font-size: 0.78rem; }
+.tsu-root .tsu-row-warn { color: #1A1002; background: var(--tsu-stale); padding: 2px 6px; border-radius: 3px; font-weight: 650; font-size: 0.8rem; }
+.tsu-root .tsu-row-details { margin-top: 4px; padding-top: 5px; border-top: 1px dashed var(--tsu-rule); display: flex; flex-direction: column; gap: 3px; cursor: auto; font-size: 0.8rem; }
+
+/* ---- Active Warnings, comparison, tracking: thin borders and tints, no heavy edge ---- */
+
+.tsu-root .active-alerts-list .active-alert-item { border: 1px solid; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 0.5rem 0.7rem; }
+.tsu-root .active-alert-item.is-tsunami .active-alert-type::before { content: none; }
+.tsu-root .active-alerts-list .active-alert-item.severity-warning { border-color: rgba(239, 68, 68, 0.75); }
+.tsu-root .active-alerts-list .active-alert-item.severity-watch { border-color: rgba(234, 179, 8, 0.7); }
+.tsu-root .active-alerts-list .active-alert-item.severity-advisory { background: rgba(249, 115, 22, 0.12); border-color: rgba(249, 115, 22, 0.7); }
+.tsu-root .active-alert-item.severity-advisory .active-alert-type { color: #FDBA74; }
+.tsu-root .active-alerts-list .active-alert-item.severity-none { background: var(--danger-safe-bg); border-color: rgba(34, 197, 94, 0.55); }
+.tsu-root .active-alerts-list .active-alert-item.severity-info { background: rgba(157, 180, 255, 0.12); border-color: rgba(157, 180, 255, 0.55); }
+.tsu-root .active-alerts-list .active-alert-item.severity-unknown { border-color: rgba(255, 255, 255, 0.5); }
+.tsu-root .active-alerts-list .active-alert-item.severity-cancelled { border-color: rgba(255, 255, 255, 0.6); background: rgba(255, 255, 255, 0.07); }
+.tsu-root .active-alert-meta { color: var(--text-secondary); }
+.tsu-root .no-active-alerts-text.tsu-neutral { color: #FFFFFF; }
+.tsu-root .no-active-alerts { padding: var(--space-lg); }
+.tsu-root .tsu-second-head { margin-top: var(--space-sm); }
+
+.tsu-root .tsu-compare-card { border: 1px dashed #B8922A; }
+.tsu-root .tsu-compare-note { font-size: var(--text-small); margin-bottom: var(--space-sm); }
+.tsu-root .tsu-table-wrap { overflow-x: auto; }
+.tsu-root .tsu-table { border-collapse: collapse; width: 100%; font-size: 0.84rem; font-variant-numeric: tabular-nums; }
+.tsu-root .tsu-table th, .tsu-root .tsu-table td { text-align: left; padding: 4px 10px 4px 6px; border-bottom: 1px solid var(--tsu-rule-soft); vertical-align: top; }
+.tsu-root .tsu-table thead th { font-size: 0.68rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-secondary); font-weight: 650; }
+.tsu-root .tsu-table tbody th { font-weight: 650; color: #FFFFFF; white-space: nowrap; }
+.tsu-root .tsu-table .tsu-row-higher td, .tsu-root .tsu-table .tsu-row-higher th { background: rgba(255, 225, 77, 0.09); }
+.tsu-root .tsu-table .tsu-row-selected td, .tsu-root .tsu-table .tsu-row-selected th { background: rgba(34, 211, 238, 0.12); }
+
+.tsu-root .track-grid { grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); }
+.tsu-root .track-grid .track-item { border: 1px solid var(--glass-border-glow); padding: 0.55rem 0.7rem; }
+.tsu-root .track-grid .track-item.track-ok { border-color: rgba(34, 197, 94, 0.5); background: rgba(34, 197, 94, 0.08); }
+.tsu-root .track-grid .track-item.track-alert { border-color: rgba(239, 68, 68, 0.7); }
+.tsu-root .track-grid .track-item.track-watch { border-color: rgba(234, 179, 8, 0.6); }
+.tsu-root .track-grid .track-item.track-unknown { border-color: rgba(255, 255, 255, 0.4); }
+.tsu-root .track-grid .track-item.track-pending { border: 1px dashed rgba(255, 255, 255, 0.4); }
+.tsu-root .track-grid .track-item.track-model { border: 1px dashed #B8922A; background: rgba(44, 35, 4, 0.75); }
+.tsu-root .track-item.track-pending .track-value { color: var(--text-secondary); }
+.tsu-root .track-value { overflow-wrap: anywhere; font-size: 1.1rem; }
+.tsu-root .track-label { color: var(--text-secondary); }
+.tsu-root .track-sub { max-width: 70ch; }
+.tsu-root .forecast-location { padding: 0.4rem 0.7rem; margin-bottom: 0.6rem; }
+
+.tsu-root .tsu-bulletin { margin-bottom: var(--space-md); font-size: var(--text-small); color: var(--text-secondary); }
+.tsu-root .tsu-details > summary { cursor: pointer; color: #FFFFFF; padding: 0.3rem 0; }
+.tsu-root .tsu-details > * + * { margin-top: 0.4rem; }
+.tsu-root .tsu-raw {
+  max-height: 20rem; overflow: auto; padding: 0.6rem 0.75rem; max-width: 100ch;
+  background: rgba(0, 0, 0, 0.4); border: 1px solid var(--tsu-rule-soft);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: 0.8rem; white-space: pre-wrap; color: var(--tsu-ink);
+}
+
+/* ---- Quick Resources and Emergency Contacts: compact, in columns ---- */
+
+.tsu-root .tsu-contact-911 { border: 1px solid rgba(239, 68, 68, 0.75); background: rgba(239, 68, 68, 0.14); padding: 0.4rem 0.7rem; }
+.tsu-root .tsu-contact-911 .contact-name { font-weight: 700; color: #FFFFFF; }
+.tsu-root .tsu-shaking { font-weight: 700; color: #FFFFFF; margin: 0.4rem 0; max-width: var(--tsu-text-max); }
+.tsu-root .tsu-contact-groups { columns: 17rem; column-gap: 1rem; }
+.tsu-root .tsu-contact-groups > details { break-inside: avoid; margin-bottom: 0.5rem; }
+.tsu-root .tsu-contact-groups summary { font-weight: 700; }
+.tsu-root .tsu-contact-list, .tsu-root .tsu-link-list { list-style: none; display: flex; flex-direction: column; gap: 0.3rem; }
+.tsu-root .tsu-contact { border: 1px solid var(--glass-border-glow); background: rgba(0, 0, 0, 0.25); padding: 0.35rem 0.55rem; font-size: 0.84rem; break-inside: avoid; }
+.tsu-root .tsu-contact-near { border-color: rgba(34, 211, 238, 0.7); background: rgba(34, 211, 238, 0.08); }
+.tsu-root .tsu-contact-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.5rem; }
+.tsu-root .tsu-contact-name { font-weight: 700; color: #FFFFFF; }
+.tsu-root .tsu-contact-region { font-size: 0.7rem; color: var(--tsu-ink-faint); text-transform: uppercase; letter-spacing: 0.05em; }
+.tsu-root .tsu-contact-nums { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.9rem; }
+.tsu-root .tsu-contact-nums .contact-phone { font-size: 1rem; }
+.tsu-root .tsu-contact-sms { color: var(--tsu-front); font-size: 0.82rem; }
+.tsu-root .tsu-contact-note { color: var(--tsu-ink-soft); font-size: 0.78rem; }
+.tsu-root .tsu-contact-links { font-size: 0.72rem; color: var(--tsu-ink-faint); }
+.tsu-root .tsu-contact-links a, .tsu-root .tsu-link-list a { color: var(--tsu-front); }
+.tsu-root .tsu-link-groups { columns: 17rem; column-gap: 1.2rem; }
+.tsu-root .tsu-link-group { break-inside: avoid; margin-bottom: 0.6rem; }
+.tsu-root .tsu-link-list { gap: 0.2rem; margin-top: 0.2rem; font-size: 0.86rem; }
+.tsu-root .tsu-link-list li { padding: 0.1rem 0.3rem; border: 1px solid transparent; }
+.tsu-root .tsu-static-note { color: #FFFFFF; }
+.tsu-root .tsu-static-note a { color: var(--tsu-front); }
+
+/* ---- gauge and source cards ---- */
+
+.tsu-root .tsu-panel-note { font-size: var(--text-small); color: var(--text-secondary); margin-bottom: var(--space-sm); }
+.tsu-root .tsu-cards { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: var(--space-sm); }
+.tsu-root .tsu-card {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--glass-border-glow);
+  padding: 0.5rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.86rem;
+  min-width: 0;
+}
+.tsu-root .tsu-card-stale { border-color: rgba(255, 180, 84, 0.7); background: rgba(255, 180, 84, 0.07); }
+.tsu-root .tsu-card-unavailable, .tsu-root .tsu-card-unknown { border-color: rgba(255, 138, 142, 0.7); background: rgba(255, 138, 142, 0.07); }
+.tsu-root .tsu-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.tsu-root .tsu-card-head .tsu-btn-inline { margin-left: auto; }
+.tsu-root .tsu-card-kind { color: var(--tsu-ink-faint); font-size: 0.8rem; }
+.tsu-root .tsu-card-detail { color: var(--tsu-ink-soft); }
+.tsu-root .tsu-card-url { font-size: 0.76rem; }
+.tsu-root .tsu-card-err { color: #FFD9DA; border: 1px solid var(--tsu-bad); padding: 0.4rem 0.6rem; margin-bottom: var(--space-sm); }
+.tsu-root .tsu-card-caution { color: #1A1002; background: var(--tsu-stale); padding: 0.25rem 0.5rem; font-weight: 600; }
+.tsu-root .tsu-card-caution strong { color: #1A1002; }
+.tsu-root .tsu-spark-box { display: flex; flex-direction: column; gap: 2px; }
+.tsu-root .tsu-spark { width: 100%; max-width: 20rem; height: 2.5rem; display: block; }
+.tsu-root .tsu-spark-line { fill: none; stroke: var(--tsu-gauge); stroke-width: 1.3; vector-effect: non-scaling-stroke; }
+.tsu-root .tsu-spark-origin { stroke: var(--tsu-source); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.tsu-root .tsu-spark-cap { font-size: 0.74rem; color: var(--tsu-ink-faint); font-variant-numeric: tabular-nums; }
+
+.tsu-root .dashboard-footer .tsu-about { margin-top: var(--space-md); display: flex; flex-direction: column; gap: 0.4rem; font-size: var(--text-small); color: var(--text-secondary); text-align: left; }
+.tsu-root .tsu-footer-small { font-size: var(--text-micro); color: var(--text-muted); }
+.tsu-root .tsu-about strong { color: #FFFFFF; }
+
+/* ---- popups (MapLibre's own classes, restyled inside this root only) ---- */
+
+.tsu-root .maplibregl-popup-content {
+  background: rgba(15, 15, 26, 0.97);
+  color: var(--tsu-ink);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 0;
+  padding: 10px 28px 10px 12px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.4;
+  max-height: min(60vh, calc(var(--tsu-map-h) * 0.72));
+  overflow-y: auto;
+}
+.tsu-root .maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.tsu-root .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.tsu-root .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: rgba(15, 15, 26, 0.97); }
+.tsu-root .maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.tsu-root .maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.tsu-root .maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: rgba(15, 15, 26, 0.97); }
+.tsu-root .maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: rgba(15, 15, 26, 0.97); }
+.tsu-root .maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: rgba(15, 15, 26, 0.97); }
+.tsu-root .maplibregl-popup-close-button { color: #FFFFFF; font-size: 20px; width: 30px; height: 30px; line-height: 1; }
+.tsu-root .maplibregl-popup-close-button:hover { background: var(--tsu-hover); }
+.tsu-root .tsu-pop { display: flex; flex-direction: column; gap: 4px; }
+.tsu-root .tsu-pop p, .tsu-root .tsu-pop dl, .tsu-root .tsu-pop dd { margin: 0; }
+.tsu-root .tsu-pop .tsu-fact { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+.tsu-root .tsu-pop-title { font-family: var(--font-display); font-weight: 600; color: #FFFFFF; font-size: 14px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.tsu-root .tsu-pop-sub { color: var(--tsu-ink-faint); font-size: 12px; }
+.tsu-root .tsu-pop-facts { display: flex; flex-direction: column; gap: 3px; }
+.tsu-root .tsu-pop-label { font-size: 12px; color: var(--tsu-ink-soft); }
+.tsu-root .maplibregl-ctrl-top-right { top: 0.35rem; right: 0.35rem; }
+
+/* ---- medium and up: comparison beside Active Warnings ---- */
+
+@container tsu (min-width: 48rem) {
+  .tsu-root .tsu-status-note { margin-left: auto; }
+}
+
+/* ---- wide container: map across the width with the arrival list beside it ---- */
+
+@container tsu (min-width: 64rem) {
+  .tsu-root .flood-dashboard { --tsu-map-h: clamp(26rem, 70vh, 64rem); }
+  .tsu-root .tsu-main { grid-template-columns: minmax(0, 1fr) clamp(21rem, 24cqw, 28rem); }
+  .tsu-root .tsu-side { height: var(--tsu-map-h); }
+  .tsu-root .tsu-list { overflow-y: auto; flex: 1 1 auto; }
+  .tsu-root .tribal-map-container { display: block; height: var(--tsu-map-h); overflow: hidden; background: rgba(15, 15, 26, 0.8); }
+  .tsu-root .tribal-map { height: 100%; }
+  .tsu-root .map-legend { position: absolute; margin-top: 0; left: 0.5rem; bottom: 0.5rem; right: auto; max-width: min(46rem, calc(100% - 5.5rem)); }
+  .tsu-root .map-loading { bottom: 0; height: auto; }
+  .tsu-root .map-view-controls { top: 45%; }
+  .tsu-root .map-center-btn { top: auto; bottom: 0.6rem; }
+  .tsu-root .tsu-map-msg { height: auto; bottom: 0; }
+}
+
+@container tsu (min-width: 75rem) {
+  /* The reference gives full-width cards the whole row and other cards half. */
+  .tsu-root .dashboard-grid > .dashboard-card:not(.full-width) { grid-column: span 2; }
+}
+
+@container tsu (max-width: 47.99rem) {
+  .tsu-root .flood-dashboard { --dash-pad: 0.4rem; padding: 0.4rem; --tsu-map-h: clamp(18rem, 56vh, 30rem); }
+  .tsu-root .dashboard-header { padding: 0.2rem 0.45rem; gap: 0.05rem 0.5rem; grid-template-columns: minmax(0, 1fr); }
+  /* The word "Tsunami" stays for assistive technology and in the page title;
+     on a narrow container its row is given to the alert. */
+  .tsu-root .dashboard-header .header-title {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .tsu-root .tsu-narrow-only { display: inline; }
+  .tsu-root .tsu-replay-static .tsu-replay-detail { display: none; }
+  .tsu-root .tsu-hmain { flex-basis: 12rem; }
+  .tsu-root .state-buttons { flex: 1 1 100%; flex-wrap: nowrap; }
+  .tsu-root .state-buttons .state-btn { flex: 1 1 0; min-width: 0; }
+  .tsu-root .tsu-combo { flex: 1 1 0; }
+  .tsu-root .event-strip { padding: 0.2rem 0.5rem; margin-bottom: 0.35rem; }
+  .tsu-root .event-mag { font-size: 1rem; }
+  .tsu-root .dashboard-header .alert-banner { padding: 0.15rem 0.4rem; }
+  .tsu-root .alert-content { gap: 0.1rem 0.5rem; }
+  .tsu-root .tsu-badge-big { font-size: 0.95rem; padding: 0 8px; }
+  .tsu-root .alert-title { font-size: 0.82rem; }
+  .tsu-root .tsu-wide-only { display: none; }
+  .tsu-root .alert-detail { font-size: 0.7rem; }
+  .tsu-root .tsu-status-note { font-size: 0.66rem; }
+  .tsu-root .tsu-ticker { font-size: 0.72rem; }
+  .tsu-root .tsu-replay { padding: 0.05rem 0.45rem; font-size: 0.7rem; }
+  .tsu-root .tsu-local { padding: 0.5rem; font-size: 1.05rem; }
+  .tsu-root .tsu-conn { padding: 0.35rem 0.5rem; }
+  .tsu-root .card-body { padding: 0.5rem; }
+  .tsu-root .card-header { padding: 0.3rem 0.5rem; }
+  .tsu-root .selector-section { padding: 0.4rem; }
+  .tsu-root .wave-btn { min-height: 2.5rem; }
+  .tsu-root .state-btn { min-height: 2.5rem; padding: 0.3rem 0.5rem; }
+  .tsu-root .tsu-row { padding: 0.45rem 0.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tsu-root *, .tsu-root *::before, .tsu-root *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  /* The ticker stands still and is read by scrolling it sideways. */
+  .tsu-root .tsu-ticker { overflow-x: auto; }
+  .tsu-root .tsu-ticker-run + .tsu-ticker-run { display: none; }
+}
+
+@media (forced-colors: active) {
+  .tsu-root .tsu-badge, .tsu-root .tsu-tag, .tsu-root .tsu-unofficial { border: 1px solid CanvasText; }
+  .tsu-root .tsu-glass { background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none; border: 1px solid CanvasText; }
+  .tsu-root .tsu-ticker-track { animation: none; }
+  .tsu-root .tsu-ticker { overflow-x: auto; }
+}

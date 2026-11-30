@@ -1,0 +1,19 @@
+{
+  "name": "atni-shield-tsunami-web",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Map UI and embed wrapper for the ATNI-SHIELD tsunami module. No build step: plain ES modules.",
+  "type": "module",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "scripts": {
+    "test": "node --test \"../tests/web/*.test.mjs\""
+  },
+  "vendored": {
+    "maplibre-gl": {
+      "version": "6.14.0",
+      "license": "BSD-3-Clause",
+      "integrity": "sha512-L7U9y9TyPJ3P/JJbW+eH+A3FzdPq+3fnZFqqeCwf/S6cRGganHwVI5b/C8/zOYzreUzsloDPZVVaMQA94wOt4A==",
+      "files": "vendor/maplibre-gl/"
+    }
+  }
+}
