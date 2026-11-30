@@ -61,6 +61,9 @@ const C = {
   inkFaint: "#8A94A6",
   white: "#FFFFFF",
   front: "#22D3EE",
+  // The modelled wavefront line (owner's choice: red). The isochrones carry no
+  // severity, so it is one solid colour, not a gradient.
+  wave: "#FF3B30",
   source: "#FF6BD6",
   gauge: "#14B8A6",
   hazard: "#FFD166",
@@ -70,7 +73,7 @@ const C = {
     watch: "#EAB308",
     information: "#9DB4FF",
     no_threat: "#22C55E",
-    under_evaluation: "#C792EA",
+    under_evaluation: "#A855F7",
     not_reported: "#2A3138",
     unknown: "#2A3138"
   }
@@ -389,7 +392,7 @@ export function mount(element, options) {
   zoomOutBtn.addEventListener("click", () => { if (S.mapReady) S.map.zoomOut({ duration: reducedMotion ? 0 : 250 }); });
   const legendId = uid("legend");
   const keyBtn = ctlBtn("tsu-ctl-key", "Map key and layers", ICON.key, { "aria-expanded": "false", "aria-controls": legendId });
-  keyBtn.addEventListener("click", () => setLegendOpen(!S.legendOpen));
+  keyBtn.addEventListener("click", () => setLegendOpen(!S.legendOpen, "into"));
   const centerBtn = ctlBtn("tsu-ctl-reset", "Reset map view", ICON.reset);
   centerBtn.addEventListener("click", () => { closePopup(); fitRegion(true); });
   const elCtl = h("div", { class: "tsu-ctl", role: "group", "aria-label": "Map controls" },
@@ -506,6 +509,12 @@ export function mount(element, options) {
     dash.style.setProperty("--tsu-pre-h", pre + "px");
     dash.style.setProperty("--tsu-foot-h", elMapFoot.offsetHeight + "px");
   }
+  const mapObserver = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver((entries) => {
+    if (S.destroyed) return;
+    const e = entries[entries.length - 1];
+    dash.classList.toggle("tsu-past-map", !e.isIntersecting);
+  }, { threshold: 0.15 }) : null;
+  if (mapObserver) mapObserver.observe(elMapContainer);
   const resizeObserver = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(() => { if (!S.destroyed) measure(); }) : null;
   if (resizeObserver) for (const el of [elHeader, elLocal, elConn, elMapFoot]) resizeObserver.observe(el);
   measure();
@@ -533,6 +542,7 @@ export function mount(element, options) {
     renderChipPanel();
     renderStatusPanel();
     if (!S.chipOpen && focusBack) (S.chipKind === "coastal" ? coastalChip : liveChip).focus({ preventScroll: true });
+    if (S.chipOpen) { const c = elChipPanel.querySelector(".tsu-panel-close"); if (c) c.focus({ preventScroll: true }); }
   }
 
   function setSearchOpen(open, focus) {
@@ -550,6 +560,7 @@ export function mount(element, options) {
     keyBtn.setAttribute("aria-expanded", S.legendOpen ? "true" : "false");
     keyBtn.classList.toggle("active", S.legendOpen);
     if (!S.legendOpen && focusBack) keyBtn.focus({ preventScroll: true });
+    if (S.legendOpen && focusBack === "into") { const c = elLegend.querySelector(".tsu-panel-close"); if (c) c.focus({ preventScroll: true }); }
   }
 
   function setSheet(action) {
@@ -567,6 +578,7 @@ export function mount(element, options) {
     else if (S.legendOpen && elLegend.contains(doc.activeElement)) { ev.preventDefault(); setLegendOpen(false, true); }
     else if (S.searchOpen && !combo.open && elSelector.contains(doc.activeElement)) { ev.preventDefault(); setSearchOpen(false, true); }
     else if (S.sheet === "full" && elSheet.contains(doc.activeElement)) { ev.preventDefault(); setSheet("collapse"); }
+    else if (S.selectedId && elSheet.contains(doc.activeElement)) { ev.preventDefault(); closeSheet(); }
   });
 
   // Swipe the sheet's grip up for more, down for less; a tap toggles.
@@ -1198,8 +1210,21 @@ export function mount(element, options) {
     row.el.focus();
   }
 
+  function closeSheet() {
+    const back = S.sheetOrigin && S.sheetOrigin.isConnected ? S.sheetOrigin : null;
+    selectSite(null, "sheet");
+    S.sheetOrigin = null;
+    const target = back || elSheetBody.querySelector(".tsu-sheet-listbtn") || searchBtn;
+    if (target) target.focus({ preventScroll: true });
+  }
+
   // One selection shared by the search, the list, the map and the sheet.
   function selectSite(id, from) {
+    if (id && from !== "sheet") {
+      const a = doc.activeElement;
+      S.sheetOrigin = from === "map" || from === "tap" ? (S.mapReady ? S.map.getCanvas() : null)
+        : a && a !== doc.body && root.contains(a) && !elSheet.contains(a) ? a : null;
+    }
     const same = id !== null && id === S.selectedId;
     S.selectedId = same && from === "list" ? null : (id || null);
     if (S.selectedId && !S.viewById.has(S.selectedId)) S.selectedId = null;
@@ -1334,7 +1359,11 @@ export function mount(element, options) {
     syncComboText();
     // On a phone the search was opened over the map; close it so the map and
     // the sheet are visible again.
-    if (S.searchOpen) setSearchOpen(false, true);
+    if (S.searchOpen) setSearchOpen(false, e.kind !== "site");
+    if (e.kind === "site") {
+      const title = elSheetBody.querySelector(".tsu-sheet-title");
+      if (title) title.focus({ preventScroll: true });
+    }
   }
 
   comboInput.addEventListener("input", openCombo);
@@ -1550,7 +1579,7 @@ export function mount(element, options) {
       if (!site) {
         setKids(elSheetBody,
           h("p", { class: "tsu-sheet-hint" }, S.views.length
-            ? "Touch a dot on the map to see when the wave could arrive there."
+            ? "Touch a dot for its wave arrival time."
             : (S.loading ? "Loading Tribal locations..." : "No Tribal locations received.")),
           S.views.length ? h("button", {
             type: "button", class: "wave-btn tsu-sheet-listbtn", "data-fk": "sheet-list",
@@ -1566,7 +1595,7 @@ export function mount(element, options) {
       const moreId = elSheet.id || (elSheet.id = uid("sheet"));
       const head = h("div", { class: "tsu-sheet-head" },
         h("div", null,
-          h("h2", { class: "tsu-sheet-title" }, p.title),
+          h("h2", { class: "tsu-sheet-title", tabindex: "-1", "data-fk": "sheet-title" }, p.title),
           p.where ? h("p", { class: "tsu-sheet-where" }, p.where) : null),
         h("div", { class: "tsu-sheet-actions" },
           h("button", {
@@ -1575,7 +1604,7 @@ export function mount(element, options) {
           }, full ? "Less" : "More"),
           h("button", {
             type: "button", class: "tsu-panel-close", "aria-label": "Close " + p.title, "data-fk": "sheet-close",
-            onclick: () => { selectSite(null, "sheet"); }
+            onclick: () => closeSheet()
           }, svgIcon(ICON.close))));
       const eta = p.eta.has
         ? h("div", { class: "tsu-sheet-eta" },
@@ -1607,7 +1636,7 @@ export function mount(element, options) {
       }
       setKids(elSheetBody, head,
         p.inconsistency ? h("p", { class: "tsu-row-warn" }, p.inconsistency) : null,
-        eta, official, model,
+        official, eta, model,
         coastalForSite(S.data.state || null, site).map((a) => h("p", { class: "tsu-sheet-row tsu-sheet-coastal tsu-coastal-" + a.kind },
           h("span", { class: "tsu-k" }, "NWS "), h("strong", null, a.event), " here, " + a.until + ". ",
           h("button", { type: "button", class: "wave-btn tsu-btn-inline", "data-fk": "sheet-coastal", onclick: () => setChipOpen(true, false, "coastal") }, "Details"))),
@@ -1938,7 +1967,7 @@ export function mount(element, options) {
         },
         center: [-150, 50],
         zoom: 2.2,
-        minZoom: 1,
+        minZoom: 0.6,
         maxZoom: 13,
         renderWorldCopies: true,
         attributionControl: false,
@@ -2010,10 +2039,10 @@ export function mount(element, options) {
         "line-opacity": ["case", ["==", ["%", ["get", "minutes"], 60], 0], 0.6, 0.3]
       }
     });
-    map.addLayer({ id: "iso-passed", type: "line", source: "iso", filter: none, paint: { "line-color": C.front, "line-width": 0.9, "line-opacity": 0.4 } });
+    map.addLayer({ id: "iso-passed", type: "line", source: "iso", filter: none, paint: { "line-color": C.wave, "line-width": 0.9, "line-opacity": 0.45 } });
     map.addLayer({ id: "iso-now", type: "line", source: "iso", filter: none, paint: { "line-color": C.ink, "line-width": 1.8, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "iso-front-case", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.base, "line-width": 6, "line-opacity": 0.7 } });
-    map.addLayer({ id: "iso-front", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.front, "line-width": 3 } });
+    map.addLayer({ id: "iso-front", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.wave, "line-width": 3 } });
 
     const patch = ["==", ["get", "kind"], "rupture_patch"];
     const epi = ["==", ["get", "kind"], "epicenter"];
@@ -2036,7 +2065,8 @@ export function mount(element, options) {
     map.addLayer({
       id: "sites-ring", type: "circle", source: "sites", filter: ["!=", ["get", "ring"], ""],
       paint: {
-        "circle-radius": zoomed(4.5), "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 2.5,
+        "circle-radius": zoomed(3), "circle-color": "rgba(0,0,0,0)",
+        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 2, 1.2, 6, 2],
         "circle-stroke-color": ["match", ["get", "ring"], "warning", C.level.warning, "advisory", C.level.advisory, "information", C.level.information, C.inkFaint]
       }
     });
@@ -2070,7 +2100,7 @@ export function mount(element, options) {
     if (d.land && S.landBoxFor !== d.land) {
       S.landBoxFor = d.land;
       const clip = landClipBox(d.land);
-      try { map.setMaxBounds(clip); } catch (err) { win.console.warn("tsunami map: could not set the view limits", err); }
+      try { map.setMaxBounds(clip && isNarrow() ? [[clip[0][0], 0], [clip[1][0], 84]] : clip); } catch (err) { win.console.warn("tsunami map: could not set the view limits", err); }
     }
     set("hazard", d.hazard_zones);
     set("areas", d.site_areas);
@@ -2153,7 +2183,7 @@ export function mount(element, options) {
       map.setPaintProperty("sites", "circle-stroke-color", strokeExpr());
     }
     // The dashed now line is drawn only when the slider is somewhere else.
-    const showNow = nm !== fm ? nm : -1;
+    const showNow = (S.followNow && !S.playing) || nm === fm ? -1 : nm;
     if (S.lastNowFront !== showNow) {
       S.lastNowFront = showNow;
       map.setFilter("iso-now", ["==", ["get", "minutes"], showNow]);
@@ -2170,7 +2200,10 @@ export function mount(element, options) {
     const v = S.selectedId ? S.viewById.get(S.selectedId) : null;
     if (!v || v.lon === null) return;
     if (how === "fly") moveTo([v.lon, v.lat], Math.max(map.getZoom(), 6.5));
-    else if (how === "reveal") reveal([v.lon, v.lat]);
+    else if (how === "reveal") {
+      const at = [v.lon, v.lat];
+      win.requestAnimationFrame(() => win.setTimeout(() => { if (!S.destroyed && S.mapReady) reveal(at); }, reducedMotion ? 0 : 260));
+    }
   }
 
   function isNarrow() {
@@ -2408,6 +2441,7 @@ export function mount(element, options) {
     S.destroyed = true;
     abort.abort();
     if (resizeObserver) resizeObserver.disconnect();
+    if (mapObserver) mapObserver.disconnect();
     for (const t of S.timers) win.clearInterval(t);
     if (S.playTimer) win.clearInterval(S.playTimer);
     closePopup();
