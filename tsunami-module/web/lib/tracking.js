@@ -67,6 +67,15 @@ export const GEO_PRIVACY = "Your position stays in this browser: it is not sent 
 //   { kind: "insecure" | "unsupported" | "denied" | "unavailable" | "timeout" }
 export function geoMessage(result) {
   const r = result || {};
+  if (r.kind === "far") {
+    const km = r.nearest ? Math.round(r.nearest.km) : null;
+    return {
+      ok: true,
+      text: "Your location is " + (km === null ? "far" : "about " + km + " km") + " from the nearest place in this list" +
+        (r.nearest ? " (" + r.nearest.site.name + (r.nearest.site.state ? ", " + r.nearest.site.state : "") + ")" : "") +
+        ". Nothing was selected: an arrival time for a place that far away would not be yours. " + GEO_PRIVACY
+    };
+  }
   if (r.kind === "ok") {
     const near = r.nearest
       ? "Nearest location in the list: " + r.nearest.site.name + (r.nearest.site.state ? " (" + r.nearest.site.state + ")" : "") +

@@ -1,0 +1,329 @@
+/* Tide gauges and DART buoys (web/ui/gauges.js). Design decision D.
+   Tokens only (A-calm system.md section 1). Every selector starts with .tsu-root.
+   Lines are thin ink on rich black; colour appears only where an official
+   level is named (the in-force lead). Every word is HTML; lines use currentColor.
+   Sizes in rem so 200 percent text scales them; px only for hairlines and the 44 px floor.
+   The page also gives this section the long page's class (tsu-pg-sec), whose generic
+   resets and button ring are one step stronger than a plain class rule; rules that
+   must win over them name the section (.tsu-root .tsu-g ...). */
+
+.tsu-root .tsu-g {
+  --tsu-g-namew: 10.5rem;
+  --tsu-g-valw: 6rem;
+  --tsu-g-plot-h: 1.75rem;
+  /* Where the sticky parts stop: under the page's pinned status bar. --tsu-pin-h is set by
+     the page on .tsu-root (the bar's height while it shows, else 0px); --tsu-g-top is an
+     older override, read only when the page does not set --tsu-pin-h. */
+  --tsu-g-stick: var(--tsu-pin-h, var(--tsu-g-top, 0px));
+  /* Rows, group rules and the sticky bar reach this far past the words on both sides, so a
+     hovered or selected row's face has room while its words line up with the heads above. */
+  --tsu-g-hang: 8px;
+  container: tsu-g / inline-size;
+  min-width: 0;
+  color: var(--tsu-ink);
+  font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body);
+  /* The instrument sits on flat ground, never on the photograph: a band the width of the page. */
+  background: var(--tsu-surface-base);
+  box-shadow: 0 0 0 100vmax var(--tsu-surface-base);
+  clip-path: inset(0 -100vmax);
+}
+.tsu-root .tsu-g [hidden] { display: none !important; }
+/* resets carry no weight (:where), so every class rule below wins against them */
+.tsu-root .tsu-g :where(p, ul, li, h2, h3) { margin: 0; padding: 0; }
+.tsu-root .tsu-g :where(ul) { list-style: none; }
+.tsu-root .tsu-g :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.tsu-root .tsu-g .tsu-num { font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1; }
+/* A button scrolled to or focused stops below the pinned status bar. */
+.tsu-root .tsu-g :where(button) { scroll-margin-top: calc(var(--tsu-g-stick) + 8px); scroll-margin-bottom: 8px; }
+
+/* ---- head ---------------------------------------------------------------- */
+.tsu-root .tsu-g-head { display: grid; gap: 10px; max-width: 48rem; }
+.tsu-root .tsu-g-title { font: 700 var(--tsu-fs-20)/1.2 var(--tsu-font-display); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-g-official { display: grid; gap: 4px; }
+.tsu-root .tsu-g-official-text { font: 700 var(--tsu-fs-14)/1.45 var(--tsu-font-body); color: var(--tsu-ink-strong); overflow-wrap: anywhere; }
+.tsu-root .tsu-g-official-rows { display: grid; gap: 2px; font: 400 var(--tsu-fs-14)/1.45 var(--tsu-font-body); color: var(--tsu-ink); }
+.tsu-root .tsu-g-official-rows li { padding-left: 1rem; text-indent: -1rem; }
+.tsu-root .tsu-g-official-rows li::before { content: "- "; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-g .tsu-g-force { font: 700 var(--tsu-fs-16)/1.45 var(--tsu-font-body); color: var(--tsu-ink-strong); padding: 2px 0 2px 12px; border-left: 4px solid var(--tsu-ink-strong); overflow-wrap: anywhere; }
+.tsu-root .tsu-g-force[data-level="watch"] { border-left-color: var(--tsu-lvl-watch); }
+.tsu-root .tsu-g-force[data-level="advisory"] { border-left-color: var(--tsu-lvl-advisory); }
+.tsu-root .tsu-g-force[data-level="warning"] { border-left-color: var(--tsu-lvl-warning); }
+.tsu-root .tsu-g-how { color: var(--tsu-ink); max-width: 46rem; }
+.tsu-root .tsu-g-status { font-weight: 700; color: var(--tsu-ink-strong); max-width: 46rem; }
+.tsu-root .tsu-g-gate { display: grid; gap: 8px; justify-items: start; padding: 10px 0 2px; border-top: 1px solid var(--tsu-line); }
+.tsu-root .tsu-g-gate-text { color: var(--tsu-ink-soft); max-width: 46rem; }
+
+/* ---- controls ------------------------------------------------------------ */
+.tsu-root .tsu-g-btn {
+  min-height: var(--tsu-touch); display: inline-flex; align-items: center; gap: 8px; padding: 6px 16px;
+  background: var(--tsu-surface-overlay); color: var(--tsu-ink-strong); border: 1px solid var(--tsu-keyline);
+  border-radius: var(--tsu-radius-md); font: 700 var(--tsu-fs-14)/1.2 var(--tsu-font-display); text-align: left;
+}
+.tsu-root .tsu-g-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 18px 0 6px; }
+.tsu-root .tsu-g-seg { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(5.5rem, auto); border: 1px solid var(--tsu-keyline); border-radius: var(--tsu-radius-md); overflow: hidden; }
+.tsu-root .tsu-g-segbtn {
+  min-height: var(--tsu-touch); padding: 0 16px; text-align: center; background: var(--tsu-surface-overlay);
+  color: var(--tsu-ink-soft); font: 700 var(--tsu-fs-14)/1.1 var(--tsu-font-display); border-left: 1px solid var(--tsu-line-strong);
+}
+.tsu-root .tsu-g-segbtn:first-child { border-left: 0; }
+.tsu-root .tsu-g-segbtn[aria-pressed="true"] { background: var(--tsu-face-selected); color: var(--tsu-ink-on-selected); }
+@media (hover: hover) {
+  .tsu-root .tsu-g-btn:hover, .tsu-root .tsu-g-segbtn:not([aria-pressed="true"]):hover { background: var(--tsu-surface-hover); }
+  .tsu-root .tsu-g-row:hover, .tsu-root .tsu-g-row.is-hover { background: var(--tsu-surface-overlay); }
+}
+.tsu-root .tsu-g-row.is-hover { background: var(--tsu-surface-overlay); }
+@media (prefers-reduced-motion: no-preference) {
+  .tsu-root .tsu-g-btn, .tsu-root .tsu-g-segbtn { transition: background-color var(--tsu-dur-micro) var(--tsu-ease-standard); }
+}
+/* Focus: the page's ring, a 2 px white line over a 4 px dark casing (A-calm section 8). */
+.tsu-root .tsu-g .tsu-g-btn:focus-visible {
+  outline: 2px solid var(--tsu-focus-inner); outline-offset: 0; box-shadow: 0 0 0 4px var(--tsu-focus-outer);
+}
+/* A segment cell, pressed or not, draws the ring inside itself (the control clips its corners):
+   the white line sits on a 6 px dark casing, so it shows on the dark cell and on the white one. */
+.tsu-root .tsu-g .tsu-g-segbtn:focus-visible {
+  outline: 2px solid var(--tsu-focus-inner); outline-offset: -4px; box-shadow: inset 0 0 0 6px var(--tsu-focus-outer);
+}
+
+/* ---- the sticky bar: shared time axis and read-out ------------------------ */
+.tsu-root .tsu-g-lines { position: relative; }
+.tsu-root .tsu-g-bar {
+  position: sticky; top: var(--tsu-g-stick); z-index: 2; background: var(--tsu-surface-base);
+  border-bottom: 1px solid var(--tsu-line-strong);
+  /* it reaches as far out as the rows, so a row passing under it never shows at its edges */
+  margin-inline: calc(-1 * var(--tsu-g-hang)); padding: 6px var(--tsu-g-hang) 0;
+}
+.tsu-root .tsu-g-bar[data-static] { position: relative; top: 0; }
+/* the axis spans exactly the lines below it: no left inset (the rows hang), the rows' right inset */
+.tsu-root .tsu-g-axisrow { display: grid; grid-template-columns: minmax(0, 1fr); align-items: end; padding: 0 4px 0 0; }
+.tsu-root .tsu-g-axislab, .tsu-root .tsu-g-axisend { display: none; }
+.tsu-root .tsu-g-axis { position: relative; display: block; height: 1.6rem; font: 400 var(--tsu-fs-12)/1 var(--tsu-font-body); color: var(--tsu-ink-soft); font-variant-numeric: tabular-nums; overflow: hidden; }
+.tsu-root .tsu-g-tick { position: absolute; bottom: 7px; white-space: nowrap; }
+.tsu-root .tsu-g-tick[data-align="middle"] { transform: translateX(-50%); }
+.tsu-root .tsu-g-tick[data-align="end"] { transform: translateX(-100%); }
+.tsu-root .tsu-g-tick[data-kind="quake"], .tsu-root .tsu-g-tick[data-kind="end"] { color: var(--tsu-ink-strong); font-weight: 700; }
+.tsu-root .tsu-g-tick::after { content: ""; position: absolute; bottom: -7px; height: 5px; border-left: 1px solid currentColor; left: 0; }
+.tsu-root .tsu-g-tick[data-align="middle"]::after { left: 50%; }
+.tsu-root .tsu-g-tick[data-align="end"]::after { left: auto; right: 0; }
+.tsu-root .tsu-g-axis-q { position: absolute; bottom: 0; height: 100%; border-left: 1px solid var(--tsu-rule-strong); }
+.tsu-root .tsu-g-axis-cur, .tsu-root .tsu-g-axis-map { position: absolute; inset: 0; display: none; pointer-events: none; }
+.tsu-root .tsu-g-axis-cur { border-left: 2px solid var(--tsu-ink-strong); }
+.tsu-root .tsu-g-axis-map { border-left: 1px dashed var(--tsu-ink-soft); }
+.tsu-root .tsu-g-lines[data-cursor] .tsu-g-axis-cur, .tsu-root .tsu-g-lines[data-map] .tsu-g-axis-map { display: block; }
+.tsu-root .tsu-g .tsu-g-mapnote { font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); padding: 2px 0 6px; }
+/* The read-out is words only. It holds the room of its three lines at rest too
+   (time, gauge line, age), so pointing at a line never grows the bar over it. */
+.tsu-root .tsu-g-readout {
+  display: grid; align-content: start; gap: 2px; border-top: 1px solid var(--tsu-line);
+  margin-inline: calc(-1 * var(--tsu-g-hang)); padding: 8px var(--tsu-g-hang) 10px;
+  min-height: calc(var(--tsu-fs-14) * 1.35 + var(--tsu-fs-14) * 1.5 + var(--tsu-fs-12) * 1.4 + 23px);
+}
+.tsu-root .tsu-g-ro-time { font: 700 var(--tsu-fs-14)/1.35 var(--tsu-font-body); color: var(--tsu-ink-strong); font-variant-numeric: tabular-nums; }
+.tsu-root .tsu-g-ro-line { color: var(--tsu-ink); overflow-wrap: anywhere; }
+.tsu-root .tsu-g-ro-age { font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-g-readout[data-rest] .tsu-g-ro-time, .tsu-root .tsu-g-readout[data-rest] .tsu-g-ro-line { color: var(--tsu-ink-soft); }
+/* No hover on a touch screen: at rest the read-out folds away and the bar is only the axis;
+   a tap or a drag opens it, and the row being read is then scrolled clear of the bar. */
+@media (hover: none) {
+  .tsu-root .tsu-g-readout[data-rest] { display: none; }
+}
+
+/* ---- heads inside the lines ------------------------------------------------ */
+.tsu-root .tsu-g-kind { display: grid; gap: 2px; padding: 18px 0 4px; }
+.tsu-root .tsu-g-kind h3 { font: 700 var(--tsu-fs-16)/1.25 var(--tsu-font-display); color: var(--tsu-ink-strong); margin-bottom: 2px; }
+.tsu-root .tsu-g-meta { font: 400 var(--tsu-fs-12)/1.45 var(--tsu-font-body); color: var(--tsu-ink-soft); max-width: 52rem; }
+.tsu-root .tsu-g-change { color: var(--tsu-ink-strong); font-weight: 700; }
+/* a group head's words start where the row names start; its rule reaches as far as the rows */
+.tsu-root .tsu-g .tsu-g-ghead {
+  font: 700 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink-soft);
+  margin: 8px calc(-1 * var(--tsu-g-hang)) 0; padding: 12px var(--tsu-g-hang) 6px; border-top: 1px solid var(--tsu-line);
+}
+/* the buoys' kind head already says what the group is; its group label stays for screen readers */
+.tsu-root .tsu-g .tsu-g-group[data-key="dart"] > .tsu-g-ghead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; margin: 0; border: 0; }
+
+/* ---- rows: one 44 px or taller button per instrument ----------------------- */
+/* A row hangs out by --tsu-g-hang on both sides: its words line up with the group head
+   and the section's other text, and a hovered or selected face keeps room around them. */
+.tsu-root .tsu-g-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name val" "plot plot";
+  column-gap: 12px; row-gap: 2px; align-items: center;
+  width: calc(100% + 2 * var(--tsu-g-hang)); margin-inline: calc(-1 * var(--tsu-g-hang)); min-height: var(--tsu-touch);
+  padding: 6px calc(4px + var(--tsu-g-hang)) 6px var(--tsu-g-hang); color: var(--tsu-ink); touch-action: pan-y; position: relative;
+  -webkit-user-select: none; user-select: none;
+}
+/* Focus or a scroll to a row (or its buttons) stops below the pinned status bar and the
+   sticky bar: --tsu-g-bar-h is the bar's height, written by the component (0 when it does not stick). */
+.tsu-root .tsu-g-list button {
+  scroll-margin-top: calc(var(--tsu-g-stick) + var(--tsu-g-bar-h, 0px) + 8px);
+  scroll-margin-bottom: 8px;
+}
+.tsu-root .tsu-g-name { grid-area: name; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
+.tsu-root .tsu-g-nm { font: 700 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink-strong); overflow-wrap: anywhere; }
+.tsu-root .tsu-g-note { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); overflow-wrap: anywhere; }
+/* each drawing is its own layout and paint island: moving the cursor never re-lays out the page */
+.tsu-root .tsu-g-plot { grid-area: plot; position: relative; display: block; height: var(--tsu-g-plot-h); overflow: hidden; contain: strict; }
+.tsu-root .tsu-g-row[data-nodata] .tsu-g-plot { contain: none; }
+/* the plot box takes the pointer; the drawing inside is never hit-tested */
+.tsu-root .tsu-g-plot > * { pointer-events: none; }
+.tsu-root .tsu-g-svg { display: block; width: 100%; height: 100%; overflow: hidden; color: var(--tsu-ink); }
+.tsu-root .tsu-g-pre { stroke: currentColor; color: var(--tsu-ink-faint); stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; }
+.tsu-root .tsu-g-post { stroke: currentColor; stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; }
+.tsu-root .tsu-g-q { stroke: currentColor; color: var(--tsu-rule-strong); stroke-width: 1; }
+.tsu-root .tsu-g-row[data-nodata] .tsu-g-plot { height: auto; min-height: var(--tsu-g-plot-h); display: flex; align-items: center; }
+.tsu-root .tsu-g-row[data-nodata] .tsu-g-svg,
+.tsu-root .tsu-g-row[data-nodata] .tsu-g-cur,
+.tsu-root .tsu-g-row[data-nodata] .tsu-g-mapline { display: none !important; }
+.tsu-root .tsu-g-nodata { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); overflow-wrap: anywhere; }
+.tsu-root .tsu-g-cur, .tsu-root .tsu-g-mapline, .tsu-root .tsu-g-dotwrap { position: absolute; inset: 0; display: none; pointer-events: none; }
+.tsu-root .tsu-g-cur { border-left: 1px solid var(--tsu-ink-strong); will-change: transform; }
+.tsu-root .tsu-g-mapline { border-left: 1px dashed var(--tsu-ink-soft); }
+.tsu-root .tsu-g-lines[data-cursor] .tsu-g-cur, .tsu-root .tsu-g-lines[data-map] .tsu-g-mapline { display: block; }
+.tsu-root .tsu-g-lines[data-cursor] .tsu-g-row.is-target .tsu-g-dotwrap:not([hidden]) { display: block; }
+.tsu-root .tsu-g-dot { position: absolute; left: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--tsu-ink-strong); box-shadow: 0 0 0 2px var(--tsu-surface-base); }
+/* fixed box and strict containment: a value changing under the cursor re-lays out only itself */
+.tsu-root .tsu-g-val { grid-area: val; display: block; width: var(--tsu-g-valw); height: 1.3em; contain: strict; overflow: hidden; font: 400 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink-strong); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums lining-nums; }
+
+/* Selected: the arrival list's recipe, at every size. The whole row inverts (white face,
+   dark ink) and its line is drawn in dark ink; the inks are re-pointed on the row, so the
+   name, note, value, line, cursor, dot and map-time mark all follow. The faint start of
+   the line stays faint (dark ink at 60 percent: 4.6:1 on white). */
+.tsu-root .tsu-g .tsu-g-row[aria-pressed="true"] {
+  --tsu-ink-strong: var(--tsu-ink-on-selected); --tsu-ink: var(--tsu-ink-on-selected); --tsu-ink-soft: var(--tsu-ink-on-selected);
+  --tsu-ink-faint: var(--tsu-ink-on-selected);
+  --tsu-ink-faint: color-mix(in srgb, var(--tsu-ink-on-selected) 60%, var(--tsu-face-selected));
+  --tsu-surface-base: var(--tsu-face-selected);
+  background: var(--tsu-face-selected); color: var(--tsu-ink-on-selected);
+}
+.tsu-root .tsu-g .tsu-g-row[aria-pressed="true"] .tsu-g-svg { color: var(--tsu-ink-strong); }
+.tsu-root .tsu-g .tsu-g-row[aria-pressed="true"] .tsu-g-post { stroke-width: 1.75; }
+/* Focus on a row: drawn inside it (rows are full width). On the white selected row the line turns dark. */
+.tsu-root .tsu-g .tsu-g-row:focus-visible {
+  outline: 2px solid var(--tsu-focus-inner); outline-offset: -4px; box-shadow: inset 0 0 0 6px var(--tsu-focus-outer);
+}
+.tsu-root .tsu-g .tsu-g-row[aria-pressed="true"]:focus-visible { outline-color: var(--tsu-ink-on-selected); box-shadow: none; }
+
+/* the pinned row's facts, in flow under it */
+.tsu-root .tsu-g-detail { margin: 2px 0 10px 0; padding: 6px 0 6px 12px; border-left: 2px solid var(--tsu-ink-strong); max-width: 48rem; }
+.tsu-root .tsu-g .tsu-g-detail-title { font: 700 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink-strong); margin-bottom: 4px; }
+/* the selected gauge's two buttons sit right after its row in the tab order; Show may wrap, Clear stays beside it */
+.tsu-root .tsu-g-detail-actions { display: flex; flex-wrap: nowrap; align-items: stretch; gap: 8px; margin: 2px 0 10px; max-width: 100%; }
+.tsu-root .tsu-g-show { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.tsu-root .tsu-g-clear { flex: 0 0 auto; }
+.tsu-root .tsu-g-facts { display: grid; gap: 4px; font: 400 var(--tsu-fs-14)/1.45 var(--tsu-font-body); overflow-wrap: anywhere; }
+
+/* wider than a phone: name, line and value on one row, the axis above the line column */
+@container tsu-g (min-width: 40rem) {
+  .tsu-root .tsu-g-row { grid-template-columns: var(--tsu-g-namew) minmax(0, 1fr) var(--tsu-g-valw); grid-template-areas: "name plot val"; min-height: 2.75rem; padding: 4px calc(8px + var(--tsu-g-hang)) 4px var(--tsu-g-hang); }
+  .tsu-root .tsu-g-name { flex-direction: column; align-items: flex-start; gap: 0; }
+  .tsu-root .tsu-g-axisrow { grid-template-columns: var(--tsu-g-namew) minmax(0, 1fr) var(--tsu-g-valw); column-gap: 12px; padding: 0 8px 0 0; }
+  .tsu-root .tsu-g-axislab { display: block; font: 700 var(--tsu-fs-12)/1.2 var(--tsu-font-body); color: var(--tsu-ink-soft); padding-bottom: 7px; }
+  .tsu-root .tsu-g-axisend { display: block; }
+  .tsu-root .tsu-g-plot { --tsu-g-plot-h: 2rem; }
+  /* the facts start where the lines start */
+  .tsu-root .tsu-g-detail { margin-left: calc(var(--tsu-g-namew) + 12px); }
+}
+@container tsu-g (min-width: 64rem) {
+  .tsu-root .tsu-g { --tsu-g-namew: 13rem; --tsu-g-valw: 6.5rem; }
+  .tsu-root .tsu-g-title { font-size: var(--tsu-fs-24); }
+}
+/* narrower: the gauge line may take two lines, so its room is two lines at rest as well */
+@container tsu-g (max-width: 56rem) {
+  .tsu-root .tsu-g-ro-line { min-height: 3em; }
+}
+
+/* ---- table ---------------------------------------------------------------- */
+.tsu-root .tsu-g-order { display: inline-flex; max-width: 100%; min-width: 0; }
+.tsu-root .tsu-g-seg { max-width: 100%; }
+.tsu-root .tsu-g-table { width: 100%; border-collapse: collapse; font: 400 var(--tsu-fs-14)/1.35 var(--tsu-font-body); margin-top: 6px; }
+.tsu-root .tsu-g-table caption { caption-side: top; text-align: left; padding: 0 0 8px; font: 400 var(--tsu-fs-12)/1.45 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-g-table thead th { text-align: left; vertical-align: bottom; font: 700 var(--tsu-fs-12)/1.3 var(--tsu-font-body); color: var(--tsu-ink-soft); padding: 6px 12px 6px 0; border-bottom: 1px solid var(--tsu-rule-strong); }
+.tsu-root .tsu-g-table tbody th[scope="row"] { text-align: left; font-weight: 700; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-g-table td, .tsu-root .tsu-g-table tbody th[scope="row"] { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--tsu-line); vertical-align: top; overflow-wrap: anywhere; }
+.tsu-root .tsu-g-table .tsu-num { text-align: right; white-space: nowrap; }
+.tsu-root .tsu-g-table thead th.tsu-num { text-align: right; white-space: normal; }
+.tsu-root .tsu-g-table td .tsu-num { white-space: nowrap; }
+.tsu-root .tsu-g-age { color: var(--tsu-ink-soft); font-size: var(--tsu-fs-12); }
+.tsu-root .tsu-g-tgroup th { text-align: left; padding: 16px 0 6px; font: 700 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink-soft); border-bottom: 1px solid var(--tsu-line); }
+/* Where the column heads show, the table's controls (Lines | Table, the order) and its
+   column heads stay in view under the pinned status bar while the rows scroll.
+   --tsu-g-tools-h is the controls' height, written by the component. */
+@container tsu-g (min-width: 52.01rem) {
+  .tsu-root .tsu-g[data-view="table"] .tsu-g-tools {
+    position: sticky; top: var(--tsu-g-stick); z-index: 3; background: var(--tsu-surface-base); margin: 12px 0 0; padding: 6px 0;
+  }
+  .tsu-root .tsu-g[data-view="table"] .tsu-g-table thead th {
+    position: sticky; top: calc(var(--tsu-g-stick) + var(--tsu-g-tools-h, 0px)); z-index: 2; background: var(--tsu-surface-base);
+    border-bottom: 0; box-shadow: inset 0 -1px 0 var(--tsu-rule-strong);
+  }
+}
+@container tsu-g (max-width: 52rem) {
+  .tsu-root .tsu-g-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tsu-root .tsu-g-table tbody tr:not(.tsu-g-tgroup) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--tsu-line); }
+  .tsu-root .tsu-g-table tbody tr.tsu-g-tgroup { display: block; }
+  .tsu-root .tsu-g-table tbody tr.tsu-g-tgroup th { display: block; }
+  .tsu-root .tsu-g-table td, .tsu-root .tsu-g-table tbody th[scope="row"] { display: block; border: 0; padding: 0; }
+  .tsu-root .tsu-g-table tbody th[scope="row"] { grid-column: 1 / -1; }
+  .tsu-root .tsu-g-table td::before { content: attr(data-label); display: block; font: 700 var(--tsu-fs-12)/1.3 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+  .tsu-root .tsu-g-table .tsu-num { text-align: left; white-space: normal; }
+  /* a time from another day ("Nov 29 16:00 UTC") may wrap in a half-width cell */
+  .tsu-root .tsu-g-table td .tsu-num { white-space: normal; }
+  .tsu-root .tsu-g-table td:last-child { grid-column: 1 / -1; }
+}
+/* very narrow (or 200 percent text on a phone): a segmented control's labels may wrap instead of pushing past the edge */
+@container tsu-g (max-width: 30rem) {
+  .tsu-root .tsu-g-seg { grid-auto-columns: minmax(min-content, auto); }
+}
+
+/* ---- foot, screen-reader line ------------------------------------------------ */
+.tsu-root .tsu-g .tsu-g-foot { font: 400 var(--tsu-fs-12)/1.45 var(--tsu-font-body); color: var(--tsu-ink-soft); margin-top: 14px; max-width: 52rem; }
+.tsu-root .tsu-g .tsu-g-clockline { margin-top: 4px; }
+.tsu-root .tsu-g-empty { color: var(--tsu-ink); }
+.tsu-root .tsu-g-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- the map popup ------------------------------------------------------------- */
+.tsu-root .tsu-g-pop { display: grid; gap: 6px; font: 400 var(--tsu-fs-14)/1.4 var(--tsu-font-body); color: var(--tsu-ink); max-width: 18rem; }
+.tsu-root .tsu-g-pop .tsu-pop-title { font: 700 var(--tsu-fs-16)/1.25 var(--tsu-font-display); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-g-pop .tsu-pop-sub, .tsu-root .tsu-g-pop .tsu-pop-label { font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-g-pop-lead { font-weight: 700; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-g-pop-facts { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+
+/* ---- forced colours: lines and words follow the system colours ---------------------- */
+@media (forced-colors: active) {
+  .tsu-root .tsu-g-svg, .tsu-root .tsu-g-pre, .tsu-root .tsu-g-q { color: CanvasText; }
+  .tsu-root .tsu-g-pre { stroke-dasharray: 3 3; }
+  .tsu-root .tsu-g-q { stroke-dasharray: 1 3; }
+  .tsu-root .tsu-g-cur, .tsu-root .tsu-g-axis-cur { border-left-color: Highlight; }
+  .tsu-root .tsu-g-mapline, .tsu-root .tsu-g-axis-map, .tsu-root .tsu-g-axis-q { border-left-color: CanvasText; }
+  .tsu-root .tsu-g-dot { background: Highlight; box-shadow: none; forced-color-adjust: none; }
+  /* the selected row: Highlight face, every word and line in HighlightText */
+  .tsu-root .tsu-g .tsu-g-row[aria-pressed="true"] {
+    forced-color-adjust: none; background: Highlight; color: HighlightText;
+    --tsu-ink-strong: HighlightText; --tsu-ink: HighlightText; --tsu-ink-soft: HighlightText; --tsu-ink-faint: HighlightText;
+    --tsu-rule-strong: HighlightText; --tsu-surface-base: Highlight;
+  }
+  .tsu-root .tsu-g .tsu-g-row[aria-pressed="true"] :is(.tsu-g-svg, .tsu-g-pre, .tsu-g-q) { color: HighlightText; }
+  .tsu-root .tsu-g .tsu-g-row[aria-pressed="true"] :is(.tsu-g-cur, .tsu-g-mapline) { border-left-color: HighlightText; }
+  .tsu-root .tsu-g .tsu-g-row[aria-pressed="true"] .tsu-g-dot { background: HighlightText; }
+  .tsu-root .tsu-g-segbtn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .tsu-root .tsu-g-btn, .tsu-root .tsu-g-seg { border: 1px solid CanvasText; }
+  .tsu-root .tsu-g-force { border-left-color: CanvasText; }
+  .tsu-root .tsu-g :is(.tsu-g-row, .tsu-g-btn, .tsu-g-segbtn):focus-visible { outline: 3px solid Highlight; outline-offset: -3px; box-shadow: none; }
+  .tsu-root .tsu-g :is(.tsu-g-row, .tsu-g-segbtn)[aria-pressed="true"]:focus-visible { outline-color: HighlightText; }
+  .tsu-root .tsu-g-detail { border-left-color: CanvasText; }
+  .tsu-root .tsu-g[data-view="table"] .tsu-g-table thead th { box-shadow: none; border-bottom: 1px solid CanvasText; }
+}
+
+/* ---- print: the lines and words on paper, no controls ------------------------------ */
+@media print {
+  .tsu-root .tsu-g { background: none; box-shadow: none; clip-path: none; }
+  .tsu-root .tsu-g-tools, .tsu-root .tsu-g-gate button, .tsu-root .tsu-g-readout, .tsu-root .tsu-g-cur, .tsu-root .tsu-g-axis-cur { display: none !important; }
+  .tsu-root .tsu-g-bar { position: static; }
+  .tsu-root .tsu-g[data-view="table"] .tsu-g-table thead th { position: static; }
+  .tsu-root .tsu-g-row { break-inside: avoid; }
+  .tsu-root .tsu-g-row.is-hover { background: none; }
+  /* the selected row prints in the page's inks, framed, not as a white-on-white face */
+  .tsu-root .tsu-g .tsu-g-row[aria-pressed="true"] {
+    --tsu-ink-strong: inherit; --tsu-ink: inherit; --tsu-ink-soft: inherit; --tsu-ink-faint: inherit; --tsu-surface-base: inherit;
+    background: none; color: inherit; outline: 2px solid currentColor; outline-offset: -2px;
+  }
+}

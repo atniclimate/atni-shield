@@ -93,8 +93,14 @@ export function siteView(props) {
   // "no threat" and "information" as the same step: neither reaches an alert
   // level), and that statement is used as sent. The page compares the two
   // levels itself only when no relation came with the place.
-  const rel = p.relation === undefined || p.relation === "" ? null : p.relation;
+  const sent = p.relation === undefined || p.relation === "" ? null : p.relation;
   const cmpBand = compareLevels(band, official);
+  // One exception to using the relation as sent: a model band at an action
+  // level (watch, advisory, warning) that ranks above a ranked official level
+  // is higher, whatever was sent. A higher model estimate is never hidden
+  // behind a word like "lower" or "same".
+  const actionHigher = hasBand && officialRanked && cmpBand !== null && cmpBand > 0 && levelRank(band) >= levelRank("watch");
+  const rel = actionHigher ? "model_higher" : sent;
   const showBoth = hasBand && (rel === "model_higher" || rel === "no_official" ||
     !officialRanked || (rel === null && cmpBand !== null && cmpBand > 0));
   const modelLower = hasBand && !showBoth && (rel === "model_lower" || (rel === null && cmpBand !== null && cmpBand < 0));
@@ -152,8 +158,8 @@ export function siteView(props) {
     modelLabel: UNOFFICIAL_LABEL,
     showBoth,
     modelLower,
-    relation: p.relation === undefined ? null : p.relation,
-    relationText: relationText(p.relation),
+    relation: rel,
+    relationText: relationText(rel === null ? undefined : rel),
 
     amplitudeText,
     hasAmplitude,
@@ -208,6 +214,16 @@ export function siteViews(collection, regionLevelOf) {
     if (levelRank(floor) === null) return siteView(p);
     const own = p.official_level === undefined ? null : p.official_level;
     const missing = own === null || own === "" || own === "not_reported";
+    if (!missing && levelRank(own) !== null && levelRank(own) > levelRank(floor)) {
+      // The place list gives more than the official message does for the
+      // region. The higher level stays (never lower than an official source
+      // has said), and the disagreement is said in neutral words.
+      const view = siteView(p);
+      view.regionDisagrees = true;
+      view.inconsistency = "The place list gives " + levelLong(own) + " for this place; the official message gives " +
+        levelLong(floor) + " for " + regionLabel(p.state) + ". The higher level is shown here. Check tsunami.gov.";
+      return view;
+    }
     if (!missing && (levelRank(own) === null || levelRank(own) >= levelRank(floor))) return siteView(p);
     const raised = Object.assign({}, p, { official_level: floor, relation: undefined });
     if (levelRank(p.display_level) === null || levelRank(p.display_level) < levelRank(floor)) raised.display_level = floor;

@@ -121,6 +121,12 @@ export function liveChipView(state, { isStatic = false, nowMs = null } = {}) {
   const ageMin = typeof nowMs === "number" && Number.isFinite(nowMs) && built !== null ? (nowMs - built) / 60000 : null;
   const stale = ageMin !== null && ageMin > 3 * n;
   if (stale) lines.unshift("This page has not been rebuilt for over " + Math.floor(ageMin) + " minutes. Check tsunami.gov.");
+  // With no build time nobody can tell how old this copy is, so it does not
+  // claim to be kept current.
+  if (built === null) {
+    lines.unshift("The time this page was built was not reported, so its age cannot be checked. Check tsunami.gov.");
+    return { show: true, short: "Build time not reported - may be out of date - data as of " + asOf, lines, auto: true, stale: true };
+  }
   return {
     show: true,
     short: (stale ? "May be out of date" : "Updated about every " + n + " min") + " - data as of " + asOf,

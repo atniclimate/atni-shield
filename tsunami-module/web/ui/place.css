@@ -1,0 +1,269 @@
+/* The place card: the content of the place sheet over the map (decision B,
+   the answer card). The conductor owns the sheet box (glass, edge, radius,
+   grip, height); this sheet styles only what is inside it. Tokens: the frozen
+   A-calm block (system.md section 1). Every selector starts with .tsu-root.
+
+   One large thing: the local arrival window, a 20 px figure. The official
+   line and the model line sit directly under it, as a pair. */
+
+/* The sheet body already pads the card (the conductor's box). The card adds
+   only what is missing up to one gutter, and its two sticky bars reach the
+   sheet's edges: --tsu-pc-pt/pr/pl are the sheet body's own padding, read by
+   ui/place.js (art-14: no box inside a box, no strip above the stuck head). */
+.tsu-root .tsu-pc {
+  --tsu-pc-el: max(var(--tsu-pc-pl, var(--tsu-gutter)), var(--tsu-gutter));
+  --tsu-pc-er: max(var(--tsu-pc-pr, var(--tsu-gutter)), var(--tsu-gutter));
+  container: tsu-pc / inline-size;
+  padding: 0 calc(var(--tsu-pc-er) - var(--tsu-pc-pr, var(--tsu-gutter))) 16px calc(var(--tsu-pc-el) - var(--tsu-pc-pl, var(--tsu-gutter)));
+  color: var(--tsu-ink);
+  font: 400 var(--tsu-fs-14)/1.4 var(--tsu-font-body);
+  text-align: left;
+}
+/* Parts are hidden with the hidden attribute; a class that sets display must never undo it. */
+.tsu-root .tsu-pc [hidden], .tsu-root .tsu-pc[hidden] { display: none !important; }
+/* Resets in :where() so they never outrank a class rule below. */
+.tsu-root :where(.tsu-pc) :where(h2, h3, p, ul, li, dl, dt, dd) { margin: 0; padding: 0; }
+.tsu-root :where(.tsu-pc) :where(ul) { list-style: none; }
+.tsu-root :where(.tsu-pc) :where(button) {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.tsu-root .tsu-pc .tsu-num { font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1; }
+.tsu-root .tsu-pc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tsu-root .tsu-pc { position: relative; }
+.tsu-root .tsu-pc a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+
+/* ---- buttons ------------------------------------------------------------------- */
+.tsu-root .tsu-pc-btn {
+  position: relative;
+  min-height: var(--tsu-touch);
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font: 700 var(--tsu-fs-14)/1.1 var(--tsu-font-display);
+  color: var(--tsu-ink-strong);
+  background: var(--tsu-surface-overlay);
+  border: 1px solid var(--tsu-keyline);
+  border-radius: var(--tsu-radius-md);
+  text-align: center;
+}
+.tsu-root .tsu-pc-close {
+  flex: none;
+  width: var(--tsu-touch);
+  height: var(--tsu-touch);
+  display: grid;
+  place-items: center;
+  color: var(--tsu-ink-strong);
+  border: 1px solid var(--tsu-glass-edge);
+  border-radius: var(--tsu-radius-md);
+}
+.tsu-root .tsu-pc-close svg { width: 1.125rem; height: 1.125rem; }
+.tsu-root .tsu-pc-toggle[aria-pressed="true"] { background: var(--tsu-face-selected); color: var(--tsu-ink-on-selected); border-color: var(--tsu-face-selected); }
+@media (hover: hover) {
+  .tsu-root .tsu-pc-btn:not([aria-pressed="true"]):hover, .tsu-root .tsu-pc-close:hover { background: var(--tsu-surface-hover); }
+}
+.tsu-root :is(.tsu-pc-btn, .tsu-pc-close):active { background: var(--tsu-glass-press); }
+.tsu-root .tsu-pc :focus { outline: none; }
+/* A control scrolled into view by focus lands below the sticky head (and the
+   window label, which can still be stuck under it). */
+.tsu-root .tsu-pc-site :is(button, a) { scroll-margin-top: calc(var(--tsu-pc-head-h, 3.375rem) + 1.75rem); scroll-margin-bottom: 8px; }
+.tsu-root .tsu-pc :is(button, a):focus-visible {
+  outline: 2px solid var(--tsu-focus-inner);
+  outline-offset: 0;
+  box-shadow: 0 0 0 4px var(--tsu-focus-outer);
+}
+.tsu-root .tsu-pc-toggle[aria-pressed="true"]:focus-visible { box-shadow: 0 0 0 4px var(--tsu-focus-outer), inset 0 0 0 2px var(--tsu-focus-outer); }
+.tsu-root .tsu-pc-title:focus-visible { outline: 2px solid var(--tsu-focus-inner); outline-offset: 2px; box-shadow: 0 0 0 4px var(--tsu-focus-outer); }
+
+/* ---- no place ---------------------------------------------------------------------- */
+.tsu-root .tsu-pc-hintbox { display: grid; gap: 10px; justify-items: start; padding: 12px 0 4px; }
+.tsu-root .tsu-pc-hint { font: 400 var(--tsu-fs-14)/1.45 var(--tsu-font-body); color: var(--tsu-ink); max-width: var(--tsu-measure); }
+
+/* ---- head: sticky, so Close is always in reach -------------------------------------- */
+.tsu-root .tsu-pc-head {
+  position: sticky;
+  /* Sticks at the sheet's top edge, not under the sheet body's top padding. */
+  top: calc(-1 * var(--tsu-pc-pt, 0px));
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: calc(-1 * var(--tsu-pc-pt, 0px)) calc(-1 * var(--tsu-pc-er)) 0 calc(-1 * var(--tsu-pc-el));
+  padding: calc(6px + var(--tsu-pc-pt, 0px)) var(--tsu-pc-er) 4px var(--tsu-pc-el);
+  /* Opaque, so text scrolling under it never shows through. */
+  background: var(--tsu-place-bg, var(--tsu-surface-base));
+}
+.tsu-root .tsu-pc-id { flex: 1 1 auto; min-width: 0; padding-top: 3px; }
+.tsu-root .tsu-pc-title { font: 700 var(--tsu-fs-16)/1.25 var(--tsu-font-display); letter-spacing: -0.01em; color: var(--tsu-ink-strong); overflow-wrap: anywhere; }
+.tsu-root .tsu-pc-where { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); overflow-wrap: anywhere; }
+.tsu-root .tsu-pc-actions { flex: none; display: flex; gap: 6px; }
+.tsu-root .tsu-pc-warn { margin-top: 4px; font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-amber); }
+
+/* ---- the window -------------------------------------------------------------------- */
+.tsu-root .tsu-pc-answer { padding-top: 2px; }
+.tsu-root .tsu-pc-lead { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+/* The window's label sticks just under the card head while any line of the
+   answer is in view (rule 2 at any peek height and scroll position). Opaque,
+   like the head, so lines scrolling under it never show through. */
+.tsu-root .tsu-pc-winlabel {
+  position: sticky;
+  top: calc(var(--tsu-pc-head-h, 3.375rem) - var(--tsu-pc-pt, 0px));
+  z-index: 1;
+  margin: 0 calc(-1 * var(--tsu-pc-er)) 0 calc(-1 * var(--tsu-pc-el));
+  padding: 2px var(--tsu-pc-er) 1px var(--tsu-pc-el);
+  background: var(--tsu-place-bg, var(--tsu-surface-base));
+}
+/* In peek that label serves the model line as well: the model line's copy is
+   still read by a screen reader but not drawn, so the peek is one line shorter. */
+.tsu-root .tsu-pc[data-mode="peek"] .tsu-pc-answer.is-timed .tsu-pc-modlabel {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.tsu-root .tsu-pc-fig { margin-top: 2px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+.tsu-root .tsu-pc-figt { font: 700 var(--tsu-fs-20)/1.15 var(--tsu-font-body); letter-spacing: -0.01em; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pc-day { font: 400 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-status { margin-top: 2px; font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-st { font: 700 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pc-status.is-withheld .tsu-pc-st, .tsu-root .tsu-pc-status.is-withheld .tsu-pc-stsub { color: var(--tsu-amber); }
+.tsu-root .tsu-pc-label { margin-top: 2px; display: flex; gap: 8px; align-items: flex-start; font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-amber); }
+.tsu-root .tsu-pc-utc { margin-top: 2px; font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-noeta { margin-top: 4px; font: 700 var(--tsu-fs-14)/1.35 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+
+/* ---- the official line, the model line directly under it ------------------------------- */
+.tsu-root .tsu-pc-levels { display: grid; gap: 4px; margin-top: 8px; padding: 8px 0; border-top: 1px solid var(--tsu-glass-hairline); }
+/* The face sits inline, so long words wrap under it rather than into a narrow column. */
+.tsu-root :is(.tsu-pc-official, .tsu-pc-modline) { font: 400 var(--tsu-fs-14)/1.6 var(--tsu-font-body); }
+/* A real space follows the face (ui/place.js); the margin adds the rest of the gap. */
+.tsu-root :is(.tsu-pc-official, .tsu-pc-modline) > :is(.tsu-pc-lvl, .tsu-pc-model) { margin-right: 4px; vertical-align: 1px; }
+.tsu-root b.tsu-pc-words { font-weight: 700; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pc-other { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-modbox { display: grid; gap: 2px; margin-top: 2px; }
+.tsu-root .tsu-pc-range { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-mmiss { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+
+.tsu-root .tsu-pc-lvl {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.375rem;
+  padding: 0 0.375rem;
+  border-radius: var(--tsu-radius-sm);
+  font: 700 var(--tsu-fs-12)/1 var(--tsu-font-display);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--tsu-ink-on-selected);
+  background: var(--tsu-pc-lvl-c, var(--tsu-lvl-not-reported));
+}
+.tsu-root .tsu-pc-lvl-warning { --tsu-pc-lvl-c: var(--tsu-lvl-warning); }
+.tsu-root .tsu-pc-lvl-advisory { --tsu-pc-lvl-c: var(--tsu-lvl-advisory); }
+.tsu-root .tsu-pc-lvl-watch { --tsu-pc-lvl-c: var(--tsu-lvl-watch); }
+.tsu-root .tsu-pc-lvl-information { --tsu-pc-lvl-c: var(--tsu-lvl-information); }
+.tsu-root .tsu-pc-lvl-no_threat { --tsu-pc-lvl-c: var(--tsu-lvl-no-threat); }
+.tsu-root .tsu-pc-lvl-under_evaluation { --tsu-pc-lvl-c: var(--tsu-lvl-under-evaluation); }
+.tsu-root :is(.tsu-pc-lvl-not_reported, .tsu-pc-lvl-unknown) { color: var(--tsu-ink-strong); box-shadow: inset 0 0 0 1px var(--tsu-keyline); }
+.tsu-root .tsu-pc-model {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.375rem;
+  padding: 0 0.375rem;
+  border: 1.5px dashed var(--tsu-amber);
+  border-radius: var(--tsu-radius-sm);
+  font: 700 var(--tsu-fs-12)/1 var(--tsu-font-display);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--tsu-amber);
+}
+/* The model the same as official, or lower: still dashed (it is the model),
+   in ink, not amber (art-21: amber means "higher than official"). */
+.tsu-root .tsu-pc-model.is-quiet { border-color: var(--tsu-ink-soft); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-g { flex: none; display: inline-block; width: 0.625rem; height: 0.625rem; margin-top: 0.2em; border: 1px solid currentColor; }
+.tsu-root .tsu-pc-g-dashed { border: 1.5px dashed currentColor; }
+
+/* ---- coastal alerts, the nearest gauge, hazard zones ------------------------------------- */
+.tsu-root .tsu-pc-coastal { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid var(--tsu-glass-hairline); }
+.tsu-root .tsu-pc-citem { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; }
+.tsu-root .tsu-pc-ctext { flex: 1 1 12rem; min-width: 0; font: 400 var(--tsu-fs-14)/1.35 var(--tsu-font-body); color: var(--tsu-ink); padding-top: 1px; }
+.tsu-root .tsu-pc-disc {
+  flex: none;
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-top: 0.25em;
+  border-radius: 50%;
+  background: var(--tsu-coastal);
+  border: 1px solid var(--tsu-keyline);
+}
+.tsu-root .tsu-pc-disc.is-warning { margin-left: 3px; margin-right: 3px; box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
+.tsu-root .tsu-pc-small { min-width: 5.5rem; }
+.tsu-root :is(.tsu-pc-gauge, .tsu-pc-hazard) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--tsu-glass-hairline); }
+.tsu-root :is(.tsu-pc-gtext, .tsu-pc-haztext) { flex: 1 1 14rem; min-width: 0; font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-gtext { font-size: var(--tsu-fs-14); color: var(--tsu-ink); }
+
+/* ---- More: everything else about the place, ruled, no boxes ---------------------------- */
+.tsu-root .tsu-pc-morebody { display: grid; gap: 0; border-top: 1px solid var(--tsu-glass-hairline); }
+.tsu-root .tsu-pc-tile { display: grid; gap: 3px; padding: 10px 0; border-bottom: 1px solid var(--tsu-glass-hairline); }
+.tsu-root .tsu-pc-tlabel { font: 700 var(--tsu-fs-14)/1.3 var(--tsu-font-display); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-tvalue { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font: 700 var(--tsu-fs-14)/1.35 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pc-tsub { font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-tstatus { color: var(--tsu-ink); font-weight: 700; }
+.tsu-root .tsu-pc-tile .tsu-pc-btn { justify-self: start; margin-top: 4px; }
+.tsu-root .tsu-pc-facts { display: grid; gap: 6px; }
+.tsu-root .tsu-pc-fact { display: grid; grid-template-columns: minmax(7rem, 34%) minmax(0, 1fr); gap: 2px 12px; }
+.tsu-root .tsu-pc-fact dt { font: 700 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pc-fact dd { font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink); overflow-wrap: anywhere; }
+.tsu-root .tsu-pc-todo { padding: 10px 0 6px; font: 400 var(--tsu-fs-14)/1.45 var(--tsu-font-body); }
+.tsu-root .tsu-pc-link { padding: 4px 0 0; font: 700 var(--tsu-fs-14)/1.4 var(--tsu-font-body); }
+.tsu-root .tsu-pc-link a { display: inline-flex; align-items: center; min-height: var(--tsu-touch); }
+@container tsu-pc (max-width: 24rem) {
+  .tsu-root .tsu-pc-fact { grid-template-columns: minmax(0, 1fr); }
+}
+/* Large text in a narrow card (200 percent on a phone): the head stops
+   sticking, so it cannot fill the sheet, and its buttons take their own row. */
+@container tsu-pc (max-width: 20rem) {
+  .tsu-root .tsu-pc-head { position: static; flex-wrap: wrap; }
+  .tsu-root .tsu-pc-id { flex-basis: 100%; }
+  .tsu-root .tsu-pc-winlabel { top: calc(-1 * var(--tsu-pc-pt, 0px)); }
+}
+
+/* ---- forced colours, print ----------------------------------------------------------------
+   No element that carries text opts out of forced colours (readers critique,
+   must fix 5): the level word takes the theme's ink in a frame, and the level
+   colour stays beside it as a square with no text (A-calm section 10). */
+@media (forced-colors: active) {
+  .tsu-root .tsu-pc-disc { forced-color-adjust: none; outline: 1px solid CanvasText; }
+  .tsu-root .tsu-pc-lvl { gap: 0.375rem; color: CanvasText; background: Canvas; border: 1px solid CanvasText; box-shadow: none; }
+  .tsu-root .tsu-pc-lvl::before {
+    content: "";
+    flex: none;
+    width: 0.625rem;
+    height: 0.625rem;
+    forced-color-adjust: none;
+    background: var(--tsu-pc-lvl-c, transparent);
+    outline: 1px solid CanvasText;
+  }
+  .tsu-root :is(.tsu-pc-lvl-not_reported, .tsu-pc-lvl-unknown)::before { display: none; }
+  .tsu-root .tsu-pc-winlabel { background: Canvas; }
+  .tsu-root :is(.tsu-pc-model, .tsu-pc-g) { border-color: CanvasText; color: CanvasText; }
+  .tsu-root .tsu-pc-toggle[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .tsu-root .tsu-pc :is(button, a):focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
+  .tsu-root :is(.tsu-pc-btn, .tsu-pc-close) { border: 1px solid ButtonText; }
+}
+@media print {
+  .tsu-root :is(.tsu-pc-head, .tsu-pc-winlabel) { position: static; background: transparent; }
+  .tsu-root .tsu-pc[data-mode] .tsu-pc-answer.is-timed .tsu-pc-modlabel { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+  .tsu-root :is(.tsu-pc-actions, .tsu-pc-btn) { display: none; }
+  .tsu-root :is(.tsu-pc-lvl, .tsu-pc-disc) { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tsu-root :is(.tsu-pc-btn, .tsu-pc-close) { transition: background-color var(--tsu-dur-micro) var(--tsu-ease-standard); }
+}

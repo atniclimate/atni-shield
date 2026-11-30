@@ -4,48 +4,52 @@
 //   const handle = mount(element, { apiBase, static, region, data, pollSeconds });
 //   handle.destroy();
 //
-// Map first. On a phone the map fills the first screen: the official status
-// is a pill floating over its top (tap for the bulletin), a "not live" chip
-// stands for a static or replayed copy, map controls sit in one column on the
-// right, the wave timeline is a slim bar at the bottom, and touching a place
-// opens a bottom sheet with its arrival time and levels. Everything else
-// (active warnings, the official-versus-model table, gauges, sources,
-// resources, contacts) sits below the map. Class names still follow the
-// operator's reference dashboard (docs/reference/tribal-tsunami-dashboard.html)
-// where its styles are reused. The map is drawn with the vendored MapLibre GL
-// JS and offline layers.
+// One entry point. This file places the parts of the page, loads the payloads,
+// keeps the clock and owns the map (MapLibre GL JS, vendored, offline layers).
+// Everything else is drawn by the components in ui/: the official status and
+// its Details (status.js), the arrival list (arrivals.js), the place card
+// (place.js), the gauge section (gauges.js) and the sections below the first
+// screen (sections.js). Pure view builders are in lib/.
 //
-// Requests go only to `apiBase` and to the files beside this one (the style
-// sheets and the vendored MapLibre GL JS). With `data` given there is no data
-// request at all. Nothing is sent anywhere: no analytics, no outside hosts.
-// Levels are shown as the API sends them; see lib/sites.js for the one guard.
+// The layout follows the module's own width: a left rail beside the map on a
+// wide container; the status on top and the map under it on a narrow one.
+//
+// Requests go only to `apiBase` and to the files beside this one (style
+// sheets, fonts, the vendored MapLibre GL JS, resources.json). With `data`
+// given there is no data request at all. Nothing is sent anywhere: no
+// analytics, no outside hosts. Levels are shown as the API sends them; see
+// lib/sites.js and lib/status.js for the guards.
 
-import { UNOFFICIAL_LABEL } from "./lib/levels.js";
-import { clockNote, fmtDuration, fmtUtc, fmtUtcClock, makeClock, parseTime } from "./lib/time.js";
-import { fmtLatLon, fmtNumber, fmtText, isNumber } from "./lib/format.js";
-import {
-  emptyListText, filterSites, normalizeRegion, regionLabel, siteCountdown,
-  siteSources, siteViews, sitesGeoJson, sortByEta
-} from "./lib/sites.js";
+import { UNOFFICIAL_LABEL, levelLong } from "./lib/levels.js";
+import { fmtDuration, fmtUtc, fmtUtcClock, makeClock, parseTime } from "./lib/time.js";
+import { fmtLatLon, fmtNumber, fmtText } from "./lib/format.js";
+import { filterSites, normalizeRegion, regionLabel, siteViews, sortByEta } from "./lib/sites.js";
 import { buildSearchIndex, searchEntries } from "./lib/search.js";
 import {
-  ALERT_FILTERS, ATTRIBUTIONS, HAZARD_ZONE_CAVEAT, alertBannerView, alertItemsView,
-  bannerView, comparisonView, eventView, layerWord, missingLayersText, modelErrorText, officialContextView, officialRegionLevel,
-  sourceSummary, sourcesView, stationViews, usableState, validationView
+  HAZARD_ZONE_CAVEAT, bannerView, eventView, missingLayersText, modelErrorText, officialRegionLevel, stationViews, usableState
 } from "./lib/status.js";
-import { geoMessage, nearestSite, trackingView } from "./lib/tracking.js";
+import { geoMessage, haversineKm, nearestSite } from "./lib/tracking.js";
+import { sheetReduce, swipeAction, tapRadiusKm, tapText, tsunamiNamedView } from "./lib/ui.js";
+import { coastalSiteIndex } from "./lib/coastal.js";
 import {
-  VERIFY_TEXT, coastalForSite, coastalView, contextChipView, liveChipView, modelChipView, pillView, placeView, sheetReduce,
-  statusPanelView, swipeAction, tapPick, tapRadiusKm, tapText, tsunamiNamedView
-} from "./lib/ui.js";
-import {
-  COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalRowText, coastalSiteIndex, coastalStripView
-} from "./lib/coastal.js";
-import { EMERGENCY_LINE, SHAKING_LINE, resourcesView } from "./lib/resources.js";
-import {
-  bounds360, clampMinutes, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, nowStep, padBounds
+  bounds360, clampMinutes, collectionPoints, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, nowStep
 } from "./lib/wavefront.js";
 import { ONCE, POLLED, endpointUrl, fetchJson, normalizeOptions, relativeToBase, solutionKey } from "./lib/data.js";
+import {
+  MAP_COLOURS, MARK_ZOOM, PICK_LAYERS, PICK_REACH, SELECTED_LAYERS, SHELF_PAINT, alsoNearText, epicentreLabel, gaugeFeatures,
+  keyRows, markCounts, markFeatures, markLayers, pickMark, readoutView, selectedFilter, swatchCircles, tapPlan, uncheckedRegions
+} from "./lib/marks.js";
+import {
+  FALLBACK_DOMAIN, cameraWithPadding, clampCentre, clickPlan, edgeCue, epicentreFrame, frameCamera, frameState, freeArea,
+  layoutCues, nudge, placesFrame, project, readoutPlace, visibleAt, wheelPolicy, wrapNear, zoomFloor
+} from "./lib/mapview.js";
+import { clockCheck, nameQualifiers } from "./lib/arrivals.js";
+import { nearestGaugeLine } from "./lib/gauges.js";
+import { createStatus } from "./ui/status.js";
+import { createSections } from "./ui/sections.js";
+import { createArrivals } from "./ui/arrivals.js";
+import { createPlace } from "./ui/place.js";
+import { createGauges, gaugePopup } from "./ui/gauges.js";
 
 const HERE = new URL(".", import.meta.url);
 const STYLE_ATTR = "data-tsu-style";
@@ -54,41 +58,12 @@ const EMPTY_FC = { type: "FeatureCollection", features: [] };
 const STATIC_REFRESH_SECONDS = 120;
 // How soon it looks again when a newer build was only partly readable.
 const REFRESH_RETRY_SECONDS = 20;
-
-// Map colours. MapLibre cannot read CSS custom properties, so the values in
-// embed.css are repeated here. Level colours are the reference dashboard's
-// danger colours; land and ink follow the ATNI interface tokens (see the
-// comment at the top of embed.css for the source).
-const C = {
-  ocean: "#06182B",
-  land: "#1E242C",
-  landLine: "#8A94A6",
-  base: "#010B13",
-  ink: "#E8ECF0",
-  inkFaint: "#8A94A6",
-  white: "#FFFFFF",
-  front: "#22D3EE",
-  // The modelled wavefront line (owner's choice: red). The isochrones carry no
-  // severity, so it is one solid colour, not a gradient.
-  wave: "#FF3B30",
-  source: "#FF6BD6",
-  // Instruments are drawn in ink, not a hue: sea green belongs to coastal alerts.
-  gauge: "#E8ECF0",
-  // Other official coastal alerts (NWS, Environment Canada): their own sea
-  // green, never a tsunami level colour.
-  coastal: "#2DD4BF",
-  hazard: "#FFD166",
-  level: {
-    warning: "#EF4444",
-    advisory: "#F97316",
-    watch: "#EAB308",
-    information: "#9DB4FF",
-    no_threat: "#22C55E",
-    under_evaluation: "#A855F7",
-    not_reported: "#2A3138",
-    unknown: "#2A3138"
-  }
-};
+// How long one request may take before it is given up.
+const REQUEST_TIMEOUT_SECONDS = 30;
+// The payloads that belong to one modelled solution of one earthquake.
+const SOLUTION = ["isochrones", "source", "site_areas", "hazard_zones"];
+// "My location" selects the nearest listed place only within this distance.
+const LOCATE_SELECT_KM = 150;
 
 // Emergency contacts and resource links come from resources.json beside this
 // file (verified by the operator). Nothing is hard-coded here except 911 and
@@ -109,29 +84,36 @@ function loadMapLibrary() {
   return mapLibraryPromise;
 }
 
-// Add the style sheets once per document, in cascade order. A page that has
-// inlined them marks its own <style> elements with the same attribute and
-// nothing is added for that sheet.
+// Add the style sheets once per document, in cascade order: the base sheet,
+// then each component's. A page that has inlined them marks its own <style>
+// elements with the same attribute and nothing is added for that sheet. The
+// photograph behind the lower sections is large and never on the first
+// screen, so nothing waits for it.
 function ensureStyles(doc) {
   styleUsers += 1;
   const waits = [];
   const wanted = [
-    ["maplibre", new URL("vendor/maplibre-gl/maplibre-gl.css", HERE).href],
-    ["dashboard", new URL("dashboard.css", HERE).href],
-    ["dashboard-photo", new URL("dashboard-photo.css", HERE).href],
-    ["embed", new URL("embed.css", HERE).href]
+    ["maplibre", new URL("vendor/maplibre-gl/maplibre-gl.css", HERE).href, true],
+    ["tsunami", new URL("tsunami.css", HERE).href, true],
+    ["sections", new URL("ui/sections.css", HERE).href, true],
+    ["arrivals", new URL("ui/arrivals.css", HERE).href, true],
+    ["place", new URL("ui/place.css", HERE).href, true],
+    ["gauges", new URL("ui/gauges.css", HERE).href, true],
+    ["dashboard-photo", new URL("dashboard-photo.css", HERE).href, false]
   ];
-  for (const [key, href] of wanted) {
+  for (const [key, href, wait] of wanted) {
     if (doc.querySelector("[" + STYLE_ATTR + "=\"" + key + "\"]")) continue;
     const link = doc.createElement("link");
     link.rel = "stylesheet";
     link.href = href;
     link.setAttribute(STYLE_ATTR, key);
     link.setAttribute("data-tsu-added", "1");
-    waits.push(new Promise((resolve) => {
-      link.addEventListener("load", resolve, { once: true });
-      link.addEventListener("error", resolve, { once: true });
-    }));
+    if (wait) {
+      waits.push(new Promise((resolve) => {
+        link.addEventListener("load", resolve, { once: true });
+        link.addEventListener("error", resolve, { once: true });
+      }));
+    }
     doc.head.appendChild(link);
   }
   return Promise.all(waits);
@@ -155,31 +137,22 @@ export function mount(element, options) {
 
   const S = {
     region: normalizeRegion(opts.region),
-    filterText: "",
-    alertFilter: "all",
-    view: "wave",
     selectedId: null,
     area: null,
     searchIndex: [],
     me: null,
     resources: null,
     resourcesState: "loading",
-    closed: new Set(),
     geoText: null,
     geoOk: true,
     tapText: null,
     sheet: "hint",
-    statusOpen: false,
-    chipOpen: false,
-    chipKind: "live",
-    searchOpen: false,
     legendOpen: false,
     data: {},
     loadErrors: {},
     views: [],
     viewById: new Map(),
     coastalIndex: new Map(),
-    coastalOnly: false,
     stations: [],
     isoIndex: isochroneIndex(null),
     clock: { kind: "none", referenceMs: null, now: () => null },
@@ -188,7 +161,6 @@ export function mount(element, options) {
     playing: false,
     conn: { everLoaded: false, lost: false, error: null },
     solutionKey: null,
-    open: new Set(),
     layers: { wavefront: true, areas: true, gauges: true, hazard: false },
     map: null,
     lib: null,
@@ -196,11 +168,19 @@ export function mount(element, options) {
     popup: null,
     epiMarker: null,
     bathyIds: [],
-    rows: new Map(),
     timers: [],
     loading: true,
     fitted: false,
-    destroyed: false
+    destroyed: false,
+    // the arrival panel, the list and the place card
+    listOpen: false, listScrolledToNow: false, listTouched: false, rawById: new Map(), sheetOrigin: null, legendSig: null, noMap: false,
+    moved: false, partialBuild: null,
+    // the map: pointer, hover, read-out and camera (see the map section)
+    pointer: null, wheelArmed: false, hover: null, hoverKey: null, hoverFrom: null, hoverState: null, readoutMuted: null,
+    readoutText: "", cross: false, free: null, applied: null, domain: FALLBACK_DOMAIN, domainFor: null, constrained: false,
+    propsById: new Map(), qualifiers: new Map(), stationById: new Map(), setFor: {}, clockMode: "local",
+    clickTimer: null, revealTimer: null, sayTimer: null, lastSaid: "", tapFrame: null, epiKey: null, epiLabelMarker: null,
+    padPending: false, roOn: false, roFull: null, roCompact: null, epiCueKey: ""
   };
 
   // ---- small DOM helpers ---------------------------------------------------
@@ -251,36 +231,12 @@ export function mount(element, options) {
     return svg;
   }
 
-  function badge(key, text, extra) {
-    return h("span", { class: "tsu-badge tsu-lvl-" + key + (extra ? " " + extra : "") }, text);
-  }
-
-  function statusTag(key, word) {
-    return h("span", { class: "tsu-tag tsu-st-" + key }, word);
-  }
-
   function fact(term, value) {
     return h("div", { class: "tsu-fact" }, h("dt", null, term), h("dd", null, value));
   }
 
   function unofficial() {
     return h("span", { class: "tsu-unofficial" }, UNOFFICIAL_LABEL);
-  }
-
-  // A <details> block that stays open across re-renders.
-  function details(key, summaryText, ...children) {
-    const d = h("details", { class: "tsu-details" }, h("summary", { "data-fk": "det-" + key }, summaryText), children);
-    if (S.open.has(key)) d.open = true;
-    d.addEventListener("toggle", () => { if (d.open) S.open.add(key); else S.open.delete(key); });
-    return d;
-  }
-
-  // The same, but open until the reader closes it.
-  function detailsOpen(key, summaryText, ...children) {
-    const d = h("details", { class: "tsu-details" }, h("summary", { "data-fk": "det-" + key }, summaryText), children);
-    d.open = !S.closed.has(key);
-    d.addEventListener("toggle", () => { if (d.open) S.closed.delete(key); else S.closed.add(key); });
-    return d;
   }
 
   // Re-render a block without dropping keyboard focus from inside it.
@@ -295,7 +251,8 @@ export function mount(element, options) {
   }
 
   function link(url, text, cls) {
-    return h("a", { href: url, rel: "noopener noreferrer", target: "_blank", class: cls || null }, text);
+    return h("a", { href: url, rel: "noopener noreferrer", target: "_blank", class: cls || null }, text,
+      h("span", { class: "tsu-sr-only" }, " (opens in a new tab)"));
   }
 
   function uid(name) {
@@ -303,27 +260,20 @@ export function mount(element, options) {
     return "tsu-" + name + "-" + mount.count;
   }
 
-  // A card in the reference's dashboard grid.
-  function card(title, opt) {
-    const o = opt || {};
-    const id = uid("card");
-    const badgeEl = h("span", { class: "card-badge" }, o.badge || "");
-    badgeEl.hidden = !o.badge;
-    const body = h("div", { class: "card-body" });
-    const footer = h("div", { class: "card-footer" });
-    footer.hidden = true;
-    const el = h("section", { class: "dashboard-card" + (o.full ? " full-width" : "") + (o.cls ? " " + o.cls : ""), "aria-labelledby": id },
-      h("div", { class: "card-header" }, h("h2", { class: "card-title", id }, title), badgeEl),
-      body, footer);
-    return { el, body, footer, badge: badgeEl };
-  }
-
-  // ---- skeleton: map first, everything else below it ---------------------------
+  // ---- skeleton -------------------------------------------------------------------
+  // One DOM, two layouts, chosen in CSS by the module's own width. Wide: a left
+  // rail (official status, find field, arrival list) beside the map. Narrow:
+  // the status on top, the map under it, the arrival list as a full panel over
+  // the map when asked for. The sections below the first screen follow.
+  // Everything outside the map is drawn by the components in ui/; this file
+  // places them, feeds them and owns the map.
 
   const ICON = {
     chevron: "M6 9l6 6 6-6",
     close: "M6 6l12 12M18 6L6 18",
+    back: "M15 18l-6-6 6-6",
     search: "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4.3-4.3",
+    list: "M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
     me: "M12 2v3m0 14v3M2 12h3m14 0h3M12 8a4 4 0 100 8 4 4 0 000-8z",
     plus: "M12 5v14M5 12h14",
     minus: "M5 12h14",
@@ -332,103 +282,143 @@ export function mount(element, options) {
   };
 
   const root = h("div", { class: "tsu-root", lang: "en" });
-  const dash = h("div", { class: "flood-dashboard", role: "region", "aria-label": "Tsunami" });
 
-  // Top block, sticky. The local-earthquake message and the connection notice
-  // are full width and never compacted. The header under them holds the
-  // official status pill and small chips; on a phone it floats over the map.
+  // Full width, above everything, never compacted: the local-earthquake
+  // message, the connection notice, and an official tsunami alert that another
+  // issuer lists.
   const elLocal = h("div", { class: "tsu-local", role: "alert", hidden: true });
   const elConn = h("div", { class: "tsu-conn", role: "alert", hidden: true });
   const elNamed = h("div", { class: "tsu-conn tsu-named", role: "alert", hidden: true });
 
-  const statusPanelId = uid("status-panel");
-  const chipPanelId = uid("chip-panel");
-  const pillBtn = h("button", { type: "button", class: "tsu-pill-btn", "aria-expanded": "false", "aria-controls": statusPanelId, "data-fk": "pill" });
-  const elAlert = h("div", { class: "alert-banner tsu-pill status-unknown", role: "status", "aria-live": "polite", "aria-label": "Official tsunami status" }, pillBtn);
-  pillBtn.addEventListener("click", () => setStatusOpen(!S.statusOpen, false, "pill"));
-
-  const liveChip = h("button", { type: "button", class: "tsu-chip tsu-chip-live", "aria-expanded": "false", "aria-controls": chipPanelId, hidden: true, "data-fk": "chip-live" });
-  liveChip.addEventListener("click", () => setChipOpen(!(S.chipOpen && S.chipKind === "live"), false, "live"));
-  const ctxChip = h("button", { type: "button", class: "tsu-chip tsu-chip-ctx", "aria-expanded": "false", "aria-controls": statusPanelId, hidden: true, "data-fk": "chip-ctx" });
-  ctxChip.addEventListener("click", () => setStatusOpen(!(S.statusOpen && S.statusOpener === "ctx"), false, "ctx"));
-  const modelChip = h("button", { type: "button", class: "tsu-chip tsu-chip-model", hidden: true, "data-fk": "chip-model" });
-  modelChip.addEventListener("click", () => {
-    if (compareCard.el.hidden) return;
-    compareCard.el.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
-    const head = compareCard.el.querySelector(".card-title");
-    if (head) { head.tabIndex = -1; head.focus({ preventScroll: true }); }
+  // The official status: the level band, the headline, the notes, how current
+  // the copy is, the coastal sentence, and Details (ui/status.js).
+  const status = createStatus({
+    doc, win, h, svgIcon, reducedMotion,
+    // Phones: the red-line sentence opens the time bar and goes to the slider.
+    onOpenTime: () => {
+      setLegendOpen(false);
+      if (listIsPanel()) setListOpen(false);
+      elWavePanel.classList.add("is-open");
+      slider.focus({ preventScroll: true });
+      measure();
+    },
+    onMeasure: () => measure(),
+    // One door at a time: Details closes the key and the full arrival panel.
+    onOpenChange: (open) => {
+      if (open) { setLegendOpen(false); if (listIsPanel()) setListOpen(false); }
+      coverStage();
+    },
+    onShowCoastalOnMap: () => showCoastalPlaces()
   });
-  // Other official coastal alerts in force: one line under the tsunami status,
-  // on the first screen, in its own colour. It opens the full list.
-  const coastalChip = h("button", { type: "button", class: "tsu-coastal-strip", "aria-expanded": "false", "aria-controls": chipPanelId, hidden: true, "data-fk": "chip-coastal" });
-  coastalChip.addEventListener("click", () => setChipOpen(!(S.chipOpen && S.chipKind === "coastal"), false, "coastal"));
-  const verifyChip = link("https://www.tsunami.gov", VERIFY_TEXT, "tsu-chip tsu-chip-verify");
-  const elChips = h("div", { class: "tsu-chips" }, liveChip, ctxChip, modelChip, verifyChip);
 
-  const elStatusPanel = h("div", { class: "tsu-status-panel tsu-glass", id: statusPanelId, role: "region", "aria-label": "Official bulletin details", hidden: true });
-  const elChipPanel = h("div", { class: "tsu-chip-panel tsu-glass", id: chipPanelId, role: "region", "aria-label": "About this copy", hidden: true });
-  const elHeader = h("header", { class: "dashboard-header" },
-    h("div", { class: "header-title" }, h("h1", null, "Tsunami")),
-    elAlert, coastalChip, elChips);
-  const elTop = h("div", { class: "tsu-top" }, elLocal, elConn, elNamed, elHeader, elStatusPanel, elChipPanel);
+  // The sections below the first screen (ui/sections.js).
+  const sections = createSections({ doc, win, h, svgIcon, reducedMotion, onRetry: () => retry() });
 
-  function panelHead(title, onClose, fk) {
-    return h("div", { class: "tsu-panel-head" },
-      h("h2", { class: "tsu-panel-title" }, title),
-      h("button", { type: "button", class: "tsu-panel-close", "aria-label": "Close " + title, "data-fk": fk, onclick: onClose }, svgIcon(ICON.close)));
-  }
+  // The arrival list (ui/arrivals.js).
+  const arrivals = createArrivals({
+    doc, win, h, svgIcon, reducedMotion,
+    onSelect: (id) => selectSite(id, "list"),
+    // The place whose card is open needs no read-out beside its mark.
+    onHover: (id) => hoverFromRow(id && id !== S.selectedId ? id : null),
+    onRegion: (regionId) => setRegion(regionId, true),
+    onAreaClear: () => setRegion(S.region, true),
+    onChange: () => {
+      const view = arrivals.getView();
+      if (view.mode !== S.clockMode) { S.clockMode = view.mode; refreshReadout(); renderSheet(); }
+    }
+  });
 
-  // Find a location: search (combobox) and region buttons. On a phone the row
-  // is hidden and the search opens from the map's search button.
+  // The selected place: the content of the sheet over the map (ui/place.js).
+  const place = createPlace({
+    doc, win, h, svgIcon, reducedMotion,
+    onClose: () => closeSheet(),
+    onToggleMore: () => setSheet("toggle"),
+    onSeeGauge: (stationId) => { setSheet("collapse"); gauges.select(stationId, { scroll: true, focus: true }); },
+    onToggleHazard: () => { S.layers.hazard = !S.layers.hazard; updateMapVisibility(); renderLegend(); renderSheet(); },
+    onCoastalDetails: () => status.openAt("coastal"),
+    onListOpen: () => openArrivals()
+  });
+
+  // Tide gauges and DART buoys (ui/gauges.js). The only way the section moves
+  // the map is its "Show <gauge> ... on the map" button.
+  const gauges = createGauges({
+    doc, win, h, svgIcon, reducedMotion,
+    onShowOnMap: (stationId, minutes) => {
+      const s = S.stations.find((x) => String(x.id) === String(stationId));
+      if (!s) return;
+      if (minutes !== null && minutes !== undefined) { setPlaying(false); S.followNow = false; setTime(minutes); }
+      showStation(s, true);
+      const target = S.mapReady && S.map ? S.map.getCanvas() : null;
+      if (target && typeof target.focus === "function") target.focus({ preventScroll: true });
+    },
+    onHover: (stationId) => setGaugeHover(stationId)
+  });
+  gauges.el.classList.add("tsu-pg-sec");
+  arrivals.el.addEventListener("scroll", () => { if (S.listScrolledToNow !== true && S.views.length) S.listTouched = true; }, { capture: true, passive: true });
+
+  // Find a place: an ARIA combobox over Tribal locations, states and
+  // provinces, counties and regions.
   const comboListId = uid("combo-list");
   const comboInput = h("input", {
-    type: "text", id: uid("combo"), class: "tribe-select tsu-combo-input", role: "combobox", autocomplete: "off", spellcheck: "false",
+    type: "text", id: uid("combo"), class: "tsu-combo-input", role: "combobox", autocomplete: "off", spellcheck: "false",
     "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": comboListId, "aria-haspopup": "listbox",
-    placeholder: "Search a Tribal location, state, county or region"
+    placeholder: "Find a place, county, state or region"
   });
-  const comboList = h("ul", { class: "tsu-combo-list tsu-glass", role: "listbox", id: comboListId, "aria-label": "Matching locations and areas", hidden: true });
-  const searchClose = h("button", { type: "button", class: "tsu-search-close", "aria-label": "Close search" }, svgIcon(ICON.close));
-  searchClose.addEventListener("click", () => setSearchOpen(false, true));
-  const elRegionButtons = h("div", { class: "state-buttons", role: "group", "aria-label": "Filter by state or province" });
-  const elSelector = h("section", { class: "selector-section", "aria-label": "Find a location" },
-    h("div", { class: "tsu-find" },
-      h("label", { class: "tsu-sr-only", for: comboInput.id }, "Find a location: Tribal location, state or province, county or region"),
-      h("div", { class: "tsu-combo" }, comboInput, comboList),
-      searchClose, elRegionButtons));
+  const comboList = h("ul", { class: "tsu-combo-list", role: "listbox", id: comboListId, "aria-label": "Matching locations and areas", hidden: true });
+  const comboIcon = svgIcon(ICON.search);
+  comboIcon.setAttribute("class", "tsu-combo-icon");
+  const elFind = h("div", { class: "tsu-find" },
+    h("label", { class: "tsu-sr-only", for: comboInput.id }, "Find a place: Tribal location, state or province, county or region"),
+    h("div", { class: "tsu-combo" }, comboIcon, comboInput, comboList));
 
-  // Map controls: one column of buttons on the right of the map.
-  const ctlBtn = (cls, label, pathD, extra) => h("button", Object.assign({ type: "button", class: "tsu-ctl-btn " + cls, "aria-label": label, title: label }, extra || {}), svgIcon(pathD));
-  const searchBtn = ctlBtn("tsu-ctl-search", "Search for a place", ICON.search, { "aria-expanded": "false" });
-  searchBtn.addEventListener("click", () => setSearchOpen(!S.searchOpen, true));
-  const meBtn = ctlBtn("tsu-me-btn", "My location", ICON.me);
-  meBtn.title = "Centre the map on my location. The position stays in this browser.";
-  const zoomInBtn = ctlBtn("tsu-ctl-zoom-in", "Zoom in", ICON.plus);
-  const zoomOutBtn = ctlBtn("tsu-ctl-zoom-out", "Zoom out", ICON.minus);
+  // The arrival panel: the rest of the rail on a wide container, a full panel
+  // over the map on a narrow one.
+  const listTitleId = uid("list-title");
+  const listPanelId = uid("list-panel");
+  const listBack = h("button", { type: "button", class: "tsu-back", "data-fk": "list-back", onclick: () => setListOpen(false, true) },
+    svgIcon(ICON.back), "Back to map");
+  const elListPanel = h("section", { class: "tsu-listpanel", id: listPanelId, "aria-label": "Find a place" },
+    h("div", { class: "tsu-listpanel-bar" }, listBack, h("h2", { class: "tsu-listpanel-title", id: listTitleId }, "Arrival times")),
+    elFind,
+    h("div", { class: "tsu-listslot" }, arrivals.el));
+  const elRail = h("div", { class: "tsu-rail" },
+    h("div", { class: "tsu-rail-title" }, h("h1", null, "Tsunami"), h("span", { class: "tsu-rail-sub" }, "North Pacific")),
+    status.el, elListPanel);
+
+  // Map controls: labelled cells; the zoom pair is icon only.
+  const ctlBtn = (cls, word, label, pathD, extra) => h("button", Object.assign({
+    type: "button", class: "tsu-ctl-btn " + cls, "aria-label": label || null, "data-fk": "ctl-" + cls
+  }, extra || {}), svgIcon(pathD), word ? h("span", { class: "tsu-ctl-word" }, word) : null);
+  const legendId = uid("legend");
+  const listBtn = ctlBtn("tsu-ctl-list", "Arrival times", null, ICON.list, { "aria-expanded": "false", "aria-controls": listPanelId });
+  listBtn.addEventListener("click", () => setListOpen(!S.listOpen));
+  const meBtn = ctlBtn("tsu-me-btn", "Locate", null, ICON.me, { title: "Centre the map on my location. The position stays in this browser." });
+  const keyBtn = ctlBtn("tsu-ctl-key", "Key", null, ICON.key, { "aria-expanded": "false", "aria-controls": legendId });
+  keyBtn.addEventListener("click", () => setLegendOpen(!S.legendOpen, "into"));
+  const centerBtn = ctlBtn("tsu-ctl-reset", "Reset", "Reset map view", ICON.reset);
+  centerBtn.addEventListener("click", () => { closePopup(); openingView(true); });
+  const zoomInBtn = ctlBtn("tsu-ctl-zoom-in", null, "Zoom in", ICON.plus);
+  const zoomOutBtn = ctlBtn("tsu-ctl-zoom-out", null, "Zoom out", ICON.minus);
   zoomInBtn.addEventListener("click", () => { if (S.mapReady) S.map.zoomIn({ duration: reducedMotion ? 0 : 250 }); });
   zoomOutBtn.addEventListener("click", () => { if (S.mapReady) S.map.zoomOut({ duration: reducedMotion ? 0 : 250 }); });
-  const legendId = uid("legend");
-  const keyBtn = ctlBtn("tsu-ctl-key", "Map key and layers", ICON.key, { "aria-expanded": "false", "aria-controls": legendId });
-  keyBtn.addEventListener("click", () => setLegendOpen(!S.legendOpen, "into"));
-  const centerBtn = ctlBtn("tsu-ctl-reset", "Reset map view", ICON.reset);
-  centerBtn.addEventListener("click", () => { closePopup(); fitRegion(true); });
   const elCtl = h("div", { class: "tsu-ctl", role: "group", "aria-label": "Map controls" },
-    searchBtn, meBtn, zoomInBtn, zoomOutBtn, keyBtn, centerBtn);
+    listBtn, meBtn, keyBtn, centerBtn, h("div", { class: "tsu-ctl-zoom" }, zoomInBtn, zoomOutBtn));
 
   const elMap = h("div", { class: "tribal-map" });
   const elMapMsg = h("div", { class: "tsu-map-msg", hidden: true });
   const elMapLoading = h("div", { class: "map-loading" }, h("div", { class: "loading-spinner" }), h("span", null, "Loading map..."));
 
-  // Wave timeline: a slim bar at the bottom of the map.
+  // Wave timeline.
   const elWaveClock = h("div", { class: "wave-clock" }, "--");
   const elWaveSub = h("p", { class: "wave-sub" }, "--");
-  const playBtn = h("button", { type: "button", class: "wave-btn tsu-play", "aria-label": "Play the wave timeline" }, "Play");
-  const nowBtn = h("button", { type: "button", class: "wave-btn tsu-now active", "aria-pressed": "true", title: "Follow the current time" }, "Now");
+  const playBtn = h("button", { type: "button", class: "wave-btn tsu-play", "aria-label": "Play the wave timeline", "data-fk": "wave-play" }, "Play");
+  const nowBtn = h("button", { type: "button", class: "wave-btn tsu-now active", "aria-pressed": "true", title: "Follow the current time", "data-fk": "wave-now" }, "Now");
   const slider = h("input", {
     type: "range", id: uid("slider"), class: "tsu-slider", min: "0", max: "0", step: "5", value: "0",
-    "aria-label": "Time after the earthquake, in minutes"
+    "aria-label": "Time after the earthquake, in minutes", "data-fk": "wave-slider"
   });
   const nowTick = h("div", { class: "tsu-now-tick", hidden: true, "aria-hidden": "true" });
-  const elWavePanel = h("div", { class: "wave-time-panel tsu-glass", role: "group", "aria-label": "Wave timeline, modelled and unofficial" },
+  const elWavePanel = h("div", { class: "wave-time-panel", role: "group", "aria-label": "Wave timeline, modelled and unofficial" },
     playBtn,
     h("div", { class: "tsu-wave-mid" }, elWaveClock, h("div", { class: "tsu-slider-wrap" }, slider, nowTick)),
     nowBtn, elWaveSub);
@@ -456,188 +446,141 @@ export function mount(element, options) {
     if (b.playing) setPlaying(true);
   });
 
-  // Map key and layers, behind the key button (open by default on a wide screen).
+  // The map key and the layer switches.
+  const legendTitleId = uid("legend-title");
+  const legendClose = h("button", { type: "button", class: "tsu-win-close", "data-fk": "legend-close", onclick: () => setLegendOpen(false, true) },
+    svgIcon(ICON.back), h("span", { class: "tsu-win-close-narrow" }, "Back to map"),
+    svgIcon(ICON.close), h("span", { class: "tsu-win-close-wide" }, "Close", h("span", { class: "tsu-sr-only" }, " the map key")));
+  legendClose.children[0].setAttribute("class", "tsu-win-close-back");
+  legendClose.children[2].setAttribute("class", "tsu-win-close-x");
   const elLegendItems = h("div", { class: "tsu-legend-items" });
   const elMapCaption = h("div", { class: "tsu-map-caption" });
   const elLayers = h("div", { class: "tsu-layers", role: "group", "aria-label": "Map layers" });
-  const elLegend = h("div", { class: "map-legend tsu-glass", id: legendId, role: "region", "aria-label": "Map key and layers", hidden: true },
-    h("div", { class: "tsu-legend-head" }, h("span", { class: "tsu-kicker" }, "Map key"),
-      h("button", { type: "button", class: "tsu-panel-close", "aria-label": "Close the map key", "data-fk": "legend-close", onclick: () => setLegendOpen(false, true) }, svgIcon(ICON.close))),
+  const elLegend = h("div", { class: "map-legend", id: legendId, role: "region", "aria-labelledby": legendTitleId, hidden: true },
+    h("div", { class: "tsu-win-head" }, legendClose, h("h2", { class: "tsu-win-title", id: legendTitleId }, "Map key")),
     elLegendItems, elLayers, elMapCaption);
 
-  // The selected place: a bottom sheet over the map.
+  // The selected place: a sheet over the map. Its content is the place card.
   const elFindMsg = h("div", { class: "tsu-find-msg", role: "status", "aria-live": "polite", hidden: true });
-  const elSheetBody = h("div", { class: "tsu-sheet-body" });
+  const elSheetBody = h("div", { class: "tsu-sheet-body" }, place.el);
   const elSheetGrip = h("div", { class: "tsu-sheet-grip", "aria-hidden": "true" });
-  const elSheet = h("section", { class: "tsu-sheet tsu-glass", "data-mode": "hint", "aria-label": "Selected place" }, elSheetGrip, elFindMsg, elSheetBody);
-  const elHazardNote = h("p", { class: "tsu-hazard-cap tsu-glass", hidden: true });
+  const elSheet = h("section", { class: "tsu-sheet", "data-mode": "hint", "aria-label": "Selected place" }, elSheetGrip, elFindMsg, elSheetBody);
+  const elHazardNote = h("p", { class: "tsu-hazard-cap", hidden: true });
   const elMapFoot = h("div", { class: "tsu-mapfoot" }, elHazardNote, elWavePanel, elSheet);
 
+  // The stage. The cues, the read-out and the cross are added by the map code.
   const elMapContainer = h("div", { class: "tribal-map-container" },
-    elMap, elCtl, elLegend, elMapFoot, elMapLoading, elMapMsg);
-  const elMapNote = h("p", { class: "tsu-map-note" });
+    elMap, elCtl, elLegend, elMapFoot, status.panel, elMapLoading, elMapMsg);
+  const elShell = h("div", { class: "tsu-shell" }, elRail, elMapContainer);
 
-  const filterInput = h("input", {
-    type: "search", id: uid("filter"), class: "tsu-input", placeholder: "Filter by name", autocomplete: "off",
-    spellcheck: "false"
-  });
-  filterInput.addEventListener("input", () => { S.filterText = filterInput.value; renderList(); });
-  const elListInfo = h("div", { class: "tsu-list-info" });
-  const elList = h("div", {
-    class: "tsu-list", role: "listbox", id: uid("list"), tabindex: "-1",
-    "aria-label": "Tribal locations, earliest modelled arrival first"
-  });
-  elList.addEventListener("keydown", onListKey);
-  elList.addEventListener("click", (ev) => {
-    const row = ev.target.closest ? ev.target.closest(".tsu-row") : null;
-    if (row && elList.contains(row)) selectSite(row.getAttribute("data-site"), "list");
-  });
-  const elSideHead = h("h2", { class: "tsu-h", tabindex: "-1" }, "Earliest arrival by location");
-  const elSide = h("aside", { class: "tsu-side tsu-glass", "aria-label": "Tribal locations by arrival time" },
-    h("div", { class: "tsu-side-head" },
-      elSideHead,
-      h("div", { class: "tsu-filter" }, h("label", { class: "tsu-sr-only", for: filterInput.id }, "Filter the list by name"), filterInput),
-      elListInfo),
-    elList);
-  const elStage = h("section", { class: "tsu-stage", "aria-label": "Tsunami map and arrival times" },
-    elSelector,
-    h("div", { class: "tsu-main" }, h("div", { class: "tsu-mapcol" }, elMapContainer, elMapNote), elSide));
+  // Below the first screen. Only this ground carries the owner's photograph.
+  const elBelow = h("div", { class: "tsu-below" }, h("div", { class: "tsu-page" },
+    h("div", { class: "tsu-pg-frame" }, h("div", { class: "tsu-pg" },
+      sections.els.safety, sections.els.alerts, sections.els.compare, gauges.el,
+      sections.els.contacts, sections.els.resources, sections.els.sources, sections.els.footer))));
 
-  // Official vs model, shown only when they differ.
-  const compareCard = card("Official Status and Model Estimate Differ", { cls: "tsu-compare-card", badge: "Unofficial model" });
-  compareCard.el.hidden = true;
-
-  // Active Warnings and Hazards.
-  const alertsCard = card("Active Warnings and Hazards", { full: true, badge: "...", cls: "tsu-alerts-card" });
-  const elAlertFilters = h("div", { class: "alert-filter-buttons", role: "group", "aria-label": "Filter alert areas by level" });
-  const elAlertsList = h("div", { class: "active-alerts-list" });
-  // Coastal flood, high surf and storm surge alerts: always stated here, also
-  // when there are none or an issuer could not be reached.
-  const elCoastalBlock = h("div", { class: "tsu-coastal-block" });
-  const elBulletin = h("div", { class: "tsu-bulletin" });
-  append(alertsCard.body, [
-    elAlertFilters, elAlertsList, elCoastalBlock, elBulletin,
-    link("https://www.tsunami.gov", "Official Status at tsunami.gov", "forecast-link-btn btn-yellow")
-  ]);
-
-  // Quick Resources and Emergency Contacts, both filled from resources.json.
-  const resourcesCard = card("Quick Resources");
-  const contactsCard = card("Emergency Contacts");
-
-  // Instruments and source status.
-  const gaugesCard = card("Tide Gauges and DART Buoys", { full: true, badge: "Observed" });
-  const sourcesCard = card("Data Sources", { full: true, badge: "Status" });
-
-  const elFooter = h("footer", { class: "dashboard-footer" });
-  const elGrid = h("div", { class: "dashboard-grid" },
-    alertsCard.el, compareCard.el, contactsCard.el, resourcesCard.el, gaugesCard.el, sourcesCard.el);
-  append(dash, [elTop, elStage, elGrid, elFooter]);
-  root.appendChild(dash);
+  append(root, [status.pin, elLocal, elConn, elNamed, elShell, elBelow]);
   // The host page may leave a "loading, or go to tsunami.gov" line in the
   // mount point for the case where this script never arrives. It goes now.
   for (const boot of Array.from(element.querySelectorAll("[data-tsu-boot]"))) boot.remove();
   element.appendChild(root);
+  // The slim status bar that stays in view once the map has scrolled away.
+  status.trackPin(elMapContainer);
 
-  // Heights the layout needs (the floating header, the banners above it and
-  // the stack at the bottom of the map) are measured, not guessed.
+  // Heights the layout needs are measured, not guessed: the banners above the
+  // shell and the stack at the bottom of the map.
   function measure() {
-    const head = elHeader.offsetHeight;
-    const pre = elLocal.offsetHeight + elConn.offsetHeight + elNamed.offsetHeight;
-    dash.style.setProperty("--tsu-head-h", head + "px");
-    dash.style.setProperty("--tsu-pre-h", pre + "px");
-    dash.style.setProperty("--tsu-foot-h", elMapFoot.offsetHeight + "px");
-    queuePastMap();
+    root.style.setProperty("--tsu-pre-h", (elLocal.offsetHeight + elConn.offsetHeight + elNamed.offsetHeight) + "px");
+    root.style.setProperty("--tsu-foot-h", elMapFoot.offsetHeight + "px");
+    const pinBtn = status.pin.hidden ? null : status.pin.querySelector("button");
+    root.style.setProperty("--tsu-pin-h", (pinBtn ? pinBtn.offsetHeight : 0) + "px");
   }
-  // The header goes compact once the map has scrolled away, and comes back
-  // only when the map has returned by more than the header's own change in
-  // height. Without that gap the two states undo each other: a smaller
-  // header moves the page (or the browser moves the scroll position to
-  // compensate), which brought the map back into view, which grew the header
-  // again, about sixty times a second.
-  const mapObserver = null;
-  let pastQueued = false;
-  let pastMap = false;
-  const headH = { open: 0, compact: 0 };
-  function checkPastMap() {
-    pastQueued = false;
+  // The pinned bar shows and hides by an attribute, which no resize observer sees.
+  const pinObserver = typeof win.MutationObserver === "function" ? new win.MutationObserver(() => { if (!S.destroyed) measure(); }) : null;
+  if (pinObserver) pinObserver.observe(status.pin, { attributes: true, attributeFilter: ["hidden", "class"], childList: true, subtree: true, characterData: true });
+  const resizeObserver = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(() => {
     if (S.destroyed) return;
-    const m = elMapContainer.getBoundingClientRect();
-    if (!m.height) return;
-    headH[pastMap ? "compact" : "open"] = elTop.offsetHeight;
-    const change = headH.open && headH.compact ? Math.abs(headH.open - headH.compact) : 220;
-    const goCompact = m.height * 0.15 + 64;
-    const next = pastMap ? m.bottom < goCompact + change + 32 : m.bottom < goCompact;
-    if (next === pastMap) return;
-    pastMap = next;
-    dash.classList.toggle("tsu-past-map", pastMap);
+    measure();
+    coverStage();
+    onMapResize();
+  }) : null;
+  if (resizeObserver) {
+    for (const el of [elLocal, elConn, elNamed, elMapFoot, status.el, elShell, elCtl, elLegend, status.panel, elWavePanel, elSheet, elHazardNote]) resizeObserver.observe(el);
   }
-  function queuePastMap() {
-    if (pastQueued) return;
-    pastQueued = true;
-    win.requestAnimationFrame(checkPastMap);
-  }
-  doc.addEventListener("scroll", queuePastMap, { capture: true, passive: true, signal: abort.signal });
-  win.addEventListener("resize", queuePastMap, { passive: true, signal: abort.signal });
-  const resizeObserver = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(() => { if (!S.destroyed) measure(); }) : null;
-  if (resizeObserver) for (const el of [elHeader, elLocal, elConn, elNamed, elMapFoot]) resizeObserver.observe(el);
   measure();
 
-  // ---- panels: status, chip, search, key, sheet --------------------------------
+  // ---- panels: Details, the key, the arrival panel, the sheet ---------------------
+  // One door at a time. What a full panel covers leaves the tab order while it
+  // is covered. The layout is read from the page, not from copied breakpoints.
 
-  // On a phone the panels share one small screen, so opening one closes the
-  // others: no panel may cover another panel's close button.
-  function closeOthers(keep) {
-    if (!isNarrow()) return;
-    if (keep !== "status" && S.statusOpen) setStatusOpen(false);
-    if (keep !== "chip" && S.chipOpen) setChipOpen(false);
-    if (keep !== "search" && S.searchOpen) setSearchOpen(false);
-    if (keep !== "legend" && S.legendOpen) setLegendOpen(false);
+  function listIsPanel() {
+    return win.getComputedStyle(elListPanel).position === "absolute";
   }
 
-  // `opener` is the control that asked (the pill or the other-earthquake
-  // chip); closing with the keyboard returns focus to it.
-  function setStatusOpen(open, focusBack, opener) {
-    S.statusOpen = !!open;
-    if (S.statusOpen) { S.chipOpen = false; S.statusOpener = opener === "ctx" ? "ctx" : "pill"; closeOthers("status"); }
-    renderStatusPanel();
-    renderChipPanel();
-    if (S.statusOpen) {
-      const close = elStatusPanel.querySelector(".tsu-panel-close");
-      if (close) close.focus({ preventScroll: true });
-    } else if (focusBack) {
-      (S.statusOpener === "ctx" && !ctxChip.hidden ? ctxChip : pillBtn).focus({ preventScroll: true });
+  function coversStage(el) {
+    if (el.hidden) return false;
+    const a = el.getBoundingClientRect();
+    const b = elMapContainer.getBoundingClientRect();
+    return a.width >= b.width - 1 && a.height >= b.height - 1;
+  }
+
+  function coverStage() {
+    const listCovers = listIsPanel() && S.listOpen;
+    const covered = listCovers || coversStage(status.panel) || coversStage(elLegend);
+    for (const el of [elMap, elCtl, elMapFoot, elCues, elReadout]) el.inert = covered;
+    elLegend.inert = listCovers;
+  }
+
+  function setListOpen(open, focusBack) {
+    S.listOpen = !!open;
+    elListPanel.classList.toggle("is-open", S.listOpen);
+    listBtn.setAttribute("aria-expanded", S.listOpen ? "true" : "false");
+    if (S.listOpen) {
+      status.setOpen(false);
+      setLegendOpen(false);
+      listBack.focus({ preventScroll: true });
+      // The first time the list is seen it opens at "now", not at the first
+      // place whose window began hours ago.
+      win.requestAnimationFrame(() => { if (!S.destroyed && !S.listScrolledToNow && !S.listTouched) S.listScrolledToNow = arrivals.scrollToNow(); });
+    } else {
+      coverStage();
+      if (focusBack) listBtn.focus({ preventScroll: true });
     }
+    coverStage();
   }
 
-  function setChipOpen(open, focusBack, kind) {
-    S.chipOpen = !!open;
-    if (kind) S.chipKind = kind;
-    else if (open) S.chipKind = "live";
-    if (S.chipOpen) { S.statusOpen = false; closeOthers("chip"); }
-    renderChipPanel();
-    renderStatusPanel();
-    if (!S.chipOpen && focusBack) (S.chipKind === "coastal" ? coastalChip : liveChip).focus({ preventScroll: true });
-    if (S.chipOpen) { const c = elChipPanel.querySelector(".tsu-panel-close"); if (c) c.focus({ preventScroll: true }); }
+  // The card's "Arrival times - find a place" button, and anything else that
+  // wants the list: the full panel on a phone, the rail's list otherwise.
+  function openArrivals() {
+    if (listIsPanel()) { setListOpen(true); return; }
+    const ids = arrivals.visibleIds();
+    if (!(ids.length && arrivals.focusRow(S.selectedId && ids.indexOf(S.selectedId) >= 0 ? S.selectedId : ids[0]))) comboInput.focus();
   }
 
-  function setSearchOpen(open, focus) {
-    S.searchOpen = !!open;
-    if (S.searchOpen) closeOthers("search");
-    dash.classList.toggle("tsu-search-open", S.searchOpen);
-    searchBtn.setAttribute("aria-expanded", S.searchOpen ? "true" : "false");
-    searchBtn.classList.toggle("active", S.searchOpen);
-    if (!focus) return;
-    if (S.searchOpen) { comboInput.focus(); openCombo(); } else { closeCombo(); searchBtn.focus({ preventScroll: true }); }
+  // "Show these places on the map" in Details: the list keeps only the places
+  // inside a coastal alert area and the map frames them.
+  function showCoastalPlaces() {
+    if (S.region !== "all" || S.area) setRegion("all", false);
+    arrivals.setFilter("coastal");
+    const pts = S.views.filter((v) => S.coastalIndex.has(v.id) && v.lon !== null).map((v) => [v.lon, v.lat]);
+    if (pts.length && S.mapReady) {
+      frameLngLats(pts, 8, true);
+      elMapContainer.scrollIntoView({ block: "nearest" });
+    }
   }
 
   function setLegendOpen(open, focusBack) {
     S.legendOpen = !!open;
-    if (S.legendOpen) closeOthers("legend");
+    if (S.legendOpen) {
+      status.setOpen(false);
+      if (listIsPanel()) setListOpen(false);
+    }
     elLegend.hidden = !S.legendOpen;
     keyBtn.setAttribute("aria-expanded", S.legendOpen ? "true" : "false");
     keyBtn.classList.toggle("active", S.legendOpen);
+    coverStage();
     if (!S.legendOpen && focusBack) keyBtn.focus({ preventScroll: true });
-    if (S.legendOpen && focusBack === "into") { const c = elLegend.querySelector(".tsu-panel-close"); if (c) c.focus({ preventScroll: true }); }
+    if (S.legendOpen && focusBack === "into") legendClose.focus({ preventScroll: true });
   }
 
   function setSheet(action) {
@@ -647,39 +590,51 @@ export function mount(element, options) {
     renderSheet();
   }
 
-  // Escape unwinds one step: a map popup, then the innermost open panel, then
-  // the selected place when focus is in its sheet or on the map.
+  // Escape unwinds one step: a map popup, Details, the key, the full arrival
+  // panel, the open time bar on a phone, the expanded sheet, then the selected
+  // place when focus is in its sheet or on the map. The find field and the
+  // gauge section handle their own Escape first.
   root.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || ev.defaultPrevented) return;
+    if (S.map && S.map.boxZoom && S.map.boxZoom.isActive()) return;
     const at = doc.activeElement;
     const onMap = elMap.contains(at);
-    if (S.popup) { ev.preventDefault(); closePopup(); }
-    else if (S.statusOpen) { ev.preventDefault(); setStatusOpen(false, true); }
-    else if (S.chipOpen) { ev.preventDefault(); setChipOpen(false, true); }
+    if (!elReadout.hidden && S.hover) { ev.preventDefault(); S.readoutMuted = S.hoverKey; setHover(null, null); }
+    else if (S.popup && !elMap.inert) { ev.preventDefault(); closePopup(); }
+    else if (status.isOpen()) { ev.preventDefault(); status.setOpen(false, true); }
     else if (S.legendOpen && (elLegend.contains(at) || at === keyBtn || onMap)) { ev.preventDefault(); setLegendOpen(false, !onMap); }
-    else if (S.searchOpen && !combo.open && elSelector.contains(at)) { ev.preventDefault(); setSearchOpen(false, true); }
+    else if (S.listOpen && listIsPanel()) { ev.preventDefault(); setListOpen(false, true); }
     else if (S.sheet === "full" && elSheet.contains(at)) {
       ev.preventDefault();
       setSheet("collapse");
       // What was focused may have been in the part that just closed.
       if (!elSheet.contains(doc.activeElement)) {
-        const more = elSheetBody.querySelector(".tsu-sheet-more");
+        const more = elSheetBody.querySelector("[data-fk=\"sheet-more\"]");
         if (more) more.focus({ preventScroll: true });
       }
     }
     else if (S.selectedId && elSheet.contains(at)) { ev.preventDefault(); closeSheet(); }
     else if (S.selectedId && onMap) { ev.preventDefault(); selectSite(null, "map"); }
+    else if (S.selectedId && arrivals.el.contains(at)) {
+      ev.preventDefault();
+      const id = S.selectedId;
+      selectSite(null, "list");
+      arrivals.focusRow(id);
+    }
+    else if (elWavePanel.classList.contains("is-open") && elWavePanel.contains(at)) {
+      ev.preventDefault();
+      elWavePanel.classList.remove("is-open");
+      measure();
+    }
   });
 
-  // A press outside an open status or copy panel closes it. The control that
-  // opens a panel is left alone: its own click decides.
+  // A press outside Details closes it. The control that opens it decides for
+  // itself.
   doc.addEventListener("pointerdown", (ev) => {
-    if (S.destroyed || (!S.statusOpen && !S.chipOpen)) return;
+    if (S.destroyed || !status.isOpen()) return;
     const t = ev.target;
-    if (!t || !t.nodeType) return;
-    if (elStatusPanel.contains(t) || elChipPanel.contains(t) || elHeader.contains(t) || elSheet.contains(t)) return;
-    if (S.statusOpen) setStatusOpen(false);
-    if (S.chipOpen) setChipOpen(false);
+    if (!t || !t.nodeType || status.panel.contains(t) || status.el.contains(t) || status.pin.contains(t)) return;
+    status.setOpen(false);
   }, { signal: abort.signal });
 
   // Swipe the sheet's grip up for more, down for less; a tap toggles.
@@ -697,20 +652,60 @@ export function mount(element, options) {
   });
   elSheetGrip.addEventListener("pointercancel", () => { gripStart = null; });
 
+  // Everything that sits on the map, for the map code to measure the part a
+  // reader can see. Hidden and off-map elements are skipped there.
+  function mapOverlays() {
+    return [status.el, elCtl, elWavePanel, elSheet, elHazardNote, elLegend, status.panel];
+  }
+
+  // A hovered mark lights its row in the arrival list.
+  function markRowHover(id) {
+    arrivals.setHover(id);
+  }
+
+  // Lights the hovered gauge row's mark on the map.
+  function setGaugeHover(stationId) {
+    if (!S.mapReady) return;
+    const s = stationId === null || stationId === undefined ? null : S.stationById.get(String(stationId));
+    if (!s || s.lon === null) { if (S.hoverFrom === "row") setHover(null, null); return; }
+    setHover({ kind: "gauge", id: String(stationId), lngLat: [s.lon, s.lat], alsoHere: [] }, "row");
+  }
+
   // ---- data ------------------------------------------------------------------
+
+  // Derived views are rebuilt only when the payload they come from changed,
+  // so a component that is handed the same object knows nothing moved.
+  const made = { sites: undefined, official: undefined, state: undefined, observations: undefined, isochrones: undefined };
 
   function applyData() {
     const d = S.data;
     // A place never shows an official level below the one the official
     // message gives for its state or province.
     const official = d.state && d.state.official ? d.state.official : null;
-    S.views = sortByEta(siteViews(d.sites, (code) => officialRegionLevel(official, code)));
-    S.viewById = new Map(S.views.map((v) => [v.id, v]));
-    S.coastalIndex = coastalSiteIndex(d.state || null, S.views);
-    if (!S.coastalIndex.size) S.coastalOnly = false;
-    S.searchIndex = buildSearchIndex(S.views);
-    S.stations = stationViews(d.observations);
-    S.isoIndex = isochroneIndex(d.isochrones);
+    let viewsChanged = false;
+    if (made.sites !== d.sites || made.official !== official) {
+      made.sites = d.sites;
+      made.official = official;
+      viewsChanged = true;
+      S.views = sortByEta(siteViews(d.sites, (code) => officialRegionLevel(official, code)));
+      S.viewById = new Map(S.views.map((v) => [v.id, v]));
+      S.searchIndex = buildSearchIndex(S.views);
+      // The raw properties of each place: the window ends and the local time text live here.
+      S.rawById = new Map(((d.sites && Array.isArray(d.sites.features) ? d.sites.features : [])
+        .filter((f) => f && f.properties).map((f) => [f.properties.site_id, f.properties])));
+    }
+    if (viewsChanged || made.state !== d.state) {
+      made.state = d.state;
+      S.coastalIndex = coastalSiteIndex(d.state || null, S.views);
+    }
+    if (made.observations !== d.observations) {
+      made.observations = d.observations;
+      S.stations = stationViews(d.observations);
+    }
+    if (made.isochrones !== d.isochrones) {
+      made.isochrones = d.isochrones;
+      S.isoIndex = isochroneIndex(d.isochrones);
+    }
     if (S.selectedId && !S.viewById.has(S.selectedId)) { S.selectedId = null; S.sheet = sheetReduce(S.sheet, "clear"); }
     const max = S.isoIndex.last === null ? 0 : S.isoIndex.last;
     slider.max = String(max);
@@ -720,6 +715,7 @@ export function mount(element, options) {
     if (S.followNow) S.t = currentNowClamped();
     else S.t = clampMinutes(S.t, max, S.isoIndex.step);
     slider.value = String(S.t);
+    slider.style.setProperty("--tsu-fill", String(max ? S.t / max : 0));
     renderAll();
     updateMapData();
   }
@@ -736,11 +732,56 @@ export function mount(element, options) {
   }
 
   // Every data request of the page: <apiBase>/<name>, nothing else. The
-  // promise never rejects: a failure is a result with its reason.
+  // promise never rejects: a failure is a result with its reason. A request
+  // that stalls is given up after REQUEST_TIMEOUT_SECONDS, so that one hung
+  // file cannot keep the page from ever looking again.
   function fetchOne(name) {
-    return fetchJson(win.fetch.bind(win), endpointUrl(opts.apiBase, name, opts.isStatic), abort.signal).then(
-      (value) => ({ name, ok: true, value }),
-      (err) => ({ name, ok: false, error: err && err.message ? err.message : "request failed" }));
+    const own = new AbortController();
+    const stop = () => own.abort();
+    abort.signal.addEventListener("abort", stop, { once: true });
+    const timer = win.setTimeout(stop, REQUEST_TIMEOUT_SECONDS * 1000);
+    const done = () => { win.clearTimeout(timer); abort.signal.removeEventListener("abort", stop); };
+    return fetchJson(win.fetch.bind(win), endpointUrl(opts.apiBase, name, opts.isStatic), own.signal).then(
+      (value) => {
+        done();
+        const problem = payloadProblem(name, value);
+        return problem ? { name, ok: false, error: problem } : { name, ok: true, value };
+      },
+      (err) => {
+        done();
+        const text = err && err.name === "AbortError" ? "no answer within " + REQUEST_TIMEOUT_SECONDS + " seconds"
+          : (err && err.message ? err.message : "request failed");
+        return { name, ok: false, error: text };
+      });
+  }
+
+  // A file that was read but cannot be what it should be (a map layer with no
+  // list of features, an empty basemap) counts as not loaded, so the page
+  // names it instead of silently drawing nothing.
+  function payloadProblem(name, value) {
+    const isObject = !!value && typeof value === "object" && !Array.isArray(value);
+    if (["hazard_zones", "site_areas", "land", "source", "isochrones", "sites"].indexOf(name) >= 0) {
+      return isObject && Array.isArray(value.features) ? null : "the file holds no list of features";
+    }
+    if (name === "basemap" || name === "observations") return isObject ? null : "the file could not be used";
+    return null;
+  }
+
+  // A newly read status becomes the page's status at once. When it is about
+  // another earthquake, nothing modelled for the earlier one stays under it:
+  // the wave lines, the source and the arrival windows are dropped until the
+  // new ones are read.
+  function takeState(state) {
+    const prev = S.data.state || null;
+    const eventOf = (s) => (s && s.event ? s.event.event_id : null);
+    if (prev && eventOf(prev) !== eventOf(state)) {
+      S.data.isochrones = null;
+      S.data.source = null;
+      S.data.sites = null;
+      S.solutionKey = null;
+    }
+    S.data.state = state;
+    setClock(state);
   }
 
   function fetchEndpoints(names) {
@@ -769,40 +810,47 @@ export function mount(element, options) {
     try {
       const peek = (await fetchEndpoints(["state"]))[0];
       if (S.destroyed || !peek.ok || !usableState(peek.value)) return;
+      // An older copy (a stale cache somewhere on the way) never replaces the
+      // newer one on screen.
+      const peekMs = parseTime(peek.value.server_time);
+      const curMs = parseTime(cur.server_time);
+      if (peekMs !== null && curMs !== null && peekMs < curMs) return;
+      const newer = peek.value.server_time !== cur.server_time;
       // The same build as on screen: nothing to do, unless part of it is still missing.
-      if (peek.value.server_time === cur.server_time && !S.partialBuild) return;
-      // Read the three polled payloads together so they belong to one build.
-      const got = {};
-      for (const r of await fetchEndpoints(POLLED)) if (r.ok && r.value) got[r.name] = r.value;
-      if (S.destroyed) return;
-      if (!usableState(got.state)) got.state = peek.value;
-      const missing = POLLED.filter((name) => !got[name]);
-      if (missing.length) {
-        // A newer build exists but one of its files did not arrive. The
-        // official status is never held back by another file: it is shown
-        // now, the page says that the rest is from the earlier build, and it
-        // looks again soon instead of waiting for the next round. Places keep
-        // at least the level the new status gives their state or province.
-        S.partialBuild = missing;
-        S.data.state = got.state;
-        setClock(got.state);
+      if (!newer && !S.partialBuild) return;
+      if (newer) {
+        // The official status of a newer build is shown now. It never waits
+        // for another file of that build; places keep at least the level the
+        // new status gives their state or province.
+        takeState(peek.value);
         applyData();
-        if (!S.refreshRetry) {
-          S.refreshRetry = win.setTimeout(() => { S.refreshRetry = null; refreshStatic().catch(() => {}); }, REFRESH_RETRY_SECONDS * 1000);
-        }
-        return;
       }
-      S.partialBuild = null;
-      Object.assign(S.data, got);
-      setClock(got.state);
+      // The place list and the gauge readings of that build.
+      const missing = [];
+      for (const r of await fetchEndpoints(["sites", "observations"])) {
+        if (r.ok && r.value) S.data[r.name] = r.value;
+        else missing.push(r.name);
+      }
+      if (S.destroyed) return;
+      // A new solution: its wave lines, source, land outlines and hazard zones.
       const key = solutionKey(S.data.state, S.data.sites);
-      if (key !== S.solutionKey) {
-        S.solutionKey = key;
-        const again = await fetchEndpoints(["isochrones", "source", "site_areas", "hazard_zones"]);
+      if (missing.indexOf("sites") < 0 && key !== S.solutionKey) {
+        applyData();
+        let all = true;
+        for (const r of await fetchEndpoints(SOLUTION)) {
+          if (r.ok && r.value) S.data[r.name] = r.value;
+          else { all = false; missing.push(r.name); }
+        }
         if (S.destroyed) return;
-        for (const r of again) if (r.ok && r.value) S.data[r.name] = r.value;
+        if (all) S.solutionKey = key;
       }
+      // What did not arrive is named on the page and asked for again soon,
+      // instead of waiting for the next round.
+      S.partialBuild = missing.length ? missing : null;
       applyData();
+      if (missing.length && !S.refreshRetry) {
+        S.refreshRetry = win.setTimeout(() => { S.refreshRetry = null; refreshStatic().catch(() => {}); }, REFRESH_RETRY_SECONDS * 1000);
+      }
     } catch (err) {
       /* keep the last data */
     } finally {
@@ -848,12 +896,16 @@ export function mount(element, options) {
     if (!first.state) {
       S.conn.error = S.loadErrors.state || "request failed";
       S.conn.lost = true;
+      // Said now, not after the map frame has loaded.
+      S.loading = false;
+      renderAll();
       // With no status there is no event to show. Only the coastline and the
       // sea floor are kept, so the map frame is usable; wave lines, places
       // and gauges that did arrive are not drawn without the status they
       // belong to.
       const frame = await take(["land", "basemap"]);
-      if (S.destroyed) return;
+      // A later try may have read the status meanwhile: it stands.
+      if (S.destroyed || S.conn.everLoaded) return;
       S.data = frame;
       applyData();
       return;
@@ -878,42 +930,50 @@ export function mount(element, options) {
   }
 
   async function poll() {
-    if (S.destroyed || opts.isStatic || opts.data) return;
+    if (S.destroyed || S.polling || opts.isStatic || opts.data) return;
     if (!S.conn.everLoaded) { await firstLoad(); return; }
-    const missing = ONCE.filter((name) => S.loadErrors[name]);
-    const got = await loadEndpoints(POLLED.concat(missing));
-    if (S.destroyed) return;
-    if (got.state && !usableState(got.state)) {
-      got.state = null;
-      S.loadErrors.state = "the status file has no official status block";
-    }
-    if (!got.state) {
-      // Keep the last data on screen and say that it is stale.
-      S.conn.lost = true;
-      S.conn.error = S.loadErrors.state || "request failed";
-      renderBanners();
-      renderAlertBanner();
-      renderMapMeta();
-      renderSources();
-      return;
-    }
-    S.conn.lost = false;
-    S.conn.error = null;
-    Object.assign(S.data, got);
-    setClock(got.state);
-    const key = solutionKey(S.data.state, S.data.sites);
-    if (key !== S.solutionKey) {
-      S.solutionKey = key;
-      const again = await loadEndpoints(["isochrones", "source", "site_areas", "hazard_zones"]);
+    S.polling = true;
+    try {
+      // Everything is asked for together, and the official status is used
+      // the moment it has been read.
+      const again = ONCE.filter((name) => S.loadErrors[name]);
+      const rest = loadEndpoints(["sites", "observations"].concat(again));
+      const got = await loadEndpoints(["state"]);
       if (S.destroyed) return;
-      Object.assign(S.data, again);
+      if (got.state && !usableState(got.state)) {
+        got.state = null;
+        S.loadErrors.state = "the status file has no official status block";
+      }
+      if (!got.state) {
+        // Keep the last data on screen and say that it is stale.
+        S.conn.lost = true;
+        S.conn.error = S.loadErrors.state || "request failed";
+        renderBanners();
+        renderSections();
+        return;
+      }
+      S.conn.lost = false;
+      S.conn.error = null;
+      takeState(got.state);
+      applyData();
+      Object.assign(S.data, await rest);
+      if (S.destroyed) return;
+      const key = solutionKey(S.data.state, S.data.sites);
+      if (key !== S.solutionKey) {
+        S.solutionKey = key;
+        applyData();
+        Object.assign(S.data, await loadEndpoints(SOLUTION));
+        if (S.destroyed) return;
+      }
+      applyData();
+    } finally {
+      S.polling = false;
     }
-    applyData();
   }
 
   function retry() {
     const run = S.conn.everLoaded ? poll() : firstLoad();
-    run.catch(() => {}).then(() => { if (!S.destroyed) { renderBanners(); renderAlertBanner(); } });
+    run.catch(() => {}).then(() => { if (!S.destroyed) renderBanners(); });
   }
 
   // ---- time ------------------------------------------------------------------
@@ -948,8 +1008,10 @@ export function mount(element, options) {
   function setTime(t) {
     S.t = clampMinutes(t, sliderMax(), S.isoIndex.step);
     slider.value = String(S.t);
+    slider.style.setProperty("--tsu-fill", String(sliderMax() ? S.t / sliderMax() : 0));
     renderTime();
     updateMapTime();
+    gauges.update(gaugeModel());
   }
 
   function setPlaying(on) {
@@ -986,6 +1048,8 @@ export function mount(element, options) {
     if (max === 0) {
       elWaveClock.textContent = S.loading ? "--" : "No wave lines received";
       slider.setAttribute("aria-valuetext", "no wavefront lines");
+      setKids(elWaveSub, S.loading ? "Loading the modelled wave lines." : "No modelled wave lines were received, so there is no wave line to show.");
+      return;
     } else {
       const at = origin === null ? "origin time not reported" : fmtUtc(origin + S.t * 60000);
       const front = frontAt(S.isoIndex, S.t);
@@ -1001,56 +1065,9 @@ export function mount(element, options) {
     if (nowMin === null) nowText = "Now: no reference time reported.";
     else if (marker.where === "before_origin") nowText = "Now (" + fmtUtcClock(S.clock.now()) + ") is before the origin time.";
     else if (marker.where === "after_end") nowText = "Now (" + fmtUtc(S.clock.now()) + ") is after the modelled period.";
-    else nowText = "Now " + fmtUtcClock(S.clock.now()) + " = +" + fmtDuration(nowMin) + (following ? " (following)" : "") + ".";
+    else if (following) nowText = "Following now (" + fmtUtcClock(S.clock.now()) + ", +" + fmtDuration(nowMin) + "). The line moves in " + S.isoIndex.step + " min steps.";
+    else nowText = "Now is " + fmtUtcClock(S.clock.now()) + ", +" + fmtDuration(nowMin) + ".";
     setKids(elWaveSub, "Modelled wavefront, unofficial. " + nowText);
-  }
-
-  function tick() {
-    if (S.destroyed) return;
-    const nowMs = S.clock.now();
-    for (const [id, row] of S.rows) {
-      const v = S.viewById.get(id);
-      if (!v) continue;
-      const cd = siteCountdown(v, nowMs);
-      if (row.cd.textContent !== cd.short) { row.cd.textContent = cd.short; row.cd.title = cd.text; }
-      row.cd.className = "tsu-row-cd tsu-cd-" + cd.state;
-    }
-    if (S.followNow && !S.playing) {
-      const t = currentNowClamped();
-      if (t !== S.t) setTime(t);
-    }
-    renderTime();
-    updateMapTime();
-    renderListInfo();
-    if (liveView().stale !== !!S.liveStale) renderChips();
-    // Only the countdown changes with the clock; the rest of the sheet (and
-    // its scroll position) is left alone.
-    const sel = S.selectedId ? S.viewById.get(S.selectedId) : null;
-    const cdEl = sel ? elSheetBody.querySelector(".tsu-sheet-cd") : null;
-    if (cdEl) {
-      const cd = siteCountdown(sel, nowMs);
-      if (cdEl.textContent !== cd.text) cdEl.textContent = cd.text;
-      cdEl.className = "tsu-sheet-cd tsu-cd-" + cd.state;
-    }
-  }
-
-  // ---- render ------------------------------------------------------------------
-
-  function renderAll() {
-    renderBanners();
-    renderAlertBanner();
-    renderSelector();
-    renderCompare();
-    renderMapMeta();
-    renderLegend();
-    renderList();
-    renderTime();
-    renderAlerts();
-    renderSheet();
-    renderResources();
-    renderGauges();
-    renderSources();
-    renderFooter();
   }
 
   function retryButton() {
@@ -1085,12 +1102,6 @@ export function mount(element, options) {
           h("span", null, " Showing the last data received (data service time " + last + "). It may be out of date (" +
             S.conn.error + "). Check tsunami.gov for official status."),
           retryButton());
-      } else if (S.partialBuild && S.partialBuild.length) {
-        elConn.hidden = false;
-        setKids(elConn,
-          h("strong", null, "A newer official status has been read and is shown above."),
-          h("span", null, " The rest of that update could not be loaded yet (" + S.partialBuild.map(layerWord).join("; ") +
-            "), so those parts are from the earlier update. Trying again. Check tsunami.gov for official status."));
       } else {
         elConn.hidden = true;
         setKids(elConn);
@@ -1106,198 +1117,181 @@ export function mount(element, options) {
           link("https://www.tsunami.gov", "tsunami.gov")] : null);
       }
     });
-    renderChips();
+    renderStatus();
     measure();
   }
 
-  // Small chips under the pill: "not live" for a static or replayed copy, a
-  // different-earthquake note, model-higher-than-official, and tsunami.gov.
-  function renderChips() {
-    const state = S.data.state || null;
-    const live = liveView();
-    S.liveStale = live.stale;
-    liveChip.hidden = !live.show;
-    liveChip.classList.toggle("tsu-chip-stale", live.stale);
-    if (live.show) {
-      setKids(liveChip, live.short);
-      liveChip.setAttribute("aria-label", live.short + ". Show details about this copy.");
-    }
-    // The coastal statement. Its accessible name is its visible words, in
-    // order, with the joining words added for a screen reader.
-    const strip = coastalStripView(state);
-    coastalChip.hidden = !strip.show;
-    if (strip.show) {
-      const sr = (t) => h("span", { class: "tsu-sr-only" }, t);
-      coastalChip.className = "tsu-coastal-strip tsu-coastal-tone-" + strip.tone;
-      coastalChip.title = "Official coastal alerts. " + COASTAL_SEPARATE;
-      setKids(coastalChip,
-        strip.tone === "problem" ? null : sr("Official coastal alert in force: "),
-        h("span", { class: "tsu-coastal-main" },
-          h("span", { class: "tsu-coastal-lead" }, strip.lead + (strip.leadWhere ? ":" : "")),
-          strip.leadWhere ? [" ", h("span", { class: "tsu-coastal-where" }, strip.leadWhere)] : null),
-        strip.rest.map((t) => [sr("; "), h("span", { class: "tsu-coastal-rest" }, t)]),
-        strip.issuerText ? [sr(". Issued by "), h("span", { class: "tsu-coastal-by" }, strip.issuerText)] : null,
-        strip.problems.map((t) => [sr(". "), h("span", { class: "tsu-coastal-problem" }, t)]),
-        sr(". " + COASTAL_SEPARATE + " Show details."),
-        svgChevron());
-    }
-    const ctx = contextChipView(state);
-    ctxChip.hidden = !ctx.show;
-    if (ctx.show) setKids(ctxChip, ctx.text);
-    const model = modelChipView(state);
-    modelChip.hidden = !model.show;
-    if (model.show) {
-      setKids(modelChip, model.text);
-      modelChip.title = model.title;
-      modelChip.setAttribute("aria-label", model.text + ". " + model.title + ". Go to the comparison table.");
-    }
-    renderChipPanel();
-  }
+  // ---- render ------------------------------------------------------------------
+  // Every component patches itself: update() writes nothing when its model is
+  // unchanged, so these are safe to call on every data change.
 
-  // The device clock is used here only to measure how old the build is.
-  function liveView() {
-    return liveChipView(S.data.state || null, { isStatic: opts.isStatic, nowMs: Date.now() });
-  }
-
-  function renderChipPanel() {
-    const state = S.data.state || null;
-    const live = liveView();
-    const coastal = coastalView(state);
-    const kind = S.chipKind === "coastal" ? "coastal" : "live";
-    // The coastal panel also opens when no alert is listed but an issuer
-    // could not be reached: the statement is on screen then, and it says why.
-    const open = S.chipOpen && (kind === "coastal" ? coastalStripView(state).show : live.show);
-    if (!open && S.chipOpen) {
-      // What the panel was about is gone (an alert ended, the copy went live):
-      // close it and keep keyboard focus on the page.
-      S.chipOpen = false;
-      if (elChipPanel.contains(doc.activeElement)) pillBtn.focus({ preventScroll: true });
-    }
-    liveChip.setAttribute("aria-expanded", open && kind === "live" ? "true" : "false");
-    coastalChip.setAttribute("aria-expanded", open && kind === "coastal" ? "true" : "false");
-    elChipPanel.hidden = !open;
-    elChipPanel.setAttribute("aria-label", kind === "coastal" ? "Official coastal alerts" : "About this copy");
-    if (!open) { setKids(elChipPanel); return; }
-    if (kind === "coastal") {
-      const fetched = state && state.coastal_alerts && state.coastal_alerts.retrieved_at ? " Fetched " + fmtUtc(state.coastal_alerts.retrieved_at) + "." : "";
-      const absence = coastalAbsenceView(state);
-      const countText = coastalCountText(coastalCounts(S.coastalIndex));
-      keepFocus(elChipPanel, () => setKids(elChipPanel,
-        panelHead("Coastal alerts", () => setChipOpen(false, true), "chip-close"),
-        h("p", { class: "tsu-coastal-note" }, "Official alerts from the US National Weather Service and Environment Canada for coastal flooding, high surf and storm surge. " +
-          "They are separate from the tsunami status and do not change it."),
-        coastal.show ? coastalList(coastal, true) : null,
-        absence.text ? h("p", { class: "tsu-coastal-absence" }, absence.text) : null,
-        coastal.problems.map((t) => h("p", { class: "tsu-card-err" }, t)),
-        countText ? h("p", { class: "tsu-coastal-count" }, countText + " They are marked on the map and in the arrival list.") : null,
-        h("p", null, "Check ", link("https://www.weather.gov", "weather.gov"), " and ", link("https://weather.gc.ca/warnings/index_e.html?prov=bc", "weather.gc.ca"), " for the latest." + fetched)));
-      return;
-    }
-    keepFocus(elChipPanel, () => setKids(elChipPanel,
-      panelHead("About this copy", () => setChipOpen(false, true), "chip-close"),
-      live.lines.map((l) => h("p", null, l)),
-      h("p", null, "For current alerts go to ", link("https://www.tsunami.gov", "tsunami.gov"), ".")));
-  }
-
-  // The official coastal alerts as a list: event and end time, issuer and
-  // region, area; with the issuer's headline and instruction when asked.
-  function coastalList(coastal, withText) {
-    return h("ul", { class: "tsu-coastal-list" }, coastal.items.map((a) => h("li", { class: "tsu-coastal-item tsu-coastal-" + a.kind },
-      h("p", { class: "tsu-coastal-event" }, a.event, " ", h("span", { class: "tsu-coastal-until" }, a.until)),
-      h("p", { class: "tsu-coastal-issuer" }, a.issuer + (a.region ? ", " + a.region : "")),
-      h("p", { class: "tsu-coastal-area" }, a.area),
-      withText && a.headline ? h("p", { class: "tsu-coastal-headline" }, a.headline) : null,
-      withText && a.instruction ? h("p", { class: "tsu-coastal-instr" }, a.instruction) : null,
-      a.url ? h("p", null, link(a.url, "Full alert text (" + a.issuer + ")")) : null)));
-  }
-
-  // The official status pill: level word and colour plus the bulletin
-  // headline, in one line. A tap opens the full bulletin context.
-  function renderAlertBanner() {
-    const state = S.data.state || null;
-    const p = pillView(state, S.region, { loading: S.loading, connLost: S.conn.lost && S.conn.everLoaded });
-    const sig = JSON.stringify([p.statusClass, p.levelKey, p.levelShort, p.text, p.flags, p.ariaLabel]);
-    // Rebuild only when something changed, so a poll does not make a screen
-    // reader repeat the same status every minute.
-    if (sig !== S.alertSig) {
-      S.alertSig = sig;
-      elAlert.className = "alert-banner tsu-pill " + p.statusClass;
-      setKids(pillBtn,
-        h("span", { class: "tsu-badge tsu-lvl-" + p.levelKey + " tsu-pill-level" }, p.levelShort),
-        h("span", { class: "tsu-pill-text" }, p.text),
-        p.flags.length ? h("span", { class: "tsu-pill-flags" }, p.flags.map((f) => {
-          const t = statusTag(f.key, f.text);
-          if (f.title) t.title = f.title;
-          return t;
-        })) : null,
-        svgChevron());
-      pillBtn.setAttribute("aria-label", p.ariaLabel);
-    }
-    pillBtn.setAttribute("aria-expanded", S.statusOpen ? "true" : "false");
-    renderStatusPanel();
-    measure();
-  }
-
-  function svgChevron() {
-    const s = svgIcon(ICON.chevron);
-    s.setAttribute("class", "tsu-chev");
-    return s;
-  }
-
-  // Everything the old header and its scrolling line carried, as a still list.
-  function renderStatusPanel() {
-    pillBtn.setAttribute("aria-expanded", S.statusOpen ? "true" : "false");
-    ctxChip.setAttribute("aria-expanded", S.statusOpen ? "true" : "false");
-    elStatusPanel.hidden = !S.statusOpen;
-    if (!S.statusOpen) { setKids(elStatusPanel); return; }
-    const state = S.data.state || null;
-    const v = statusPanelView(state, S.region);
-    const ev = v.event;
-    keepFocus(elStatusPanel, () => setKids(elStatusPanel,
-      panelHead(v.title, () => setStatusOpen(false, true), "status-close"),
-      h("p", { class: "tsu-status-level" }, badge(v.levelKey, v.levelShort), " ", v.levelLong + "."),
-      v.headline ? h("p", { class: "tsu-status-headline" }, v.headline, v.flags.length ? [" ", v.flags.map((f) => [statusTag("flag", f), " "])] : null) : null,
-      h("dl", { class: "tsu-facts" },
-        fact("Message", v.center + ", " + v.message),
-        fact("Issued", v.issued + (v.issuedText ? " (" + v.issuedText + ")" : "")),
-        fact("Data as of", v.dataAsOf),
-        fact("Bulletin source", v.bulletinStatusText)),
-      v.items.length ? h("ul", { class: "tsu-plain tsu-status-items" }, v.items.map((t) => h("li", null, t))) : null,
-      ev ? h("p", { class: "tsu-status-event" }, h("strong", null, "Earthquake modelled here: "),
-        ev.magnitudeText + ", " + ev.place + ". Origin " + ev.originText + ". Depth " + ev.depthText + ". USGS " + ev.eventId + " (" + ev.reviewText + ").") : null,
-      h("p", { class: "tsu-status-note" }, "Official status wins. This tool never issues, cancels or downgrades an alert. Verify at ",
-        link("https://www.tsunami.gov", "tsunami.gov"), ".",
-        v.sourceUrl ? [" ", link(v.sourceUrl, "Bulletin as fetched")] : null)));
-  }
-
-  // Region buttons (wide screens): the name only. The official level for the
-  // region is in the button's title and accessible name, and in the pill when
-  // the region is chosen.
-  function renderSelector() {
-    keepFocus(elRegionButtons, () => {
-      const v = alertBannerView(S.data.state || null, S.region);
-      setKids(elRegionButtons, v.chips.map((c) => h("button", {
-        type: "button", class: "state-btn" + (c.selected ? " active" : ""), "aria-pressed": c.selected ? "true" : "false",
-        "data-fk": "region-" + c.region, "data-region": c.region,
-        title: c.label + ": official level " + c.long,
-        "aria-label": c.label + ", official level: " + c.long,
-        onclick: () => setRegion(c.selected ? "all" : c.region, true)
-      }, c.label)));
-    });
+  function renderAll() {
+    renderBanners();
     renderFindMsg();
+    renderLegend();
+    renderList();
+    renderTime();
+    renderSheet();
+    renderSections();
+    gauges.update(gaugeModel());
   }
 
-  // What the list and the map are narrowed to, the "My location" message and
-  // the touch-the-map message, at the top of the sheet.
+  // The red-line sentence the status stack shows on phones. Words only: the
+  // clock moves the line, it is never a record time.
+  function waveText() {
+    const n = currentNowMinutes();
+    if (S.noMap || !S.layers.wavefront || !S.isoIndex.minutes.length || n === null) return null;
+    const f = frontAt(S.isoIndex, n);
+    if (f.before) return "Red line: modelled wave, first line at +" + fmtDuration(S.isoIndex.first) + ", unofficial";
+    if (f.beyond) return "Red line: the modelled wave has left the modelled area, unofficial";
+    return "Red line: modelled wave now, +" + fmtDuration(f.minutes) + ", unofficial";
+  }
+
+  function renderStatus() {
+    status.update({
+      state: S.data.state || null,
+      region: S.region,
+      loading: S.loading,
+      connLost: S.conn.lost && S.conn.everLoaded,
+      everLoaded: S.conn.everLoaded,
+      connError: S.conn.error,
+      isStatic: opts.isStatic,
+      nowMs: S.clock.now(),
+      // The device clock is used here only to measure how old the copy is.
+      deviceNowMs: Date.now(),
+      coastalIndex: S.coastalIndex,
+      loadErrors: S.loadErrors,
+      waveText: waveText(),
+      views: S.views,
+      // Parts of a newer build that could not be loaded yet: said as a note.
+      partialBuild: S.partialBuild,
+      noMap: !!S.noMap
+    });
+  }
+
+  function renderSections() {
+    const d = S.data;
+    sections.update({
+      state: d.state || null,
+      region: S.region,
+      loading: S.loading,
+      loadErrors: S.loadErrors,
+      conn: S.conn,
+      coastalIndex: S.coastalIndex,
+      resources: S.resources,
+      resourcesState: S.resourcesState,
+      resourceRegion: resourceRegion(),
+      views: S.views,
+      sites: d.sites || null,
+      sitesMeta: d.sites && d.sites.metadata ? d.sites.metadata : null,
+      basemap: d.basemap || null
+    });
+  }
+
+  function renderList() {
+    arrivals.update({
+      views: S.views, rawById: S.rawById, coastalIndex: S.coastalIndex, state: S.data.state || null,
+      region: S.region, area: S.area, selectedId: S.selectedId, clock: S.clock,
+      loading: S.loading, sitesLoaded: !!S.data.sites, sitesError: S.loadErrors.sites || null,
+      modelError: modelErrorText(S.data.state || null), originMs: parseTime(originTime())
+    });
+    // The first time the list has rows it opens at "now".
+    if (!S.listScrolledToNow && !S.listTouched && S.views.length && !(listIsPanel() && !S.listOpen)) {
+      win.requestAnimationFrame(() => { if (!S.destroyed && !S.listScrolledToNow && !S.listTouched) S.listScrolledToNow = arrivals.scrollToNow(); });
+    }
+  }
+
+  // The nearest tide gauge to a place, in words (lib/gauges.js), only when
+  // one is within 25 km. Kept by identity while nothing it reads has changed,
+  // so the card is not redrawn for it; its age words follow the minute.
+  let gaugeMemo = { key: null, line: null };
+  function placeGaugeLine(site) {
+    if (!site) return null;
+    const obs = S.data.observations || null;
+    const nowMs = S.clock.now();
+    const key = [site.id, nowMs === null ? "" : Math.floor(nowMs / 60000)];
+    if (gaugeMemo.key && gaugeMemo.key[0] === key[0] && gaugeMemo.key[1] === key[1] && gaugeMemo.obs === obs && gaugeMemo.state === S.data.state) {
+      return gaugeMemo.line;
+    }
+    const props = S.rawById.get(site.id) || {};
+    const stations = obs && Array.isArray(obs.stations) ? obs.stations : [];
+    let line = null;
+    try {
+      line = nearestGaugeLine(Object.assign({}, props, site), stations, { state: S.data.state || null, clock: S.clock, nowMs });
+    } catch (err) {
+      line = null;
+    }
+    // The same words as before: keep the earlier object.
+    if (line && gaugeMemo.line && gaugeMemo.key && gaugeMemo.key[0] === key[0] && gaugeMemo.line.text === line.text) line = gaugeMemo.line;
+    gaugeMemo = { key, obs, state: S.data.state, line };
+    return line;
+  }
+
+  function renderSheet() {
+    const site = S.selectedId ? S.viewById.get(S.selectedId) || null : null;
+    elSheet.setAttribute("data-mode", S.sheet);
+    place.update({
+      site, mode: S.sheet, state: S.data.state || null, stations: S.stations, hazard: S.data.hazard_zones || null,
+      hazardShown: !!S.layers.hazard, coastal: S.coastalIndex, clock: S.clock, noMap: !!S.noMap,
+      loading: S.loading, haveSites: S.views.length > 0, rawById: S.rawById, gaugeLine: placeGaugeLine(site),
+      clockMode: S.clockMode, originMs: parseTime(originTime())
+    });
+    // The peek shows the whole answer (the window, its label, the official
+    // line and the model line with its range) where the map can spare the
+    // room. On a small phone the map keeps a band of its own, so the place
+    // just chosen stays in sight; the rest of the answer is one scroll down
+    // inside the sheet, under its sticky label.
+    if (site && S.sheet === "peek") {
+      const off = place.el.getBoundingClientRect().top - elSheet.getBoundingClientRect().top + elSheetBody.scrollTop;
+      const wanted = Math.ceil(off + place.peekHeight() + 2);
+      const room = elMapContainer.clientHeight - (elWavePanel.hidden ? 0 : elWavePanel.offsetHeight) - 140;
+      elSheet.style.setProperty("--tsu-sheet-peek", Math.max(Math.min(200, room), Math.min(wanted, room)) + "px");
+    } else {
+      elSheet.style.removeProperty("--tsu-sheet-peek");
+    }
+    measure();
+  }
+
+  function gaugeModel() {
+    return {
+      observations: S.data.observations || null,
+      stations: S.stations,
+      state: S.data.state || null,
+      clock: S.clock,
+      originMs: parseTime(originTime()),
+      mapMinutes: S.t,
+      followNow: S.followNow && !S.playing,
+      mapStep: S.isoIndex.step,
+      mapMax: sliderMax(),
+      loading: S.loading,
+      error: S.loadErrors.observations || null
+    };
+  }
+
+  // The 5 second clock: words that depend on the time, nothing else.
+  function tick() {
+    if (S.destroyed) return;
+    const nowMs = S.clock.now();
+    if (S.followNow && !S.playing) {
+      const t = currentNowClamped();
+      if (t !== S.t) setTime(t);
+    }
+    renderTime();
+    updateMapTime();
+    arrivals.tick(nowMs);
+    place.tick(nowMs);
+    // The card's nearest-gauge line says how old the readings are.
+    if (S.selectedId) renderSheet();
+    gauges.tick(nowMs);
+    renderStatus();
+    refreshReadout();
+  }
+
+  // The "My location" message and the touch-the-map message, at the top of
+  // the sheet. What the list is narrowed to is said in the list's own head.
   function renderFindMsg() {
     keepFocus(elFindMsg, () => {
       const parts = [];
-      if (S.area || S.region !== "all") {
-        const n = filterSites(S.views, { region: S.region, text: "", area: S.area }).length;
-        parts.push(h("span", { class: "tsu-find-chip" },
-          "Showing " + (S.area ? S.area.label : regionLabel(S.region)) + ": " + n + (n === 1 ? " location. " : " locations. "),
-          h("button", { type: "button", class: "wave-btn tsu-btn-inline", "data-fk": "clear-filter", onclick: () => setRegion("all", true) }, "Show all")));
-      }
       if (S.geoText) parts.push(h("span", { class: "tsu-geo-msg" + (S.geoOk ? "" : " tsu-geo-bad") }, S.geoText));
       if (S.tapText) parts.push(h("span", { class: "tsu-geo-msg" }, S.tapText));
       elFindMsg.hidden = parts.length === 0;
@@ -1306,237 +1300,38 @@ export function mount(element, options) {
     measure();
   }
 
-  function renderCompare() {
-    const c = comparisonView(S.data.state || null, S.region);
-    compareCard.el.hidden = !c.show;
-    // Alone, "Active Warnings and Hazards" takes the whole row; with the
-    // comparison it shares the row, two columns on a wide container.
-    alertsCard.el.classList.toggle("full-width", !c.show);
-    if (!c.show) { setKids(compareCard.body); return; }
-    const head = h("tr", null,
-      h("th", { scope: "col" }, "Region"),
-      h("th", { scope: "col" }, "Official level"),
-      h("th", { scope: "col" }, "Model band (unofficial)"),
-      h("th", { scope: "col" }, "Model amplitude"),
-      h("th", { scope: "col" }, "Relation"),
-      h("th", { scope: "col" }, "Sites"));
-    const rows = c.rows.map((r) => h("tr", { class: (r.higher ? "tsu-row-higher" : "") + (r.selected ? " tsu-row-selected" : "") },
-      h("th", { scope: "row" }, r.region + " - " + r.regionLabel),
-      h("td", null, badge(r.officialKey, r.officialShort, "tsu-badge-small")),
-      h("td", null, r.modelKey ? badge(r.modelKey, "MODEL: " + r.modelText.toUpperCase(), "tsu-badge-small tsu-badge-model") : r.modelText),
-      h("td", null, r.amplitudeText),
-      h("td", null, r.relationText),
-      h("td", null, r.sites === null ? "not reported" : String(r.sites))));
-    setKids(compareCard.body,
-      h("p", { class: "tsu-compare-note" },
-        "Official status wins. The model estimate is shown beside it and never replaces it. ", unofficial()),
-      h("div", { class: "tsu-table-wrap", tabindex: "0", role: "region", "aria-label": "Official level and model band by region" },
-        h("table", { class: "tsu-table" }, h("thead", null, head), h("tbody", null, rows))));
-  }
-
-  // One small line under the map: what an arrival time means, source status
-  // and data-as-of. The earthquake is labelled on the map and in the pill's panel.
-  function renderMapMeta() {
-    const state = S.data.state || null;
-    const labels = state && state.labels ? state.labels : {};
-    const summary = sourceSummary(state);
-    // Parts of the picture that did not arrive, in plain words.
-    const missing = S.loading ? null : missingLayersText(S.loadErrors);
-    setKids(elMapNote,
-      h("span", null, "Arrival times: " + fmtText(labels.eta_definition, "definition not reported") + " "),
-      h("span", { class: "tsu-source-line" }, "Sources: ",
-        summary.length ? summary.map((s, i) => [i ? " | " : null, h("span", { class: "tsu-src tsu-src-" + s.statusKey }, s.text)])
-          : "no source status received", ". "),
-      h("span", null, "Data as of " + fmtUtc(state ? state.data_as_of : null) + "."),
-      missing ? h("span", { class: "tsu-missing" }, " " + missing) : null);
-  }
-
-  // ---- render: list ----------------------------------------------------------
-
-  function visibleViews() {
-    const views = filterSites(S.views, { region: S.region, text: S.filterText, area: S.area });
-    return S.coastalOnly ? views.filter((v) => S.coastalIndex.has(v.id)) : views;
-  }
-
-  // Rebuilt only when its words change, so a control in it is not replaced
-  // under a finger every few seconds.
-  function renderListInfo() {
-    const shown = S.rows.size;
-    const inRegion = filterSites(S.views, { region: S.region, text: "", area: S.area }).length;
-    const where = S.area ? S.area.label : regionLabel(S.region);
-    const countLine = shown + " of " + inRegion + " in " + where + ", earliest first. " +
-      (S.coastalOnly ? "Only places inside a coastal alert area are listed. " : "") + clockNote(S.clock);
-    const coastalLine = coastalCountText(coastalCounts(S.coastalIndex));
-    // A failed model run is said here, beside the model times and badges it
-    // affects, not only in the sources card at the foot of the page.
-    const modelError = modelErrorText(S.data.state || null);
-    const sig = countLine + "|" + coastalLine + "|" + S.coastalOnly + "|" + modelError;
-    if (sig === S.listInfoSig) return;
-    S.listInfoSig = sig;
-    keepFocus(elListInfo, () => setKids(elListInfo,
-      h("p", { class: "tsu-list-count" }, countLine),
-      coastalLine ? h("p", { class: "tsu-list-coastal" }, coastalLine + " ",
-        h("button", {
-          type: "button", class: "wave-btn tsu-btn-inline" + (S.coastalOnly ? " active" : ""), "aria-pressed": S.coastalOnly ? "true" : "false",
-          "data-fk": "coastal-only", onclick: () => { S.coastalOnly = !S.coastalOnly; renderList(); }
-        }, "List only these")) : null,
-      modelError ? h("p", { class: "tsu-card-err tsu-list-modelerr" }, h("strong", null, "Model unavailable. "), modelError) : null,
-      h("p", { class: "tsu-list-label" }, "Times, ranges and dashed MODEL badges: ", unofficial())));
-  }
-
-  // The model band as a badge that can never be read as an official level:
-  // dashed, prefixed MODEL, with the exact unofficial label as its title and
-  // accessible name.
-  function modelBadge(v) {
-    const b = badge(v.modelKey, "MODEL " + String(v.modelBand).toUpperCase(), "tsu-badge-small tsu-badge-model");
-    b.title = UNOFFICIAL_LABEL;
-    b.setAttribute("aria-label", "Model " + v.modelBandText + ". " + UNOFFICIAL_LABEL);
-    return b;
-  }
-
-  function renderList() {
-    const hadFocus = elList.contains(doc.activeElement);
-    const focusedId = hadFocus && doc.activeElement.getAttribute ? doc.activeElement.getAttribute("data-site") : null;
-    const views = visibleViews();
-    const nowMs = S.clock.now();
-    S.rows = new Map();
-    const nodes = [];
-    for (const v of views) {
-      const cd = siteCountdown(v, nowMs);
-      const cdEl = h("span", { class: "tsu-row-cd tsu-cd-" + cd.state, title: cd.text }, cd.short);
-      const selected = v.id === S.selectedId;
-      const coastal = S.coastalIndex.get(v.id) || null;
-      // Two lines: name with both badges, then UTC and local arrival with the
-      // countdown; a third when the place is inside an official coastal alert
-      // area. Everything else is in the sheet when the row is selected.
-      const row = h("div", {
-        class: "tsu-row" + (selected ? " tsu-row-on" : "") + (v.showBoth ? " tsu-row-both" : ""),
-        role: "option", id: elList.id + "-" + cssId(v.id), "data-site": v.id,
-        "aria-selected": selected ? "true" : "false", tabindex: "-1"
-      },
-        h("div", { class: "tsu-row-head" },
-          h("span", { class: "tsu-row-name" }, v.name),
-          h("span", { class: "tsu-row-state" }, v.stateText),
-          h("span", { class: "tsu-row-badges" },
-            v.displayIsModel ? badge(v.officialKey, v.officialShort, "tsu-badge-small") : badge(v.displayKey, v.displayShort, "tsu-badge-small"),
-            v.modelBand !== null ? modelBadge(v) : null)),
-        h("div", { class: "tsu-row-eta" },
-          h("span", { class: "tsu-row-times" }, v.etaRow, v.etaLocalRow ? h("span", { class: "tsu-row-local" }, " | " + v.etaLocalRow) : null),
-          cdEl),
-        coastal ? h("div", { class: "tsu-row-coastal tsu-coastal-" + coastal.kind }, coastalRowText(coastal)) : null,
-        v.inconsistency ? h("div", { class: "tsu-row-warn" }, v.inconsistency) : null);
-      S.rows.set(v.id, { el: row, cd: cdEl });
-      nodes.push(row);
-    }
-    if (!nodes.length) {
-      const inRegion = filterSites(S.views, { region: S.region, text: "", area: S.area }).length;
-      const msg = S.data.sites ? emptyListText(S.region, S.filterText, inRegion)
-        : (S.loadErrors.sites ? "Tribal locations could not be loaded (" + S.loadErrors.sites + ")."
-          : (S.loading ? "Loading Tribal locations..." : "No Tribal location data received."));
-      nodes.push(h("p", { class: "tsu-empty" }, msg));
-    }
-    // Swapped in one step, and the scroll position put back: a refresh must
-    // not move the reader's place in the list.
-    const keepTop = elList.scrollTop;
-    elList.replaceChildren(...nodes);
-    if (elList.scrollTop !== keepTop) elList.scrollTop = keepTop;
-    // One row is in the tab order: the selected one, or the first.
-    const tabRow = (S.selectedId && S.rows.get(S.selectedId)) || S.rows.values().next().value;
-    if (tabRow) tabRow.el.tabIndex = 0;
-    if (focusedId && S.rows.has(focusedId)) {
-      for (const r of S.rows.values()) r.el.tabIndex = -1;
-      const r = S.rows.get(focusedId);
-      r.el.tabIndex = 0;
-      r.el.focus({ preventScroll: true });
-      if (elList.scrollTop !== keepTop) elList.scrollTop = keepTop;
-    }
-    renderListInfo();
-  }
-
-  function cssId(id) {
-    return String(id).replace(/[^A-Za-z0-9_-]/g, "_");
-  }
-
-  function siteDetails(v) {
-    return h("dl", { class: "tsu-row-details" },
-      v.showBoth || v.displayIsModel ? h("div", { class: "tsu-row-both-note" },
-        "Model estimate is higher than, or stands in for, the official level. Both are shown. ", unofficial()) : null,
-      v.modelLower ? h("div", { class: "tsu-row-lower" }, "Model band is lower than official. The official level stands.") : null,
-      fact("Name in the site layer", v.nameFull),
-      fact("Area type", v.areaType),
-      fact("Area", v.adminArea === null ? "not reported" : v.adminArea + (v.adminAreaType ? " (" + v.adminAreaType + ")" : "")),
-      fact("Official level", v.officialLong + ". Basis: " + v.officialBasis + "."),
-      fact("NWS forecast zone", v.zoneNote),
-      fact("Modelled arrival", v.etaText + " (" + v.etaWindowText + ")"),
-      fact("Local time", v.etaLocalText),
-      fact("Measured at", v.etaScope === null ? "not reported" : v.etaScope),
-      fact("Arrival method", v.methodText),
-      fact("Model band", v.modelBand === null ? "not estimated" : v.modelBandText + " (set by the high end of the range)"),
-      fact("Model amplitude", v.hasAmplitude ? v.amplitudeText + ", " + v.amplitudeMethodText : "not estimated"),
-      fact("Official and model", v.relationText),
-      fact("Water", v.waterClass + "; nearest tidal-water cell " + v.wetCellText + " from the site boundary"),
-      fact("Notes", v.notes.join(" | ")),
-      fact("Label", UNOFFICIAL_LABEL));
-  }
-
-  function onListKey(ev) {
-    const ids = Array.from(S.rows.keys());
-    if (!ids.length) return;
-    const current = doc.activeElement && doc.activeElement.getAttribute ? doc.activeElement.getAttribute("data-site") : null;
-    const i = current ? ids.indexOf(current) : -1;
-    let next = null;
-    if (ev.key === "ArrowDown") next = Math.min(ids.length - 1, i + 1);
-    else if (ev.key === "ArrowUp") next = Math.max(0, i - 1);
-    else if (ev.key === "Home") next = 0;
-    else if (ev.key === "End") next = ids.length - 1;
-    else if (ev.key === "PageDown") next = Math.min(ids.length - 1, i + 10);
-    else if (ev.key === "PageUp") next = Math.max(0, i - 10);
-    else if ((ev.key === "Enter" || ev.key === " ") && current) {
-      ev.preventDefault();
-      selectSite(current, "list");
-      return;
-    } else if (ev.key === "Escape" && S.selectedId && !S.popup && !S.statusOpen && !S.chipOpen) {
-      ev.preventDefault();
-      selectSite(null, "list");
-      if (current && S.rows.has(current)) S.rows.get(current).el.focus({ preventScroll: true });
-      return;
-    }
-    if (next === null) return;
-    ev.preventDefault();
-    for (const r of S.rows.values()) r.el.tabIndex = -1;
-    const row = S.rows.get(ids[next]);
-    row.el.tabIndex = 0;
-    row.el.focus();
-  }
+  // ---- selection -------------------------------------------------------------
 
   // Closing the sheet puts keyboard focus back where the place was opened
-  // from. A list row is remembered by its place, not by its node: the list is
-  // redrawn on every selection and refresh.
+  // from: the list row where the list is on screen, else whatever else opened
+  // it, else the card's own "Arrival times" button, else a map control.
   function closeSheet() {
     const o = S.sheetOrigin || null;
     selectSite(null, "sheet");
     S.sheetOrigin = null;
-    let target = null;
-    if (o && o.row && S.rows.has(o.row)) target = S.rows.get(o.row).el;
-    else if (o && o.node && o.node.isConnected) target = o.node;
-    if (!target) target = elSheetBody.querySelector(".tsu-sheet-listbtn") || searchBtn;
-    if (!target) return;
-    // A row may be further down the page (phone): go back to it.
-    target.focus({ preventScroll: !(o && o.row) });
+    if (o && o.row && arrivals.focusRow(o.row)) return;
+    if (o && o.node && o.node.isConnected && o.node.getClientRects().length) {
+      // A control inside a closed panel keeps its box but cannot take focus.
+      o.node.focus({ preventScroll: true });
+      if (doc.activeElement === o.node) return;
+    }
+    if (place.focusListButton()) return;
+    const opener = [listBtn, comboInput].find((b) => b && b.getClientRects().length);
+    const target = opener || (S.mapReady ? S.map.getCanvas() : null);
+    if (target) target.focus({ preventScroll: true });
   }
 
-  // True when most of the map is inside the window. On a phone the list is
-  // below the map, so a row can be chosen while the map is out of sight.
+  // True when most of the map is inside the window.
   function mapOnScreen() {
     const r = elMapContainer.getBoundingClientRect();
     const seen = Math.min(r.bottom, win.innerHeight) - Math.max(r.top, 0);
     return seen >= Math.min(r.height, win.innerHeight) * 0.6;
   }
 
-  // One selection shared by the search, the list, the map and the sheet.
-  // Choosing the selected place again keeps it selected and shows it again;
-  // a place is cleared with the sheet's close button, Escape, or (with a
-  // mouse) a click on open water.
+  // One selection shared by the find field, the list, the map and the sheet.
+  // Choosing the selected place again keeps it selected and shows it again; a
+  // place is let go with the sheet's close button, Escape, or (with a mouse) a
+  // click on open water.
   function selectSite(id, from) {
     closePopup();
     if (id && from !== "sheet") {
@@ -1549,39 +1344,26 @@ export function mount(element, options) {
     if (S.selectedId && !S.viewById.has(S.selectedId)) S.selectedId = null;
     if (from !== "tap") S.tapText = null;
     S.sheet = sheetReduce(S.sheet, S.selectedId ? "select" : "clear");
-    const focusInList = from === "list";
+    arrivals.setSelected(S.selectedId, { reveal: from === "map" || from === "tap" || from === "select" || from === "geo" });
     renderList();
     syncComboText();
-    const row = S.selectedId ? S.rows.get(S.selectedId) : null;
-    if (row) {
-      if (focusInList) row.el.focus({ preventScroll: true });
-      scrollRowIntoView(row.el, from !== "list");
-    } else if (focusInList && id && S.rows.get(id)) {
-      S.rows.get(id).el.focus({ preventScroll: true });
-    }
     renderFindMsg();
     renderSheet();
-    renderResources();
+    renderSections();
     updateMapSelection(from === "list" || from === "select" ? "fly" : from === "map" || from === "tap" ? "reveal" : null);
-    // On a phone the map and the sheet are above the list. Go to them, so
-    // that choosing a row shows its place and does not change something
-    // off screen.
-    if (focusInList && S.selectedId && !mapOnScreen()) {
-      elMapContainer.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
-      const title = elSheetBody.querySelector(".tsu-sheet-title");
-      if (title) title.focus({ preventScroll: true });
-    }
-  }
-
-  // Scroll inside the list only when the list is its own scroll box (wide
-  // layout). On a phone the page scrolls, and jumping the page away from the
-  // map on a marker tap would hide what the reader just touched.
-  function scrollRowIntoView(el, onlyIfScrollBox) {
-    const scrollBox = elList.scrollHeight > elList.clientHeight + 4;
-    if (!scrollBox) { if (!onlyIfScrollBox) el.scrollIntoView({ block: "nearest" }); return; }
-    const top = el.getBoundingClientRect().top - elList.getBoundingClientRect().top + elList.scrollTop;
-    if (top < elList.scrollTop || top + el.offsetHeight > elList.scrollTop + elList.clientHeight) {
-      elList.scrollTop = Math.max(0, top - 8);
+    if (S.selectedId && S.hoverFrom === "row" && S.hover && S.hover.id === S.selectedId) hoverFromRow(null);
+    if (from === "list" && S.selectedId) {
+      // The list was a full panel over the map (phone): back to the map, with
+      // the place open and named.
+      if (listIsPanel() && S.listOpen) { setListOpen(false); place.focusTitle(); }
+      else if (mapOnScreen()) {
+        const v = S.viewById.get(S.selectedId);
+        if (v) sayMap(placeName(v) + ": place card opened beside the map. Escape lets go of it.", 200);
+      }
+      else if (!mapOnScreen()) {
+        elMapContainer.scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+        place.focusTitle();
+      }
     }
   }
 
@@ -1598,14 +1380,12 @@ export function mount(element, options) {
       S.sheet = sheetReduce(S.sheet, "clear");
       updateMapSelection(null);
     }
-    renderAlertBanner();
-    renderSelector();
-    renderCompare();
+    renderStatus();
     renderList();
     renderSheet();
-    renderResources();
+    renderSections();
     syncComboText();
-    if (fit) fitRegion(true);
+    if (fit) openingView(true);
   }
 
   function setArea(area) {
@@ -1686,10 +1466,10 @@ export function mount(element, options) {
     syncComboText();
     // On a phone the search was opened over the map; close it so the map and
     // the sheet are visible again.
-    if (S.searchOpen) setSearchOpen(false, e.kind !== "site");
     if (e.kind === "site") {
-      const title = elSheetBody.querySelector(".tsu-sheet-title");
-      if (title) title.focus({ preventScroll: true });
+      // The find field was in the full arrival panel (phone): back to the map.
+      if (S.listOpen && listIsPanel()) setListOpen(false);
+      place.focusTitle();
     }
   }
 
@@ -1756,19 +1536,18 @@ export function mount(element, options) {
       S.me = { lon, lat };
       updateMe();
       renderLegend();
-      if (nearest) {
+      const far = !!nearest && nearest.km > LOCATE_SELECT_KM;
+      if (nearest && !far) {
         if (S.region !== "all" || S.area) setRegion("all", false);
         selectSite(nearest.site.id, "geo");
       }
       if (S.mapReady && !outside) {
         const pts = [[lon, lat]];
-        if (nearest) pts.push([nearest.site.lon, nearest.site.lat]);
-        try {
-          S.map.fitBounds(padBounds(bounds360(pts), 0.5, 0.3), { padding: fitPadding(), maxZoom: 9, duration: reducedMotion ? 0 : 800 });
-        } catch (err) { /* the view limits can refuse a box; the marker is still drawn */ }
+        if (nearest && !far) pts.push([nearest.site.lon, nearest.site.lat]);
+        frameLngLats(pts, 9, true);
         elMapContainer.scrollIntoView({ block: "nearest" });
       }
-      setGeo({ kind: "ok", nearest, outside });
+      setGeo({ kind: far ? "far" : "ok", nearest, outside });
     }, (err) => {
       if (S.destroyed) return;
       setGeo({ kind: err && err.code === 1 ? "denied" : err && err.code === 3 ? "timeout" : "unavailable" });
@@ -1787,207 +1566,13 @@ export function mount(element, options) {
   // level at each location on its own. The timeline goes with them.
   function setWaveLines(on) {
     S.layers.wavefront = !!on;
-    S.view = S.layers.wavefront ? "wave" : "alerts";
     if (!S.layers.wavefront) setPlaying(false);
     elWavePanel.hidden = !S.layers.wavefront;
     updateMapVisibility();
     renderLegend();
+    renderStatus();
     measure();
   }
-
-  // ---- render: Active Warnings and Hazards -------------------------------------
-
-  function renderAlerts() {
-    const state = S.data.state || null;
-    const a = alertItemsView(state, S.alertFilter);
-    alertsCard.badge.textContent = S.loading && !state ? "Loading..." : a.countText + (a.count === 1 ? " tsunami alert area" : a.count === null ? "" : " tsunami alert areas");
-    alertsCard.badge.hidden = false;
-
-    keepFocus(elAlertFilters, () => {
-      setKids(elAlertFilters, ALERT_FILTERS.map((f) => h("button", {
-        type: "button", class: "alert-filter-btn" + (f.id === a.filter ? " active" : ""), "data-filter": f.id,
-        "aria-pressed": f.id === a.filter ? "true" : "false", "data-fk": "af-" + f.id,
-        onclick: () => { S.alertFilter = f.id; renderAlerts(); }
-      }, f.label)));
-    });
-
-    if (a.empty) {
-      setKids(elAlertsList, h("div", { class: "no-active-alerts tsu-no-alerts" },
-        h("p", { class: "no-active-alerts-text tsu-neutral" }, S.loading && !state ? "Loading the official bulletin..." : a.empty.title),
-        h("p", { class: "no-active-alerts-sub" }, S.loading && !state ? "" : a.empty.sub)));
-    } else {
-      setKids(elAlertsList, a.items.map((it) => h("div", { class: "active-alert-item " + it.severityClass + (it.isTsunami ? " is-tsunami" : "") },
-        h("div", { class: "active-alert-header" },
-          h("span", { class: "active-alert-type" }, it.type),
-          badge(it.levelKey, it.tag, "tsu-badge-small")),
-        h("p", { class: "active-alert-headline" }, it.headline),
-        h("div", { class: "active-alert-meta" }, it.meta.map((m) => h("span", null, m))))));
-    }
-
-    const ctx = officialContextView(state);
-    if (ctx.second) {
-      const s2 = ctx.second;
-      append(elAlertsList, [
-        h("p", { class: "tsu-kicker tsu-second-head" }, s2.label + " (" + s2.center + ", " + s2.message + ", issued " + s2.issued + ")"),
-        h("div", { class: "active-alert-item severity-cancelled" },
-          h("div", { class: "active-alert-header" },
-            h("span", { class: "active-alert-type" }, s2.headline),
-            s2.cancelled ? badge("cancelled", "CANCELLED", "tsu-badge-small") : badge(s2.levelKey, s2.levelShort, "tsu-badge-small")),
-          s2.areas.map((a) => h("p", { class: "active-alert-headline" }, badge(a.levelKey, a.short, "tsu-badge-small"), " " + a.text)),
-          s2.elsewhere ? h("p", { class: "active-alert-headline" }, badge(s2.elsewhere.levelKey, s2.elsewhere.short, "tsu-badge-small"), " " + s2.elsewhere.text) : null,
-          h("div", { class: "active-alert-meta" },
-            s2.final ? h("span", null, "Final message for that earthquake") : null,
-            s2.sourceUrl ? link(s2.sourceUrl, "Message as fetched") : null))
-      ]);
-    }
-
-    keepFocus(elCoastalBlock, () => {
-      if (!state) { setKids(elCoastalBlock); return; }
-      const coastal = coastalView(state);
-      const absence = coastalAbsenceView(state);
-      const countText = coastalCountText(coastalCounts(S.coastalIndex));
-      setKids(elCoastalBlock,
-        h("h3", { class: "tsu-kicker tsu-coastal-head" }, "Other official coastal alerts (not tsunami)"),
-        coastal.show ? coastalList(coastal, false) : null,
-        absence.text ? h("p", { class: "tsu-coastal-absence" }, absence.text) : null,
-        countText ? h("p", { class: "tsu-coastal-count" }, countText + " They are marked on the map and in the arrival list.") : null,
-        h("p", { class: "tsu-coastal-links" }, "Issuers: ", link("https://www.weather.gov", "US National Weather Service"), " and ",
-          link("https://weather.gc.ca/warnings/index_e.html?prov=bc", "Environment Canada"), ". " + COASTAL_SEPARATE));
-    });
-
-    keepFocus(elBulletin, () => {
-      const official = state && state.official ? state.official : null;
-      if (!official) { setKids(elBulletin); return; }
-      const v = alertBannerView(state, S.region);
-      const inner = [];
-      if (Array.isArray(official.forecast_start) && official.forecast_start.length) {
-        inner.push(h("p", { class: "tsu-kicker" }, "Official forecast start of tsunami (" + v.center + ")"));
-        inner.push(h("ul", { class: "tsu-plain" }, official.forecast_start.map((f) =>
-          h("li", null, fmtText(f.site) + ": " + fmtUtc(f.time_utc) + (f.time_text ? " (" + f.time_text + ")" : "")))));
-      }
-      inner.push(h("p", { class: "tsu-kicker" }, "Official observations"));
-      if (Array.isArray(official.observations) && official.observations.length) {
-        inner.push(h("ul", { class: "tsu-plain" }, official.observations.map((o) =>
-          h("li", null, fmtText(o.site) + ": " + (isNumber(o.max_height_m) ? "maximum height " + fmtNumber(o.max_height_m, 2, "m") : "height not reported") +
-            ", " + fmtUtc(o.time_utc, "time not reported") + (o.text ? " - " + o.text : "")))));
-      } else {
-        inner.push(h("p", null, fmtText(official.observations_text, "not reported")));
-      }
-      if (v.nextUpdate) inner.push(h("p", null, v.nextUpdate));
-      if (official.raw_text) inner.push(h("pre", { class: "tsu-raw", tabindex: "0", "aria-label": "Official bulletin text" }, String(official.raw_text)));
-      setKids(elBulletin, details("bulletin", "Official bulletin: forecast start times, observations and full text (" + v.message + ")", inner));
-    });
-
-    const v2 = alertBannerView(state, S.region);
-    alertsCard.footer.hidden = false;
-    setKids(alertsCard.footer,
-      h("span", null, "Source: the official bulletin only (" + v2.center + ", " + v2.message + "). ",
-        v2.sourceUrl ? link(v2.sourceUrl, "Bulletin as fetched") : "Bulletin link: not reported", ". ",
-        "British Columbia: ", link("https://www.emergencyinfobc.gov.bc.ca", "EmergencyInfoBC"), "."),
-      h("span", null, "Issued " + v2.issued));
-  }
-
-  // ---- render: the sheet for the selected place -------------------------------
-
-  function trackItem(t) {
-    const levelBadge = t.levelKey
-      ? badge(t.levelKey, t.key === "model_beside" ? "MODEL" : "OFFICIAL", "tsu-badge-small" + (t.key === "model_beside" ? " tsu-badge-model" : ""))
-      : null;
-    return h("div", { class: "track-item" + (t.wide ? " track-wide" : "") + (t.cls ? " " + t.cls : "") },
-      h("div", { class: "track-label" }, t.label),
-      h("div", { class: "track-value" }, levelBadge, levelBadge ? " " : null, t.value),
-      t.sub.map((s) => h("div", { class: "track-sub" }, s)),
-      t.unofficial ? h("div", { class: "track-sub" }, unofficial()) : null,
-      t.key === "gauge" && t.stationId !== null && t.stationId !== undefined ? h("div", { class: "track-sub" },
-        h("button", { type: "button", class: "wave-btn", "data-fk": "track-gauge", onclick: () => {
-          const s = S.stations.find((x) => String(x.id) === String(t.stationId));
-          if (s) { setSheet("collapse"); showStation(s, true); }
-        } }, "Show gauge on map")) : null,
-      t.key === "hazard" && t.hazardLayerLoaded ? h("div", { class: "track-sub" },
-        h("button", { type: "button", class: "wave-btn", "data-fk": "track-hazard", "aria-pressed": S.layers.hazard ? "true" : "false", onclick: () => {
-          S.layers.hazard = !S.layers.hazard; updateMapVisibility(); renderLegend(); renderSheet();
-        } }, S.layers.hazard ? "Hide hazard zones on map" : "Show hazard zones on map")) : null);
-  }
-
-  // Nothing selected: one line on how to pick a place. A place selected: its
-  // name, arrival time with range and countdown, official level, model band
-  // with its range and the unofficial label, and the hazard-zone note. "More"
-  // adds everything the old tracking panel had.
-  function renderSheet() {
-    elSheet.setAttribute("data-mode", S.sheet);
-    keepFocus(elSheet, () => {
-      const site = S.selectedId ? S.viewById.get(S.selectedId) : null;
-      if (!site) {
-        setKids(elSheetBody,
-          h("p", { class: "tsu-sheet-hint" }, S.views.length
-            ? (S.noMap ? "Choose a place from the list or the search for its wave arrival time." : "Choose a place on the map for its wave arrival time.")
-            : (S.loading ? "Loading Tribal locations..." : "No Tribal locations received.")),
-          S.views.length ? h("button", {
-            type: "button", class: "wave-btn tsu-sheet-listbtn", "data-fk": "sheet-list",
-            onclick: () => { elSide.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" }); elSideHead.focus({ preventScroll: true }); }
-          }, "List by arrival time") : null);
-        measure();
-        return;
-      }
-      const hazard = S.data.hazard_zones;
-      const hazardCount = hazard && Array.isArray(hazard.features) ? hazard.features.length : 0;
-      const p = placeView(site, { nowMs: S.clock.now(), hazardCount });
-      const full = S.sheet === "full";
-      const moreId = elSheet.id || (elSheet.id = uid("sheet"));
-      const head = h("div", { class: "tsu-sheet-head" },
-        h("div", null,
-          h("h2", { class: "tsu-sheet-title", tabindex: "-1", "data-fk": "sheet-title" }, p.title),
-          p.where ? h("p", { class: "tsu-sheet-where" }, p.where) : null),
-        h("div", { class: "tsu-sheet-actions" },
-          h("button", {
-            type: "button", class: "wave-btn tsu-sheet-more", "aria-expanded": full ? "true" : "false", "aria-controls": moreId,
-            "data-fk": "sheet-more", onclick: () => setSheet("toggle")
-          }, full ? "Less" : "More"),
-          h("button", {
-            type: "button", class: "tsu-panel-close", "aria-label": "Close " + p.title, "data-fk": "sheet-close",
-            onclick: () => closeSheet()
-          }, svgIcon(ICON.close))));
-      const eta = p.eta.has
-        ? h("div", { class: "tsu-sheet-eta" },
-          h("p", { class: "tsu-sheet-when" },
-            h("span", { class: "tsu-k" }, "Earliest arrival "),
-            h("span", { class: "tsu-sheet-local" }, p.eta.local),
-            h("span", { class: "tsu-sheet-cd tsu-cd-" + p.eta.countdown.state }, p.eta.countdown.text)),
-          h("p", { class: "tsu-sheet-utc" }, p.eta.utc + " (" + p.eta.window + ")"),
-          h("p", { class: "tsu-sheet-method" }, p.eta.method + ". ", h("span", { class: "tsu-unofficial" }, p.eta.label)))
-        : h("div", { class: "tsu-sheet-eta" }, h("p", { class: "tsu-sheet-utc" }, p.eta.text));
-      const official = h("p", { class: "tsu-sheet-row tsu-sheet-official" },
-        h("span", { class: "tsu-k" }, "Official "), badge(p.official.key, p.official.short), h("span", { class: "tsu-sheet-long" }, p.official.long));
-      const model = p.model
-        ? h("p", { class: "tsu-sheet-row tsu-sheet-model" + (p.model.higher ? " tsu-sheet-model-higher" : "") },
-          h("span", { class: "tsu-k" }, "Model "),
-          badge(p.model.key, p.model.short, "tsu-badge-model"),
-          h("span", { class: "tsu-sheet-range" }, p.model.range + "."),
-          p.model.note ? h("span", { class: "tsu-sheet-note" }, p.model.note) : null,
-          h("span", { class: "tsu-unofficial" }, p.model.label))
-        : h("p", { class: "tsu-sheet-row tsu-sheet-model" }, p.modelMissing);
-      let more = null;
-      if (full) {
-        const t = trackingView(site, { state: S.data.state || null, stations: S.stations, hazard: S.data.hazard_zones || null, nowMs: S.clock.now() });
-        more = h("div", { class: "tsu-sheet-more-body" },
-          h("div", { class: "track-grid" }, trackItem(t.official), t.modelBeside ? trackItem(t.modelBeside) : null, t.tiles.map(trackItem)),
-          siteDetails(site),
-          h("p", { class: "track-note" }, h("strong", null, "If an alert is issued for your area: "), t.whatToDo),
-          link(t.link.url, t.link.label, "forecast-link-btn btn-yellow"));
-      }
-      setKids(elSheetBody, head,
-        p.inconsistency ? h("p", { class: "tsu-row-warn" }, p.inconsistency) : null,
-        official, eta, model,
-        coastalForSite(S.data.state || null, site).map((a) => h("p", { class: "tsu-sheet-row tsu-sheet-coastal tsu-coastal-" + a.kind },
-          h("span", { class: "tsu-k" }, a.issuer + " "), h("strong", null, a.event), " for this area, " + a.until + ". ",
-          h("button", { type: "button", class: "wave-btn tsu-btn-inline", "data-fk": "sheet-coastal", onclick: () => setChipOpen(true, false, "coastal") }, "Details"))),
-        h("p", { class: "tsu-sheet-hazard" }, p.hazard),
-        more);
-    });
-    measure();
-  }
-
-  // ---- render: Quick Resources and Emergency Contacts ----------------------------
 
   // The state or province the reader is looking at: the selected site's, else
   // the selected region. Entries for it are listed first; nothing is hidden.
@@ -1995,55 +1580,6 @@ export function mount(element, options) {
     const sel = S.selectedId ? S.viewById.get(S.selectedId) : null;
     if (sel && sel.state) return sel.state;
     return S.region !== "all" ? S.region : null;
-  }
-
-  function renderResources() {
-    const region = resourceRegion();
-    const v = resourcesView(S.resourcesState === "ok" ? S.resources : null, region);
-    const top = [
-      h("div", { class: "contact-item tsu-contact-911" },
-        h("span", { class: "contact-name" }, EMERGENCY_LINE), h("a", { href: "tel:911", class: "contact-phone" }, "911")),
-      h("p", { class: "tsu-shaking" }, SHAKING_LINE)
-    ];
-    keepFocus(contactsCard.body, () => {
-      if (!v.available) {
-        setKids(contactsCard.body, top,
-          h("p", { class: "tsu-card-err" }, S.resourcesState === "loading" ? "Loading the contact list..." : v.unavailableText),
-          link("https://www.tsunami.gov", "Official alerts: tsunami.gov", "forecast-link-btn btn-yellow"));
-        return;
-      }
-      setKids(contactsCard.body, top,
-        h("p", { class: "tsu-panel-note" }, (v.note ? v.note + " " : "") + "(" + v.checkedText + ")" +
-          (region ? " Entries for " + regionLabel(region) + " are listed first." : "")),
-        h("div", { class: "tsu-contact-groups" }, v.contactGroups.map((g) => detailsOpen("contacts-" + g.group, g.group + " (" + g.items.length + ")",
-          h("ul", { class: "tsu-contact-list" }, g.items.map((c) => h("li", { class: "tsu-contact" + (c.relevant && c.rank < 2 ? " tsu-contact-near" : "") },
-            h("div", { class: "tsu-contact-head" },
-              h("span", { class: "tsu-contact-name" }, c.name),
-              h("span", { class: "tsu-contact-region" }, c.regionText)),
-            h("div", { class: "tsu-contact-nums" },
-              c.telHref ? h("a", { href: c.telHref, class: "contact-phone" }, c.phone) : h("span", { class: "contact-phone" }, c.phone),
-              c.smsHref ? h("a", { href: c.smsHref, class: "tsu-contact-sms" }, "Text " + c.sms) : null),
-            c.note || c.audience ? h("p", { class: "tsu-contact-note" }, [c.note, c.audience ? "For: " + c.audience + "." : null].filter(Boolean).join(" ")) : null,
-            h("p", { class: "tsu-contact-links" },
-              c.url ? [link(c.url, "website"), " | "] : null,
-              c.sourceUrl ? link(c.sourceUrl, "source") : "source link not given"))))))),
-        h("p", { class: "track-note" }, "For local instructions contact your Tribal or local emergency management office. " +
-          "This dashboard does not list Nation-specific contacts."));
-    });
-    keepFocus(resourcesCard.body, () => {
-      if (!v.available) {
-        setKids(resourcesCard.body,
-          h("p", { class: "tsu-card-err" }, S.resourcesState === "loading" ? "Loading the resource list..." : v.unavailableText),
-          link("https://www.tsunami.gov", "Official alerts: tsunami.gov", "forecast-link-btn btn-yellow"));
-        return;
-      }
-      setKids(resourcesCard.body,
-        h("div", { class: "tsu-link-groups" }, v.linkGroups.map((g) => h("div", { class: "tsu-link-group" },
-          h("h3", { class: "tsu-kicker" }, g.group),
-          h("ul", { class: "tsu-link-list" }, g.items.map((l) => h("li", { class: l.relevant && l.rank < 2 ? "tsu-contact-near" : null },
-            link(l.url, l.name), h("span", { class: "tsu-contact-region" }, " " + l.regionText))))))),
-        h("p", { class: "tsu-footer-small" }, "Links open the agency's own site. " + (v.checkedText ? "List " + v.checkedText + "." : "")));
-    });
   }
 
   // resources.json sits beside embed.js. With preloaded data it is taken
@@ -2062,176 +1598,69 @@ export function mount(element, options) {
         S.resourcesState = "failed";
       }
     }
-    if (!S.destroyed) renderResources();
+    if (!S.destroyed) renderSections();
   }
 
-  // ---- render: gauges, sources, footer ---------------------------------------
+  // ---- the map key and the layer switches ---------------------------------------
 
-  function sparkline(series) {
-    const useResidual = series.length > 1 && series.every((r) => isNumber(r[2]));
-    const pts = series.map((r) => [parseTime(r[0]), useResidual ? r[2] : r[1]]).filter((p) => p[0] !== null && isNumber(p[1]));
-    if (pts.length < 2) return null;
-    const t0 = pts[0][0];
-    const t1 = pts[pts.length - 1][0];
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
-    if (!(t1 > t0)) return null;
-    const span = hi - lo || 1;
-    const W = 160;
-    const H = 34;
-    const d = pts.map((p, i) => (i ? "L" : "M") + ((p[0] - t0) / (t1 - t0) * W).toFixed(1) + " " + (H - 2 - (p[1] - lo) / span * (H - 4)).toFixed(1)).join(" ");
+  // A key swatch drawn the way the map draws the mark (lib/marks.js).
+  function keySwatch(key) {
+    const css = { front: "tsu-sw-wave", hour: "tsu-sw-iso", epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal" };
+    if (css[key]) return h("span", { class: "legend-swatch " + css[key], "aria-hidden": "true" });
     const ns = "http://www.w3.org/2000/svg";
     const svg = doc.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("class", "tsu-spark");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", (useResidual ? "Detided residual" : "Water level") + " from " + fmtUtcClock(t0) + " to " + fmtUtcClock(t1) +
-      ", lowest " + lo.toFixed(2) + " m, highest " + hi.toFixed(2) + " m");
-    const origin = parseTime(originTime());
-    const originInside = origin !== null && origin > t0 && origin < t1;
-    if (originInside) {
-      const x = ((origin - t0) / (t1 - t0) * W).toFixed(1);
-      const line = doc.createElementNS(ns, "line");
-      line.setAttribute("x1", x); line.setAttribute("x2", x); line.setAttribute("y1", "0"); line.setAttribute("y2", String(H));
-      line.setAttribute("class", "tsu-spark-origin");
-      svg.appendChild(line);
+    svg.setAttribute("viewBox", "0 0 28 18");
+    svg.setAttribute("class", "tsu-sw-svg");
+    svg.setAttribute("aria-hidden", "true");
+    for (const c of swatchCircles(key)) {
+      const el = doc.createElementNS(ns, "circle");
+      el.setAttribute("cx", "14");
+      el.setAttribute("cy", "9");
+      el.setAttribute("r", String(c.r));
+      el.setAttribute("fill", c.fill && c.fill !== "none" ? c.fill : "none");
+      if (c.stroke && c.stroke !== "none" && c.strokeWidth) {
+        el.setAttribute("stroke", c.stroke);
+        el.setAttribute("stroke-width", String(c.strokeWidth));
+      }
+      svg.appendChild(el);
     }
-    const path = doc.createElementNS(ns, "path");
-    path.setAttribute("d", d);
-    path.setAttribute("class", "tsu-spark-line");
-    svg.appendChild(path);
-    return h("div", { class: "tsu-spark-box" }, svg,
-      h("span", { class: "tsu-spark-cap" }, (useResidual ? "Detided residual, " : "Water level (tide included), ") +
-        fmtUtcClock(t0) + " to " + fmtUtcClock(t1) + ", " + lo.toFixed(2) + " to " + hi.toFixed(2) + " m" +
-        (originInside ? "; vertical line = earthquake origin" : "")));
+    return svg;
   }
-
-  function renderGauges() {
-    keepFocus(gaugesCard.body, () => {
-      const items = S.stations.map((s) => h("li", { class: "tsu-card tsu-card-" + s.statusKey },
-        h("div", { class: "tsu-card-head" },
-          h("strong", null, s.name), h("span", { class: "tsu-card-kind" }, s.kind + (s.state ? ", " + s.state : "") + ", station " + fmtText(s.id)),
-          statusTag(s.statusKey, s.statusWord),
-          s.lon !== null ? h("button", {
-            type: "button", class: "wave-btn tsu-btn-inline", "data-fk": "gauge-" + s.id,
-            "aria-label": "Show " + s.name + " on the map",
-            onclick: () => showStation(s, true)
-          }, "Show on map") : null),
-        h("dl", { class: "tsu-facts" },
-          fact("Latest level", s.levelText),
-          fact("Detided residual", s.residualText + " (" + s.detideText + ")"),
-          fact("Largest residual since origin", s.maxResidualText),
-          fact("Newest sample", s.recordTime),
-          fact("Age", s.age)),
-        s.caution ? h("p", { class: "tsu-card-caution" }, h("strong", null, "Caution: "), s.caution) : null,
-        s.suspectText || s.noiseText || s.detideNote ? h("p", { class: "tsu-card-detail" },
-          [s.suspectText, s.noiseText, s.detideNote].filter(Boolean).join("; ") + ".") : null,
-        s.error ? h("p", { class: "tsu-card-err" }, "Error reported by the source: " + s.error) : null,
-        sparkline(s.series)));
-      let body;
-      if (items.length) body = h("ul", { class: "tsu-cards" }, items);
-      else if (S.loadErrors.observations) body = h("p", { class: "tsu-empty" }, "Observations could not be loaded (" + S.loadErrors.observations + ").");
-      else body = h("p", { class: "tsu-empty" }, S.loading ? "Loading observations..." : "No gauge or buoy observations received.");
-      setKids(gaugesCard.body,
-        h("p", { class: "tsu-panel-note" }, "Measured water levels (instrument observations). The residual is the level with the predicted tide removed."),
-        body);
-    });
-  }
-
-  function renderSources() {
-    keepFocus(sourcesCard.body, () => {
-      const rows = sourcesView(S.data.state || null);
-      const items = rows.map((s) => h("li", { class: "tsu-card tsu-card-" + s.statusKey },
-        h("div", { class: "tsu-card-head" }, h("strong", null, s.label), statusTag(s.statusKey, s.statusWord)),
-        h("p", { class: "tsu-card-detail" }, s.detail),
-        h("dl", { class: "tsu-facts" },
-          fact("Newest record", s.recordTime),
-          fact("Age", s.age),
-          fact("Fetched", s.retrievedAt),
-          fact("Stale after", s.limit)),
-        s.sourceUrl ? h("p", { class: "tsu-card-url" }, link(s.sourceUrl, s.sourceUrl)) : null));
-      const errs = Object.keys(S.loadErrors).map((name) => h("li", null, layerWord(name) + ": " + S.loadErrors[name]));
-      const modelError = modelErrorText(S.data.state || null);
-      setKids(sourcesCard.body,
-        modelError ? h("p", { class: "tsu-card-err" }, h("strong", null, "Model: UNAVAILABLE. "), modelError) : null,
-        S.conn.lost && S.conn.everLoaded ? h("p", { class: "tsu-card-err" },
-          "Connection to the data service is lost. The statuses below are the last ones received and may be out of date.") : null,
-        items.length ? h("ul", { class: "tsu-cards" }, items)
-          : h("p", { class: "tsu-empty" }, S.loading ? "Loading source status..." : "No source status received."),
-        errs.length ? h("div", { class: "tsu-card-err" }, h("p", null, "Could not load from the data service:"), h("ul", { class: "tsu-plain" }, errs)) : null);
-    });
-  }
-
-  function renderFooter() {
-    keepFocus(elFooter, () => {
-      const state = S.data.state || null;
-      const labels = state && state.labels ? state.labels : {};
-      const val = validationView(state ? state.validation : null);
-      const meta = S.data.sites && S.data.sites.metadata ? S.data.sites.metadata : null;
-      const basemap = S.data.basemap || null;
-      const sep = () => h("span", { "aria-hidden": "true" }, "|");
-      setKids(elFooter,
-        h("div", { class: "footer-sources" },
-          link("https://www.tsunami.gov", "NOAA NTWC"), sep(),
-          link("https://www.weather.gov", "NOAA/NWS"), sep(),
-          link("https://earthquake.usgs.gov", "USGS Earthquakes"), sep(),
-          link("https://tidesandcurrents.noaa.gov", "NOAA CO-OPS"), sep(),
-          link("https://www.ndbc.noaa.gov", "NDBC"), sep(),
-          link("https://maplibre.org", "MapLibre")),
-        h("div", { class: "tsu-about" },
-          h("p", null, h("strong", null, "Arrival time (ETA): "), fmtText(labels.eta_definition, "definition not reported")),
-          h("p", null, h("strong", null, "Method: "), fmtText(meta ? meta.method : null, "not reported") + ". ", unofficial()),
-          labels.official_first ? h("p", null, String(labels.official_first)) : null,
-          val ? h("div", { class: "tsu-validation" },
-            h("p", null, h("strong", null, "Travel-time check against official forecast arrival times for this event:")),
-            h("ul", { class: "tsu-plain" }, val.lines.map((l) => h("li", null, l))),
-            val.sourceUrl ? h("p", null, "Official times: ", link(val.sourceUrl, val.sourceUrl)) : null) : null,
-          h("p", null, h("strong", null, "Sources: "), ATTRIBUTIONS.join("; ") + "."),
-          siteSources(S.views).length ? h("p", null, h("strong", null, "Tribal location layer (as named in the data): "), siteSources(S.views).join("; ") + ".") : null,
-          basemap && basemap.attribution ? h("p", null, "Basemap: " + String(basemap.attribution) + ".") : null,
-          h("p", { class: "tsu-footer-small" },
-            "ATNI-SHIELD tsunami module. Public (T0) data only. This page sends nothing to anyone: no analytics and no requests other than to its own data service. " +
-            "It does not issue, cancel or downgrade any alert. Official status: tsunami.gov.")));
-    });
-  }
-
-  // ---- legend and layer toggles ----------------------------------------------
 
   function renderLegend() {
-    const item = (cls, text) => h("div", { class: "legend-item" }, h("span", { class: "legend-swatch " + cls, "aria-hidden": "true" }), h("span", null, text));
-    const levels = [
-      item("tsu-sw-dot tsu-lvl-warning", "Warning"),
-      item("tsu-sw-dot tsu-lvl-advisory", "Advisory"),
-      item("tsu-sw-dot tsu-lvl-watch", "Watch"),
-      item("tsu-sw-dot tsu-lvl-information", "Information"),
-      item("tsu-sw-dot tsu-lvl-no_threat", "No threat"),
-      item("tsu-sw-dot tsu-lvl-under_evaluation", "Under evaluation"),
-      item("tsu-sw-dot tsu-lvl-not_reported", "Not reported"),
-      item("tsu-sw-ring", "Ring: model estimate higher than official (unofficial)")
-    ];
-    const wave = S.view === "wave" ? [
-      item("tsu-sw-source", "Epicentre and candidate rupture"),
-      item("tsu-sw-reached", "Travel time passed"),
-      item("tsu-sw-line tsu-sw-front", "Modelled wavefront"),
-      item("tsu-sw-line tsu-sw-now", "Wavefront now"),
-      item("tsu-sw-line tsu-sw-iso", "Every 15 min")
-    ] : [item("tsu-sw-source", "Epicentre")];
     keyBtn.setAttribute("aria-expanded", S.legendOpen ? "true" : "false");
     keyBtn.classList.toggle("active", S.legendOpen);
     elLegend.hidden = !S.legendOpen;
-    // Coastal alert marks are in the key only while such an alert is in force.
-    const cc = coastalCounts(S.coastalIndex);
-    const coastalKey = [
-      cc.warning ? item("tsu-sw-coastal tsu-sw-coastal-warning", "Inside an official coastal warning area (halo with a ring)") : null,
-      cc.total - cc.warning > 0 ? item("tsu-sw-coastal", "Inside an official coastal advisory, watch or statement area (halo)") : null
-    ];
-    setKids(elLegendItems, wave, levels, coastalKey,
-      item("tsu-sw-gauge", "Gauge or buoy"),
-      item("tsu-sw-area", "Tribal lands"),
-      S.layers.hazard ? item("tsu-sw-hazard", "Official hazard zone") : null,
-      S.me ? item("tsu-sw-me", "Your location") : null);
+
+    // What each mark means, with how many are on the map now. Redrawn only
+    // when a word or a count changes.
+    const rows = keyRows(markCounts(markFeatures(S.views, S.coastalIndex).features), {
+      gauges: S.stations.filter((s) => s.lon !== null && s.lat !== null).length,
+      unchecked: uncheckedRegions(S.data.state || null)
+    });
+    const extras = [
+      S.layers.areas ? ["tsu-sw-area", "Outline: Tribal lands"] : null,
+      S.layers.hazard ? ["tsu-sw-hazard", "Dashed outline: official hazard zone (" + HAZARD_ZONE_CAVEAT + ")"] : null,
+      S.me ? ["tsu-sw-me", "Blue dot: your location (kept in this browser)"] : null
+    ].filter(Boolean);
+    const sig = JSON.stringify([rows.map((r) => [r.key, r.text, r.countText]), extras]);
+    if (sig !== S.legendSig) {
+      S.legendSig = sig;
+      const nodes = [];
+      let group = null;
+      for (const r of rows) {
+        if (r.group !== group) { group = r.group; nodes.push(h("p", { class: "tsu-legend-group" }, group)); }
+        nodes.push(h("div", { class: "legend-item" }, keySwatch(r.key), h("span", { class: "tsu-legend-text" }, r.text),
+          r.countText ? h("span", { class: "tsu-legend-count" }, r.countText) : null));
+      }
+      if (extras.length) {
+        nodes.push(h("p", { class: "tsu-legend-group" }, "Also on the map"));
+        for (const [cls, text] of extras) {
+          nodes.push(h("div", { class: "legend-item" }, h("span", { class: "legend-swatch " + cls, "aria-hidden": "true" }), h("span", { class: "tsu-legend-text" }, text)));
+        }
+      }
+      setKids(elLegendItems, nodes);
+    }
 
     keepFocus(elLayers, () => {
       const hazard = S.data.hazard_zones;
@@ -2243,7 +1672,10 @@ export function mount(element, options) {
         box.checked = !!S.layers[key];
         box.addEventListener("change", () => {
           if (key === "wavefront") { setWaveLines(box.checked); return; }
-          S.layers[key] = box.checked; updateMapVisibility(); renderLegend(); renderSheet();
+          S.layers[key] = box.checked;
+          updateMapVisibility();
+          renderLegend();
+          renderSheet();
         });
         return h("div", { class: "tsu-toggle" }, box, h("label", { for: id }, text));
       };
@@ -2260,7 +1692,9 @@ export function mount(element, options) {
   // The scenario label of the hazard zones stays on the map while they are
   // shown, whether or not the key is open.
   function renderMapCaption() {
-    setKids(elMapCaption, h("span", null, "Wavefront, arrival times, model bands: ", unofficial()));
+    const missing = S.loading ? null : missingLayersText(S.loadErrors);
+    setKids(elMapCaption, h("span", null, "Wavefront, arrival times, model bands: ", unofficial()),
+      missing ? h("p", { class: "tsu-missing" }, missing) : null);
     const parts = [];
     if (S.layers.hazard) {
       const hazard = S.data.hazard_zones;
@@ -2280,19 +1714,50 @@ export function mount(element, options) {
     measure();
   }
 
-  // ---- map -------------------------------------------------------------------
+  // ---- map (decisions C, F and G) -----------------------------------------------------
 
-  const levelMatch = (values, fallback) => {
-    const expr = ["match", ["get", "lvl"]];
-    for (const k of Object.keys(values)) expr.push(k, values[k]);
-    expr.push(fallback);
-    return expr;
+  const C = MAP_COLOURS;
+  // MapLibre's cooperative-gesture hints, in plain ASCII (the vendored Mac text has a
+  // non-ASCII key glyph). Touch keeps cooperative gestures for the life of the map.
+  // The hint shows when a wheel scrolls the page instead of zooming. Moving the pointer
+  // on the map arms the wheel, except on a full-width touch layout (a narrow window),
+  // where only Ctrl or Cmd zooms; bindPointer swaps the words to say which.
+  const COOP_KEY = /Mac/.test(win.navigator.userAgent) ? "Cmd" : "Ctrl";
+  const COOP_ARM = "Use " + COOP_KEY + " + scroll to zoom the map, or move the pointer on the map first";
+  const COOP_KEY_ONLY = "Use " + COOP_KEY + " + scroll to zoom the map";
+  const COOP_WORDS = {
+    "CooperativeGesturesHandler.WindowsHelpText": COOP_ARM,
+    "CooperativeGesturesHandler.MacHelpText": COOP_ARM,
+    "CooperativeGesturesHandler.MobileHelpText": "Use two fingers to move the map"
   };
+  const MAP_LABEL = "Map of the North Pacific: the modelled wavefront, Tribal places, tide gauges and the epicentre. " +
+    "Arrow keys move the map under a cross in its middle; the place or gauge at the cross is read out and Enter opens it. " +
+    "Plus and minus zoom. The same places are in the arrival list.";
 
-  function strokeExpr() {
-    return ["case", ["<=", ["get", "eta_minutes"], S.t], C.white,
-      ["match", ["get", "lvl"], ["not_reported", "unknown"], C.inkFaint, C.base]];
-  }
+  // One element each, inside the map container (A1's recipes in web/tsunami.css): the
+  // hover read-out, the epicentre cue (a button in the .tsu-cues layer), the keyboard
+  // cross, the off-view pointer for a hovered list row (an inverted cue that takes no
+  // pointer), and the map's polite live region. Only the cue takes the pointer.
+  const elReadout = h("div", { class: "tsu-readout", "aria-hidden": "true", hidden: true });
+  const elEpiCue = h("button", { type: "button", class: "tsu-cue", hidden: true, "data-fk": "map-epicentre-cue" });
+  const elEdgePointer = h("div", { class: "tsu-cue tsu-cue-hot", "aria-hidden": "true", hidden: true, style: "pointer-events: none" });
+  const elCues = h("div", { class: "tsu-cues" }, elEpiCue, elEdgePointer);
+  const elCross = h("div", { class: "tsu-cross", "aria-hidden": "true", hidden: true });
+  const elMapSay = h("div", { class: "tsu-sr-only", role: "status", "aria-live": "polite" });
+  elMap.after(elCues, elReadout, elCross);
+  elMapContainer.append(elMapSay);
+  elEpiCue.addEventListener("click", showEpicentre);
+
+  const coarsePointer = () => !!(win.matchMedia && win.matchMedia("(pointer: coarse)").matches);
+  // The rail layout (64rem and up, or 40rem and up on a short screen; A1's container
+  // queries, in the page's rem) is a desktop map; under it the map is a full-bleed
+  // touch map.
+  const touchLayout = () => {
+    const rem = parseFloat(win.getComputedStyle(doc.documentElement).fontSize) || 16;
+    const w = root.clientWidth;
+    return !(w >= 64 * rem || (w >= 40 * rem && win.innerHeight < 560));
+  };
+  const placeAt = (el, x, y) => { el.style.left = Math.round(x) + "px"; el.style.top = Math.round(y) + "px"; };
 
   async function startMap() {
     let lib;
@@ -2308,14 +1773,10 @@ export function mount(element, options) {
     try {
       map = new lib.Map({
         container: elMap,
-        style: {
-          version: 8,
-          sources: {},
-          layers: [{ id: "ocean", type: "background", paint: { "background-color": C.ocean } }]
-        },
-        center: [-150, 50],
-        zoom: 2.2,
-        minZoom: 0.6,
+        style: { version: 8, sources: {}, layers: [{ id: "ocean", type: "background", paint: { "background-color": C.ocean } }] },
+        center: [-150, 52],
+        zoom: 2,
+        minZoom: 0,
         maxZoom: 13,
         renderWorldCopies: true,
         attributionControl: false,
@@ -2323,11 +1784,10 @@ export function mount(element, options) {
         pitchWithRotate: false,
         touchPitch: false,
         fadeDuration: 0,
-        // The page scrolls, so a plain wheel or one-finger drag must not be
-        // swallowed by the map: zoom is ctrl + wheel, the + and - buttons,
-        // double click or the keyboard; touch pan is two fingers. A tap
-        // still selects a place.
-        cooperativeGestures: true
+        // One finger scrolls the page and two move the map; a mouse that has moved over
+        // the map gets the wheel (bindPointer, variant W).
+        cooperativeGestures: true,
+        locale: COOP_WORDS
       });
     } catch (err) {
       mapMessage("The map could not start in this browser (WebGL is needed). The status, the list and the panels still work.");
@@ -2337,138 +1797,83 @@ export function mount(element, options) {
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     map.addControl(new lib.ScaleControl({ maxWidth: 100, unit: "metric" }), "bottom-right");
-    const canvas = map.getCanvas();
-    canvas.setAttribute("aria-label", "Map of the North Pacific: epicentre, modelled wavefront, Tribal locations and gauges. " +
-      "Arrow keys pan, plus and minus zoom. Touch or click a location to see its arrival time. The same locations are in the list.");
-    // A missing optional layer must not stop the page, but it is logged.
+    map.getCanvas().setAttribute("aria-label", MAP_LABEL);
     map.on("error", (e) => { win.console.warn("tsunami map:", e && e.error ? e.error.message : e); });
     map.on("load", () => {
       if (S.destroyed) return;
       addLayers();
       S.mapReady = true;
       elMapLoading.classList.add("hidden");
+      measureFree();
+      applyViewLimit();
+      syncPadding();
       updateMapData();
-      if (!S.fitted && !S.loading) fitRegion(false);
+      if (!S.fitted) openingView(false);
     });
+    bindPointer();
+    bindCross();
     map.on("click", onMapClick);
-    map.on("dblclick", () => { if (S.waterTimer) { win.clearTimeout(S.waterTimer); S.waterTimer = null; } });
-    // Once the reader has moved the map themselves, the page does not move
-    // it again unless they ask.
+    map.on("dblclick", () => { if (S.clickTimer) { win.clearTimeout(S.clickTimer); S.clickTimer = null; } });
+    // Once the reader has moved the map, the page never moves it again unless asked, and
+    // the tap message ("Nearest Tribal location to where you touched ...") goes: it no
+    // longer points at anything. The page's own moves (the tap frame, a nudge) carry no
+    // originalEvent, so they keep it.
     map.on("movestart", (e) => {
       if (!e || !e.originalEvent) return;
       S.moved = true;
       if (S.tapText) { S.tapText = null; renderFindMsg(); }
     });
-    map.on("mousemove", (e) => {
-      const hit = hitTest(e.point);
-      map.getCanvas().style.cursor = hit ? "pointer" : "";
-    });
+    map.on("moveend", () => { updateEpiCue(); syncResetState(); });
+    map.on("mousemove", onMapHover);
+    map.on("resize", onMapResize);
+    elMap.addEventListener("mouseleave", () => { if (!S.cross && S.hoverFrom === "pointer") setHover(null, null); }, { signal: abort.signal });
   }
 
-  // No map: the controls that only move the map go, and the hint stops
-  // pointing at dots that are not there.
-  function mapMessage(text) {
-    S.noMap = true;
-    dash.classList.add("tsu-no-map");
-    for (const b of [zoomInBtn, zoomOutBtn, centerBtn, keyBtn]) b.hidden = true;
-    if (S.legendOpen) setLegendOpen(false);
-    setPlaying(false);
-    elWavePanel.hidden = true;
-    renderSheet();
-    elMapLoading.classList.add("hidden");
-    elMapMsg.hidden = false;
-    elMapMsg.textContent = text;
-  }
+  // ---- layers ---------------------------------------------------------------------------
 
   function addLayers() {
     const map = S.map;
-    const src = (id) => map.addSource(id, { type: "geojson", data: EMPTY_FC });
-    ["land", "hazard", "areas", "iso", "quake", "gauges", "sites", "me"].forEach(src);
+    const src = (id, extra) => map.addSource(id, Object.assign({ type: "geojson", data: EMPTY_FC }, extra || {}));
+    ["land", "hazard", "areas", "iso", "quake", "me"].forEach((id) => src(id));
+    // Promoted ids: the hover feature-state and the selected filter survive every setData.
+    src("sites", { promoteId: "site_id" });
+    src("gauges", { promoteId: "station_id" });
 
+    // Land in its own grey with no outline: the coast is the fill edge, and the 180
+    // degree cut in the land layer no longer draws a line across Chukotka.
     map.addLayer({ id: "land-fill", type: "fill", source: "land", paint: { "fill-color": C.land, "fill-antialias": true } });
-    map.addLayer({ id: "land-line", type: "line", source: "land", paint: { "line-color": C.landLine, "line-width": 0.6, "line-opacity": 0.55 } });
-
-    map.addLayer({ id: "hazard-fill", type: "fill", source: "hazard", layout: { visibility: "none" }, paint: { "fill-color": C.hazard, "fill-opacity": 0.28 } });
+    // Official hazard zones (off until the reader turns them on): ink, dashed. Never a
+    // level colour; the scenario label stays on the map while they are shown.
+    map.addLayer({ id: "hazard-fill", type: "fill", source: "hazard", layout: { visibility: "none" }, paint: { "fill-color": C.hazard, "fill-opacity": 0.12 } });
     map.addLayer({ id: "hazard-line", type: "line", source: "hazard", layout: { visibility: "none" }, paint: { "line-color": C.hazard, "line-width": 1.2, "line-dasharray": [3, 2] } });
-
+    // Tribal lands from the coast band; below it they are specks beside the marks.
     const isArea = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false];
-    map.addLayer({ id: "areas-fill", type: "fill", source: "areas", filter: isArea, paint: { "fill-color": C.ink, "fill-opacity": 0.08 } });
-    map.addLayer({ id: "areas-line", type: "line", source: "areas", filter: isArea, paint: { "line-color": C.ink, "line-width": 0.9, "line-opacity": 0.6 } });
+    map.addLayer({ id: "areas-fill", type: "fill", source: "areas", minzoom: 6, filter: isArea, paint: { "fill-color": C.ink, "fill-opacity": 0.05 } });
+    map.addLayer({ id: "areas-line", type: "line", source: "areas", minzoom: 6, filter: isArea, paint: { "line-color": C.ink, "line-width": 0.75, "line-opacity": 0.45 } });
 
+    // Hour lines at basin zoom; every 15 minutes from the coast band.
+    const isHour = ["==", ["%", ["get", "minutes"], 60], 0];
+    const isoOpacity = (hour, quarter) => ["interpolate", ["linear"], ["zoom"], 4.4, ["case", isHour, hour, 0], 5.4, ["case", isHour, hour, quarter]];
     const none = ["==", ["get", "minutes"], -1];
-    map.addLayer({
-      id: "iso-context", type: "line", source: "iso", filter: ["==", ["get", "major"], true],
-      paint: {
-        "line-color": C.inkFaint,
-        "line-width": ["case", ["==", ["%", ["get", "minutes"], 60], 0], 1.1, 0.6],
-        "line-opacity": ["case", ["==", ["%", ["get", "minutes"], 60], 0], 0.6, 0.3]
-      }
-    });
-    map.addLayer({ id: "iso-passed", type: "line", source: "iso", filter: none, paint: { "line-color": C.wave, "line-width": 0.9, "line-opacity": 0.45 } });
+    map.addLayer({ id: "iso-context", type: "line", source: "iso", filter: ["==", ["get", "major"], true],
+      paint: { "line-color": C.inkFaint, "line-width": ["case", isHour, 1, 0.6], "line-opacity": isoOpacity(0.5, 0.28) } });
+    map.addLayer({ id: "iso-passed", type: "line", source: "iso", filter: none, paint: { "line-color": C.inkFaint, "line-width": 0.9, "line-opacity": isoOpacity(0.5, 0.28) } });
     map.addLayer({ id: "iso-now", type: "line", source: "iso", filter: none, paint: { "line-color": C.ink, "line-width": 1.8, "line-dasharray": [2, 2] } });
+    // Coastal alert rings sit under the front, so the wave stays the loudest line.
+    const coarse = coarsePointer();
+    for (const spec of markLayers({ C, coarse, part: "under" })) map.addLayer(spec);
     map.addLayer({ id: "iso-front-case", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.base, "line-width": 6, "line-opacity": 0.7 } });
     map.addLayer({ id: "iso-front", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.wave, "line-width": 3 } });
 
+    // Candidate rupture patches: ink and dashed, not magenta. The epicentre is its marker
+    // (updateEpicentreLabel), an ink cross.
     const patch = ["==", ["get", "kind"], "rupture_patch"];
-    const epi = ["==", ["get", "kind"], "epicenter"];
-    map.addLayer({ id: "rupture-fill", type: "fill", source: "quake", filter: patch, paint: { "fill-color": C.source, "fill-opacity": 0.22 } });
-    map.addLayer({ id: "rupture-line", type: "line", source: "quake", filter: patch, paint: { "line-color": C.source, "line-width": 1.6 } });
-    map.addLayer({ id: "epi-ring", type: "circle", source: "quake", filter: epi, paint: { "circle-radius": 11, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": C.source, "circle-stroke-width": 2 } });
-    map.addLayer({ id: "epi-dot", type: "circle", source: "quake", filter: epi, paint: { "circle-radius": 4.5, "circle-color": C.source, "circle-stroke-color": C.white, "circle-stroke-width": 1.5 } });
+    map.addLayer({ id: "rupture-fill", type: "fill", source: "quake", filter: patch, paint: { "fill-color": C.ink, "fill-opacity": 0.08 } });
+    map.addLayer({ id: "rupture-line", type: "line", source: "quake", filter: patch, paint: { "line-color": C.grain, "line-width": 1, "line-dasharray": [2, 2] } });
 
-    map.addLayer({
-      id: "gauges", type: "circle", source: "gauges",
-      paint: {
-        "circle-radius": 4.5, "circle-color": C.base, "circle-stroke-width": 2,
-        "circle-stroke-color": ["match", ["get", "status"], "ok", C.gauge, C.inkFaint]
-      }
-    });
+    // Gauges, places, hover and selection: circle layers only (lib/marks.js).
+    for (const spec of markLayers({ C, coarse, part: "over", selectedId: S.selectedId })) map.addLayer(spec);
 
-    const radius = levelMatch({ warning: 8, advisory: 7, watch: 6.5, information: 6, under_evaluation: 6 }, 5);
-    const zoomed = (extra) => ["interpolate", ["linear"], ["zoom"],
-      2, ["+", ["*", 0.62, radius], extra], 6, ["+", radius, extra], 10, ["+", ["*", 1.35, radius], extra]];
-    // Places inside an official coastal alert area: a sea-green halo under
-    // the dot. A warning also has a crisp ring, so the two kinds are not told
-    // apart by strength of colour alone. The words are in the list, the sheet
-    // and the key.
-    map.addLayer({
-      id: "sites-coastal", type: "circle", source: "sites", filter: ["!=", ["get", "coastal"], ""],
-      paint: {
-        "circle-radius": zoomed(5),
-        "circle-color": C.coastal,
-        "circle-opacity": ["match", ["get", "coastal"], "warning", 0.4, 0.28],
-        "circle-stroke-color": C.coastal,
-        "circle-stroke-width": ["match", ["get", "coastal"], "warning", 1.5, 0]
-      }
-    });
-    map.addLayer({
-      id: "sites-ring", type: "circle", source: "sites", filter: ["!=", ["get", "ring"], ""],
-      paint: {
-        "circle-radius": zoomed(3), "circle-color": "rgba(0,0,0,0)",
-        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 2, 1.2, 6, 2],
-        "circle-stroke-color": ["match", ["get", "ring"], "warning", C.level.warning, "advisory", C.level.advisory, "information", C.level.information, C.inkFaint]
-      }
-    });
-    map.addLayer({
-      id: "sites", type: "circle", source: "sites",
-      layout: { "circle-sort-key": levelMatch({ warning: 6, advisory: 5, watch: 4, information: 3, under_evaluation: 2, no_threat: 1 }, 0) },
-      paint: {
-        "circle-radius": zoomed(0),
-        "circle-color": levelMatch(C.level, C.level.unknown),
-        "circle-stroke-width": 1.5,
-        "circle-stroke-color": strokeExpr()
-      }
-    });
-    // The selected place: a white ring over a dark casing. White, not a hue:
-    // sea green belongs to coastal alerts and the level colours to levels.
-    map.addLayer({
-      id: "site-selected-case", type: "circle", source: "sites", filter: ["==", ["get", "site_id"], ""],
-      paint: { "circle-radius": zoomed(7), "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 6, "circle-stroke-color": C.base, "circle-stroke-opacity": 0.85 }
-    });
-    map.addLayer({
-      id: "site-selected", type: "circle", source: "sites", filter: ["==", ["get", "site_id"], ""],
-      paint: { "circle-radius": zoomed(7), "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 3, "circle-stroke-color": C.white }
-    });
     // The reader's own position, drawn only after they ask for it.
     map.addLayer({ id: "me-halo", type: "circle", source: "me", paint: { "circle-radius": 13, "circle-color": "rgba(255,255,255,0.18)", "circle-stroke-color": C.white, "circle-stroke-width": 1.5 } });
     map.addLayer({ id: "me-dot", type: "circle", source: "me", paint: { "circle-radius": 5.5, "circle-color": "#3B82F6", "circle-stroke-color": C.white, "circle-stroke-width": 2 } });
@@ -2478,46 +1883,68 @@ export function mount(element, options) {
     if (!S.mapReady) return;
     const map = S.map;
     const d = S.data;
-    const set = (id, fc) => { const s = map.getSource(id); if (s) s.setData(fc && Array.isArray(fc.features) ? fc : EMPTY_FC); };
-    let refit = false;
-    set("land", d.land);
-    // The land layer is clipped to the basin. Keep the view inside that box
-    // so its straight cut edges are never on screen.
-    if (d.land && S.landBoxFor !== d.land) {
-      S.landBoxFor = d.land;
-      const clip = landClipBox(d.land);
-      try { map.setMaxBounds(clip && isNarrow() ? [[clip[0][0], 0], [clip[1][0], 84]] : clip); } catch (err) { win.console.warn("tsunami map: could not set the view limits", err); }
-      if (S.fitted && !S.moved && !S.selectedId) refit = true;
+    // A source is sent to MapLibre again only when what it is built from changed (by
+    // identity): land, hazard zones and Tribal lands are large and arrive once; the place
+    // and gauge marks are rebuilt only when the views, the coastal index or the stations
+    // are new objects (a refresh makes new ones; a call for anything else does not).
+    const set = (id, keys, build) => {
+      const prev = S.setFor[id];
+      if (prev && prev.length === keys.length && prev.every((k, i) => k === keys[i])) return;
+      S.setFor[id] = keys;
+      const fc = build();
+      const s = map.getSource(id);
+      if (s) s.setData(fc && Array.isArray(fc.features) ? fc : EMPTY_FC);
+    };
+    set("land", [d.land], () => d.land);
+    set("hazard", [d.hazard_zones], () => d.hazard_zones);
+    set("areas", [d.site_areas], () => d.site_areas);
+    set("iso", [d.isochrones], () => d.isochrones);
+    set("quake", [d.source], () => d.source);
+    set("sites", [S.views, S.coastalIndex], () => markFeatures(S.views, S.coastalIndex));
+    set("gauges", [S.stations], () => gaugeFeatures(S.stations));
+    S.propsById = new Map(((d.sites && d.sites.features) || []).map((f) => [f && f.properties ? f.properties.site_id : null, (f && f.properties) || {}]));
+    S.stationById = new Map(S.stations.map((s) => [String(s.id), s]));
+    S.qualifiers = nameQualifiers(S.views);
+    // The modelled area (every isochrone vertex) for the view limit, once per payload.
+    if (S.domainFor !== (d.isochrones || null)) {
+      S.domainFor = d.isochrones || null;
+      S.domain = (d.isochrones && bounds360(collectionPoints(d.isochrones))) || FALLBACK_DOMAIN;
+      applyViewLimit();
     }
-    set("hazard", d.hazard_zones);
-    set("areas", d.site_areas);
-    set("iso", d.isochrones);
-    set("quake", d.source);
-    set("sites", sitesGeoJson(S.views, S.coastalIndex));
-    set("gauges", {
-      type: "FeatureCollection",
-      features: S.stations.filter((s) => s.lon !== null && s.lat !== null).map((s) => ({
-        type: "Feature", properties: { station_id: String(s.id), status: s.statusKey },
-        geometry: { type: "Point", coordinates: [s.lon, s.lat] }
-      }))
-    });
     updateMe();
     updateBathymetry();
     updateEpicentreLabel();
     updateMapVisibility();
     updateMapTime();
-    updateMapSelection(false);
-    if (!S.fitted && S.views.length) { S.fitted = true; fitRegion(false); }
-    else if (refit) fitRegion(false);
+    updateMapSelection(null);
+    // The opening view once, with the first places, unless the reader has already moved
+    // the map. A refresh never moves it.
+    if (!S.fitted && S.views.length) {
+      S.fitted = true;
+      if (!S.moved && (!S.applied || frameState(camNow(), S.applied))) openingView(false);
+    }
+    // A refresh changes words in place: a read-out on screen follows the new data, and
+    // is not announced again (the subject did not change).
+    refreshReadout();
+    updateEpiCue();
   }
 
-  // Optional shaded-depth images listed by the basemap payload. With preloaded
-  // data only inline (data:) images are used, so there is still no request.
+  // The shaded depth, dimmed (lib/marks.js SHELF_PAINT) so every mark reaches 3:1.
+  // True when a path resolves to the host this page came from.
+  function ownHost(url) {
+    try {
+      return new URL(url, doc.baseURI).origin === new URL(doc.baseURI).origin;
+    } catch (err) {
+      return false;
+    }
+  }
+
   function updateBathymetry() {
     const map = S.map;
     const list = S.data.basemap && Array.isArray(S.data.basemap.bathymetry) ? S.data.basemap.bathymetry : [];
     const wanted = list.filter((b) => b && typeof b.url === "string" && Array.isArray(b.coordinates) && b.coordinates.length === 4)
-      .filter((b) => !opts.data || /^data:/i.test(b.url));
+      .filter((b) => !opts.data || /^data:/i.test(b.url))
+      .filter((b) => /^data:/i.test(b.url) || ownHost(relativeToBase(opts.apiBase, b.url)));
     const key = JSON.stringify(wanted.map((b) => [b.url.slice(0, 200), b.coordinates]));
     if (key === S.bathyKey) return;
     S.bathyKey = key;
@@ -2529,19 +1956,29 @@ export function mount(element, options) {
     wanted.forEach((b, i) => {
       const id = "bathy-" + i;
       map.addSource(id, { type: "image", url: new URL(relativeToBase(opts.apiBase, b.url), doc.baseURI).href, coordinates: b.coordinates });
-      map.addLayer({ id, type: "raster", source: id, paint: { "raster-opacity": 0.85, "raster-fade-duration": 0 } }, "land-fill");
+      map.addLayer({ id, type: "raster", source: id, paint: Object.assign({}, SHELF_PAINT) }, "land-fill");
       S.bathyIds.push(id);
     });
   }
 
+  // The epicentre: an ink cross (A-calm s4, A1's .tsu-epi) and, from 48rem, its label
+  // (.tsu-epi-label). Two markers, pointer-events none: the pick finds the epicentre by
+  // its position. A refresh with the same event changes nothing.
   function updateEpicentreLabel() {
     const ev = eventView(S.data.state || null);
+    const key = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat, ev.magnitudeText, ev.originText].join("|") : "";
+    if (key === S.epiKey) return;
+    S.epiKey = key;
     if (S.epiMarker) { S.epiMarker.remove(); S.epiMarker = null; }
-    if (!ev || ev.lon === null || ev.lat === null) return;
-    const el = h("div", { class: "tsu-epi-label" }, ev.magnitudeText + " | origin " + ev.originText);
-    S.epiMarker = new S.lib.Marker({ element: el, anchor: "left", offset: [16, 0] }).setLngLat([ev.lon, ev.lat]).addTo(S.map);
-    el.removeAttribute("tabindex");
-    el.setAttribute("aria-hidden", "true");
+    if (S.epiLabelMarker) { S.epiLabelMarker.remove(); S.epiLabelMarker = null; }
+    if (!key) return;
+    const cross = h("div", { class: "tsu-epi", "aria-hidden": "true" });
+    // "M 7.4 (mww), origin 03:07 UTC", or "origin not reported" (lib/marks.js epicentreLabel).
+    const label = h("div", { class: "tsu-epi-label", "aria-hidden": "true" }, epicentreLabel(ev));
+    S.epiMarker = new S.lib.Marker({ element: cross, anchor: "center" }).setLngLat([ev.lon, ev.lat]).addTo(S.map);
+    S.epiLabelMarker = new S.lib.Marker({ element: label, anchor: "left", offset: [14, 0] }).setLngLat([ev.lon, ev.lat]).addTo(S.map);
+    cross.removeAttribute("tabindex");
+    label.removeAttribute("tabindex");
   }
 
   function updateMapVisibility() {
@@ -2549,9 +1986,639 @@ export function mount(element, options) {
     const map = S.map;
     const vis = (ids, on) => ids.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "visible" : "none"); });
     vis(["areas-fill", "areas-line"], S.layers.areas);
-    vis(["gauges"], S.layers.gauges);
+    vis(["mk-gauge", "mk-gauge-dot", "mk-gauge-hover"], S.layers.gauges);
     vis(["iso-context", "iso-passed", "iso-now", "iso-front-case", "iso-front", "rupture-fill", "rupture-line"], S.layers.wavefront);
     vis(["hazard-fill", "hazard-line"], S.layers.hazard);
+  }
+
+  // ---- the free area, the view limit and the camera --------------------------------------
+
+  // What part of the map a reader can see, from the measured rectangles of the chrome on
+  // it (mapOverlays()). A container whose children are separate islands (the phone's
+  // edge column) carries data-tsu-overlay="children" and is measured child by child.
+  function measureFree() {
+    const mr = elMap.getBoundingClientRect();
+    const size = { w: mr.width, h: mr.height };
+    const rects = [];
+    for (const el of mapOverlays()) {
+      if (!el || el.hidden || !el.isConnected) continue;
+      const parts = el.getAttribute("data-tsu-overlay") === "children" ? Array.from(el.children) : [el];
+      for (const p of parts) {
+        if (p.hidden) continue;
+        const r = p.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        rects.push({ x: r.left - mr.left, y: r.top - mr.top, w: r.width, h: r.height });
+      }
+    }
+    S.free = freeArea(size, rects);
+    return { size, free: S.free };
+  }
+
+  // The map's padding is the free area, so flyTo, easeTo and getCenter work in the part
+  // a reader can see. It changes without moving the view and never during a move.
+  function syncPadding() {
+    if (!S.mapReady || !S.free) return;
+    const map = S.map;
+    const ins = S.free.safe;
+    const cur = map.getPadding();
+    if (["top", "bottom", "left", "right"].every((k) => Math.abs((cur[k] || 0) - ins[k]) < 0.5)) return;
+    if (map.isMoving()) {
+      if (!S.padPending) { S.padPending = true; map.once("moveend", () => { S.padPending = false; measureFree(); syncPadding(); }); }
+      return;
+    }
+    const w = elMap.clientWidth;
+    const hgt = elMap.clientHeight;
+    const c = map.unproject([ins.left + (w - ins.left - ins.right) / 2, ins.top + (hgt - ins.top - ins.bottom) / 2]);
+    map.jumpTo({ center: c, padding: ins });
+  }
+
+  // The view limit (replaces setMaxBounds, which forced the phone's opening zoom): the
+  // centre of the free area stays in the modelled area, and the zoom floor lets the
+  // reader see the whole ocean and a little more. `cap` keeps the floor at or below a
+  // view the page is about to show.
+  function applyViewLimit(cap) {
+    if (!S.mapReady) return;
+    const map = S.map;
+    const M = S.free ? { size: { w: elMap.clientWidth, h: elMap.clientHeight }, free: S.free } : measureFree();
+    let floor = zoomFloor(S.domain, M.size, M.free.insets);
+    if (typeof cap === "number") floor = Math.min(floor, cap);
+    if (S.applied) floor = Math.min(floor, S.applied.zoom);
+    if (Math.abs(map.getMinZoom() - floor) > 0.01) map.setMinZoom(floor);
+    if (!S.constrained) {
+      S.constrained = true;
+      // This replaces MapLibre's own constraint, so it clamps the zoom as well.
+      map.setTransformConstrain((center, zoom) => {
+        const c = clampCentre([center.lng, center.lat], S.domain);
+        return { center: new S.lib.LngLat(c[0], c[1]), zoom: Math.min(Math.max(zoom, map.getMinZoom()), map.getMaxZoom()) };
+      });
+    }
+  }
+
+  // The camera { center, zoom } (map-box centre) shown now.
+  function camNow() {
+    const c = S.map.unproject([elMap.clientWidth / 2, elMap.clientHeight / 2]);
+    return { center: [c.lng, c.lat], zoom: S.map.getZoom() };
+  }
+
+  // Move to a camera computed by lib/mapview.js, with the free area as the padding.
+  function moveCamera(cam, M, animate, duration) {
+    const go = cameraWithPadding(cam, M.size, M.free.safe);
+    const o = { center: go.center, zoom: go.zoom, padding: go.padding };
+    if (animate && !reducedMotion) S.map.easeTo(Object.assign(o, { duration: duration || 600 }));
+    else S.map.jumpTo(o);
+  }
+
+  // The opening view (decision G): every place of the current filter in the free area;
+  // the epicentre joins when that costs at most 0.5 zoom, else an edge cue names it.
+  // At the first data, from Reset and from a region choice; never from a refresh.
+  // Replaces fitRegion, regionBox, fitPadding and clearArea.
+  function openingView(animate) {
+    if (!S.mapReady) return;
+    const M = measureFree();
+    const ev = eventView(S.data.state || null);
+    const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
+    const places = filterSites(S.views, { region: S.region, text: "", area: S.area });
+    const res = placesFrame(places, epi, M.size, M.free, { domain: S.domain });
+    if (!res.camera) return;
+    S.applied = { center: res.camera.center, zoom: res.camera.zoom };
+    applyViewLimit(res.camera.zoom);
+    moveCamera(res.camera, M, animate);
+    if (!animate || reducedMotion) { updateEpiCue(); syncResetState(); }
+  }
+
+  // Frame some points in the free area (My location, a gauge from its section).
+  function frameLngLats(points, maxZoom, animate) {
+    if (!S.mapReady) return;
+    const M = measureFree();
+    const cam = frameCamera(points, M.size, M.free, { maxZoom, padPx: 40 });
+    if (cam) moveCamera(cam, M, animate, 800);
+  }
+
+  // Bring one point to the middle of the free area (list and search choices).
+  function flyToPoint(lngLat, zoom) {
+    if (!S.mapReady) return;
+    const M = measureFree();
+    const o = { center: [wrapNear(lngLat[0], S.map.getCenter().lng), lngLat[1]], zoom, padding: M.free.safe };
+    if (reducedMotion) S.map.jumpTo(o);
+    else S.map.flyTo(Object.assign(o, { duration: 900, essential: false }));
+  }
+
+  // Reset's state: "opening" while the opening view is on screen, else "moved".
+  function syncResetState() {
+    if (!S.mapReady) return;
+    centerBtn.setAttribute("data-state", frameState(camNow(), S.applied) ? "opening" : "moved");
+  }
+
+  // A window resize, a rotation or a panel that changed size: re-measure, keep the view
+  // (MapLibre keeps the centre), re-sync the padding and the view limit. No refit.
+  function onMapResize() {
+    if (!S.mapReady) return;
+    measureFree();
+    applyViewLimit();
+    syncPadding();
+    updateEpiCue();
+    // The read-out's sizes follow the text size and the free area: measured again.
+    S.roFull = null;
+    S.roCompact = null;
+    placeReadout();
+    if (S.cross) crossUpdate();
+  }
+
+  // `how`: "fly" (list or search: the place to the middle of the free area, zoom 6.5 or
+  // closer), "reveal" (a click or tap: after the sheet opens, the smallest pan that brings
+  // it out from under the chrome, or the tap frame after a basin-zoom touch), null
+  // (filters only). Never on a refresh. Replaces moveTo and reveal.
+  function updateMapSelection(how) {
+    if (!S.mapReady) return;
+    const map = S.map;
+    for (const id of SELECTED_LAYERS) if (map.getLayer(id)) map.setFilter(id, selectedFilter(S.selectedId));
+    const v = S.selectedId ? S.viewById.get(S.selectedId) : null;
+    const tapFrame = S.tapFrame;
+    S.tapFrame = null;
+    if (!v || v.lon === null || !how) return;
+    if (how === "fly") { flyToPoint([v.lon, v.lat], Math.max(map.getZoom(), 6.5)); return; }
+    if (S.revealTimer) win.clearTimeout(S.revealTimer);
+    S.revealTimer = win.setTimeout(() => {
+      S.revealTimer = null;
+      if (S.destroyed || !S.mapReady || S.selectedId !== v.id) return;
+      const M = measureFree();
+      syncPadding();
+      if (tapFrame) {
+        const cam = frameCamera(tapFrame.points, M.size, M.free, { maxZoom: tapFrame.maxZoom, minZoom: tapFrame.minZoom, padPx: 32 });
+        if (cam) { moveCamera(cam, M, true, 500); return; }
+      }
+      const p = map.project([wrapNear(v.lon, map.getCenter().lng), v.lat]);
+      const off = nudge(p, M.free.safeRect, 48);
+      if (off[0] || off[1]) map.panBy(off, { duration: reducedMotion ? 0 : 300 });
+    }, reducedMotion ? 0 : 260);
+  }
+
+  // ---- the epicentre cue -------------------------------------------------------------------
+
+  // When the epicentre is outside the free area at basin zoom, a button on that edge
+  // names it; one press frames it with the places in view.
+  function updateEpiCue() {
+    if (!S.mapReady) return;
+    const ev = eventView(S.data.state || null);
+    const free = S.free || measureFree().free;
+    const size = { w: elMap.clientWidth, h: elMap.clientHeight };
+    // No cue while the cross itself is on the map (the words would be false),
+    // nor while Details or the key is open over the map.
+    const epiAt = ev && ev.lon !== null && ev.lat !== null ? project(camNow(), size, [ev.lon, ev.lat]) : null;
+    const epiOnMap = !!epiAt && epiAt.x >= 0 && epiAt.y >= 0 && epiAt.x <= size.w && epiAt.y <= size.h;
+    const cue = epiAt && !epiOnMap && !status.isOpen() && !S.legendOpen && S.map.getZoom() < MARK_ZOOM.gauges
+      ? edgeCue([ev.lon, ev.lat], camNow(), size, free.safeRect) : null;
+    // While the cue names the epicentre, its own label (at the edge) steps aside.
+    if (S.epiLabelMarker) S.epiLabelMarker.getElement().style.visibility = cue ? "hidden" : "";
+    if (!cue) {
+      if (!elEpiCue.hidden && doc.activeElement === elEpiCue) S.map.getCanvas().focus({ preventScroll: true });
+      elEpiCue.hidden = true;
+      return;
+    }
+    // The button's name is its own visible words plus what a press does (WCAG 2.5.3:
+    // the visible label is in the name), so there is no aria-label to drift from them.
+    const words = ev.magnitudeText + ", off the map to the " + cue.direction;
+    if (S.epiCueKey !== words + "|" + cue.side) {
+      S.epiCueKey = words + "|" + cue.side;
+      const arrow = svgIcon(ICON.chevron);
+      arrow.style.transform = "rotate(" + ({ left: 90, right: -90, top: 180, bottom: 0 }[cue.side] || 0) + "deg)";
+      setKids(elEpiCue, arrow, h("span", null, h("b", null, "Epicentre"), " ", h("span", null, words),
+        h("span", { class: "tsu-sr-only" }, ". Show it with the places in view.")));
+    }
+    elEpiCue.hidden = false;
+    const cam = camNow();
+    const marks = [];
+    for (const v of S.views) {
+      if (v.lon === null) continue;
+      const p = project(cam, size, [v.lon, v.lat]);
+      if (p.x >= 0 && p.y >= 0 && p.x <= size.w && p.y <= size.h) marks.push(p);
+    }
+    const at = layoutCues([{ at: cue.at, side: cue.side, w: elEpiCue.offsetWidth, h: elEpiCue.offsetHeight }], free.safeRect, marks)[0];
+    placeAt(elEpiCue, at.x, at.y);
+  }
+
+  function showEpicentre() {
+    if (!S.mapReady) return;
+    const ev = eventView(S.data.state || null);
+    if (!ev || ev.lon === null || ev.lat === null) return;
+    const M = measureFree();
+    const cam = camNow();
+    const inView = filterSites(S.views, { region: S.region, text: "", area: S.area })
+      .filter((v) => v.lon !== null && visibleAt(project(cam, M.size, [v.lon, v.lat]), M.free, 0))
+      .map((v) => [v.lon, v.lat]);
+    const target = epicentreFrame(inView, [ev.lon, ev.lat], M.size, M.free);
+    if (target) moveCamera(target, M, true);
+    sayMap("Showing the epicentre with the places that were in view.");
+  }
+
+  // ---- pointer, wheel, hover ---------------------------------------------------------------
+
+  // Variant W (08-maplibre-facts s1, decision F): cooperative gestures stay on, so a finger
+  // always scrolls the page. A mouse that has really moved over the map gets its wheel:
+  // a capture-phase listener on the map's outer container switches the handler off for
+  // that one event. A page scroll disarms it, so a scroll that slides the map under a
+  // still pointer keeps scrolling the page.
+  function bindPointer() {
+    const map = S.map;
+    const outer = map.getContainer();
+    const coop = map.cooperativeGestures;
+    const opt = { passive: true, signal: abort.signal };
+    outer.addEventListener("pointermove", (ev) => {
+      if (ev.pointerType === "mouse" && (ev.movementX || ev.movementY)) S.wheelArmed = true;
+      setPointer(ev.pointerType);
+    }, opt);
+    outer.addEventListener("pointerdown", (ev) => setPointer(ev.pointerType), Object.assign({ capture: true }, opt));
+    outer.addEventListener("wheel", (ev) => {
+      const r = outer.getBoundingClientRect();
+      const st = { armed: S.wheelArmed, touchLayout: touchLayout(), mapFullWidth: r.width >= win.innerWidth - 2, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey };
+      const policy = wheelPolicy(st);
+      if (policy !== "zoom") {
+        // MapLibre is about to flash its hint: say what would let this wheel zoom. Arming
+        // only helps when the map is not a full-width touch layout (wheelPolicy).
+        const hint = outer.querySelector(".maplibregl-desktop-message");
+        const words = wheelPolicy(Object.assign({}, st, { armed: true })) === "zoom" ? COOP_ARM : COOP_KEY_ONLY;
+        if (hint && hint.textContent !== words) hint.textContent = words;
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey || !coop.isEnabled()) return;
+      coop.disable();
+      win.setTimeout(() => { if (!S.destroyed && S.map) coop.enable(); }, 0);
+    }, Object.assign({ capture: true }, opt));
+    win.addEventListener("scroll", () => { S.wheelArmed = false; }, opt);
+  }
+
+  function setPointer(type) {
+    const p = type === "mouse" ? "mouse" : type === "pen" ? "pen" : type === "touch" ? "touch" : S.pointer;
+    if (p === S.pointer) return;
+    S.pointer = p;
+    if (p !== "mouse" && S.hoverFrom === "pointer") setHover(null, null);
+  }
+
+  // The marks within `reach` px of a point, projected on the world copy nearest the
+  // camera: a small box query on the mark layers, then exact positions from the data.
+  function candidatesAt(point, reach) {
+    const map = S.map;
+    const lng0 = map.getCenter().lng;
+    const out = [];
+    const push = (kind, id, lon, lat) => {
+      if (typeof lon !== "number" || typeof lat !== "number") return;
+      const p = map.project([wrapNear(lon, lng0), lat]);
+      out.push({ kind, id, x: p.x, y: p.y, lngLat: [lon, lat] });
+    };
+    const layers = PICK_LAYERS.place.concat(S.layers.gauges ? PICK_LAYERS.gauge : []).filter((id) => map.getLayer(id));
+    const box = [[point.x - reach, point.y - reach], [point.x + reach, point.y + reach]];
+    const seen = new Set();
+    for (const f of map.queryRenderedFeatures(box, { layers })) {
+      const gauge = PICK_LAYERS.gauge.includes(f.layer.id);
+      const id = String(gauge ? f.properties.station_id : f.properties.site_id);
+      if (seen.has((gauge ? "g:" : "p:") + id)) continue;
+      seen.add((gauge ? "g:" : "p:") + id);
+      if (gauge) { const s = S.stationById.get(id); if (s) push("gauge", id, s.lon, s.lat); }
+      else { const v = S.viewById.get(id); if (v) push("place", id, v.lon, v.lat); }
+    }
+    const ev = eventView(S.data.state || null);
+    if (ev) push("epicentre", "epicentre", ev.lon, ev.lat);
+    return out;
+  }
+
+  function pickAt(point, pointer) {
+    return pickMark(candidatesAt(point, PICK_REACH[pointer] || PICK_REACH.mouse), point, { pointer, zoom: S.map.getZoom() });
+  }
+
+  // A rupture patch or an official hazard zone under the point (their popups).
+  function fillAt(point) {
+    const map = S.map;
+    const layers = ["rupture-fill", "hazard-fill"].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
+    if (!layers.length) return null;
+    const f = map.queryRenderedFeatures([[point.x - 2, point.y - 2], [point.x + 2, point.y + 2]], { layers })[0];
+    return f ? { kind: f.layer.id === "rupture-fill" ? "rupture" : "hazard", props: f.properties || {} } : null;
+  }
+
+  // One mousemove listener: the mark under a mouse lights (feature-state) and the read-out
+  // shows beside it. Touch has no hover. After a click the read-out steps aside until the
+  // pointer finds another mark.
+  function onMapHover(e) {
+    if (S.pointer !== "mouse" || S.cross || !S.mapReady) return;
+    const pick = pickAt(e.point, "mouse");
+    const canvas = S.map.getCanvas();
+    const cursor = pick || fillAt(e.point) ? "pointer" : "";
+    if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+    if (S.readoutMuted) {
+      if ((pick ? pick.kind + ":" + pick.id : null) === S.readoutMuted) return;
+      S.readoutMuted = null;
+    }
+    setHover(pick, "pointer");
+  }
+
+  // `from`: "pointer" (a mouse), "cross" (the keyboard cross), "row" (a list row), null.
+  // The live region speaks only for the keyboard cross, and only when the cross comes to
+  // a new subject (or leaves one for open water): never for a refresh or a tick.
+  const NOTHING_AT_CROSS = "Nothing at the cross.";
+  function setHover(pick, from) {
+    if (!S.mapReady) return;
+    const map = S.map;
+    const key = pick ? pick.kind + ":" + pick.id : null;
+    const prevFrom = S.hoverFrom;
+    const subjectChanged = key !== S.hoverKey;
+    if (subjectChanged || (pick && from !== prevFrom)) {
+      if (S.hoverState) map.setFeatureState({ source: S.hoverState.source, id: S.hoverState.id }, { hover: false });
+      S.hoverState = pick && pick.kind !== "epicentre" ? { source: pick.kind === "gauge" ? "gauges" : "sites", id: pick.id } : null;
+      if (S.hoverState) map.setFeatureState({ source: S.hoverState.source, id: S.hoverState.id }, { hover: true });
+      const rowChanged = from !== "row" && (S.hover && S.hover.kind === "place" ? S.hover.id : null) !== (pick && pick.kind === "place" ? pick.id : null);
+      S.hoverKey = key;
+      S.hover = pick;
+      S.hoverFrom = pick ? from : null;
+      if (rowChanged) markRowHover(pick && pick.kind === "place" ? pick.id : null);
+      if (from !== "row") elEdgePointer.hidden = true;
+      const crossCame = from === "cross" && (subjectChanged || prevFrom !== "cross");
+      fillReadout(crossCame);
+      // The cross left its subject: whatever was about to be said of it is dropped, and
+      // the reader hears that Enter now opens nothing.
+      if (from === "cross" && !pick && subjectChanged) sayMap(NOTHING_AT_CROSS, 450);
+      else if (prevFrom === "cross" && from !== "cross") hushMap();
+    }
+    placeReadout();
+  }
+
+  // The read-out's words (lib/marks.js readoutView), rebuilt only when they change.
+  // `announce`: the keyboard cross has just come to this subject, so its words are said
+  // once in the polite live region after the map rests (450 ms).
+  function fillReadout(announce) {
+    const pick = S.hover;
+    let ro = null;
+    if (pick) {
+      const ctx = {
+        check: clockCheck(S.clock), dayRefMs: S.clock.referenceMs, clockMode: S.clockMode, originMs: parseTime(originTime()),
+        pointer: S.hoverFrom === "cross" ? "keyboard" : "mouse",
+        alsoHere: (pick.alsoHere || []).filter((m) => m.px <= 10).map((m) => ({ kind: m.kind, name: markName(m) }))
+      };
+      if (pick.kind === "place" && S.viewById.has(pick.id)) {
+        ro = readoutView({ kind: "place", view: S.viewById.get(pick.id), props: S.propsById.get(pick.id) || {} },
+          Object.assign(ctx, { coastalEntry: S.coastalIndex.get(pick.id) || null, qualifier: S.qualifiers.get(pick.id) || null }));
+      } else if (pick.kind === "gauge" && S.stationById.has(String(pick.id))) {
+        ro = readoutView({ kind: "gauge", station: S.stationById.get(String(pick.id)) }, ctx);
+      } else if (pick.kind === "epicentre") {
+        ro = readoutView({ kind: "epicentre", event: eventView(S.data.state || null) }, ctx);
+      }
+    }
+    if (!ro) { S.roOn = false; elReadout.hidden = true; S.readoutText = ""; return; }
+    if (ro.ariaText !== S.readoutText) {
+      S.readoutText = ro.ariaText;
+      // A line with no mark of its own keeps the swatch's room (the texts align) but has
+      // no data-sw, so nothing is drawn there, in forced colours either.
+      setKids(elReadout,
+        h("div", { class: "tsu-ro-name" }, ro.title, ro.sub ? h("small", null, ro.sub) : null),
+        ro.lines.map((l) => h("div", { class: "tsu-ro-line tsu-ro-" + l.kind + (l.tone ? " tsu-ro-" + l.tone : "") },
+          h("span", { class: "tsu-ro-sw", "data-sw": l.swatch || null }),
+          h("span", null, l.lead ? h("span", { class: "tsu-ro-lead" }, l.lead) : null, h("span", { class: "tsu-ro-text" }, l.text)))),
+        ro.label ? h("div", { class: "tsu-ro-label" }, ro.label) : null,
+        h("div", { class: "tsu-ro-act" }, ro.action));
+      S.roFull = null;
+      S.roCompact = null;
+    }
+    S.roOn = true;
+    if (announce && S.hoverFrom === "cross") sayMap(ro.ariaText, 450);
+  }
+
+  // The read-out's size, full or compact (.tsu-ro-compact: no leads, no action line, the
+  // label under the name), measured once after its words, the text size or the free area
+  // change (S.roFull and S.roCompact are cleared then), never on a plain move. The compact
+  // size is measured only when the full one does not fit.
+  function readoutSize(compact) {
+    const key = compact ? "roCompact" : "roFull";
+    if (!S[key]) {
+      const el = elReadout;
+      const was = el.hidden;
+      const had = el.classList.contains("tsu-ro-compact");
+      el.hidden = false;
+      el.style.maxWidth = "";
+      el.style.maxHeight = "";
+      el.classList.toggle("tsu-ro-compact", compact);
+      S[key] = { w: el.offsetWidth, h: el.offsetHeight };
+      el.classList.toggle("tsu-ro-compact", had);
+      el.hidden = was;
+    }
+    return S[key];
+  }
+
+  // Rebuild the words of the read-out on screen (a refresh, and the 5 s tick for its "in
+  // about" words) without announcing them again, and keep it beside its mark.
+  function refreshReadout() {
+    if (!S.hover) return;
+    fillReadout(false);
+    placeReadout();
+  }
+
+  // A place's name as the list shows it: a shared name carries its qualifier.
+  function placeName(v) {
+    const q = S.qualifiers.get(v.id);
+    return v.name + (q ? " (" + q + ")" : "");
+  }
+
+  function markName(m) {
+    if (m.kind === "place") return S.viewById.has(m.id) ? placeName(S.viewById.get(m.id)) : null;
+    if (m.kind === "gauge") return (S.stationById.get(String(m.id)) || {}).name || null;
+    return "epicentre";
+  }
+
+  // Beside the mark, never over it, inside the free area (lib/mapview.js readoutPlace):
+  // full size where it fits; else compact; else compact and cut to the side of the mark
+  // with the most room (max-width and max-height; the label stays under the name, so it
+  // is in view whenever a model value is). Shown only while its mark is in the free area.
+  function placeReadout() {
+    if (!S.roOn || !S.hover || !S.hover.lngLat || !S.mapReady) { elReadout.hidden = true; return; }
+    const ll = S.hover.lngLat;
+    const p = S.map.project([wrapNear(ll[0], S.map.getCenter().lng), ll[1]]);
+    const free = S.free || measureFree().free;
+    // A hovered list row whose place is off the map has the edge pointer instead.
+    if (!visibleAt(p, free, 0) || (S.hoverFrom === "row" && !elEdgePointer.hidden)) { elReadout.hidden = true; return; }
+    elReadout.hidden = false;
+    const mark = { x: p.x, y: p.y, r: 14 };
+    const rect = free.safeRect;
+    let pos = readoutPlace(mark, readoutSize(false), rect);
+    const compact = !pos.fits;
+    if (compact) pos = readoutPlace(mark, readoutSize(true), rect);
+    elReadout.classList.toggle("tsu-ro-compact", compact);
+    const hold = (w, h) => {
+      const mw = w === null ? "" : w + "px";
+      const mh = h === null ? "" : h + "px";
+      if (elReadout.style.maxWidth !== mw) elReadout.style.maxWidth = mw;
+      if (elReadout.style.maxHeight !== mh) elReadout.style.maxHeight = mh;
+    };
+    if (pos.fits) { hold(null, null); placeAt(elReadout, pos.x, pos.y); return; }
+    // Cut: the sides with room, best first. A narrower box grows taller, so each side is
+    // tried until one holds the label and every line down to the method. None does: the
+    // read-out stays hidden (the live region and the place card carry the words).
+    for (const o of pos.options) {
+      if (o.maxW < 120 || o.maxH < 48) continue;
+      hold(o.maxW, o.maxH);
+      if (!readoutHeadFits()) continue;
+      const at = readoutPlace(mark, { w: elReadout.offsetWidth, h: elReadout.offsetHeight }, rect);
+      placeAt(elReadout, at.x, at.y);
+      return;
+    }
+    hold(null, null);
+    elReadout.hidden = true;
+  }
+
+  // A cut read-out is shown only while it holds the label and every line down to the
+  // method (the window and its status come before it): a modelled time is never shown
+  // without its range, its method and the label (rule 2).
+  function readoutHeadFits() {
+    const el = elReadout;
+    const last = el.querySelector(".tsu-ro-method") || el.querySelector(".tsu-ro-window") || el.querySelector(".tsu-ro-line");
+    return [el.querySelector(".tsu-ro-label"), last].filter(Boolean).every((n) => n.offsetTop + n.offsetHeight <= el.clientHeight);
+  }
+
+  // The arrival list's ctx.onHover(id | null): the mark lights and the read-out shows at
+  // the mark; a place outside the view gets a pointer at the edge instead (C-desk).
+  function hoverFromRow(id) {
+    if (!S.mapReady) return;
+    if (!id) { if (S.hoverFrom === "row") setHover(null, null); elEdgePointer.hidden = true; return; }
+    const v = S.viewById.get(id);
+    if (!v || v.lon === null) return;
+    elEdgePointer.hidden = true;
+    setHover({ kind: "place", id, lngLat: [v.lon, v.lat], alsoHere: [] }, "row");
+    const free = S.free || measureFree().free;
+    const cue = edgeCue([v.lon, v.lat], camNow(), { w: elMap.clientWidth, h: elMap.clientHeight }, free.safeRect);
+    if (!cue) return;
+    elReadout.hidden = true;
+    const arrow = svgIcon(ICON.chevron);
+    arrow.style.transform = "rotate(" + ({ left: 90, right: -90, top: 180, bottom: 0 }[cue.side] || 0) + "deg)";
+    setKids(elEdgePointer, arrow, h("span", null, h("b", null, placeName(v)), h("span", null, "off the map to the " + cue.direction)));
+    elEdgePointer.hidden = false;
+    const r = free.safeRect;
+    const x = Math.min(Math.max(cue.at.x - elEdgePointer.offsetWidth / 2, r.x), r.x + r.w - elEdgePointer.offsetWidth);
+    const y = Math.min(Math.max(cue.at.y - elEdgePointer.offsetHeight / 2, r.y), r.y + r.h - elEdgePointer.offsetHeight);
+    placeAt(elEdgePointer, x, y);
+  }
+
+  // One polite live region for the map; it speaks only when its words change. A newer
+  // message replaces one still waiting.
+  function sayMap(text, delay) {
+    hushMap();
+    S.sayTimer = win.setTimeout(() => {
+      S.sayTimer = null;
+      if (S.destroyed || text === S.lastSaid) return;
+      S.lastSaid = text;
+      elMapSay.textContent = text;
+    }, delay || 0);
+  }
+
+  // Drop a message still waiting (the cross left the place it was about).
+  function hushMap() {
+    if (S.sayTimer) { win.clearTimeout(S.sayTimer); S.sayTimer = null; }
+  }
+
+  // ---- click and tap ------------------------------------------------------------------------
+
+  // A mouse gets exactly what it clicked (8 px); a finger gets the nearest place within
+  // 44 px, and at basin zoom the map then moves in so the pick and its neighbours show.
+  // A click on open water waits 280 ms, so a double click only zooms (lib/mapview.js clickPlan).
+  function onMapClick(e) {
+    if (!S.mapReady) return;
+    const o = e.originalEvent || null;
+    const type = o && typeof o.pointerType === "string" && o.pointerType ? o.pointerType : S.pointer || (coarsePointer() ? "touch" : "mouse");
+    const pointer = type === "mouse" ? "mouse" : type === "pen" ? "pen" : "touch";
+    if (S.clickTimer) { win.clearTimeout(S.clickTimer); S.clickTimer = null; }
+    const pick = pickAt(e.point, pointer === "mouse" ? "mouse" : "touch");
+    const fill = pick ? null : fillAt(e.point);
+    const plan = clickPlan({ pointer, detail: o && typeof o.detail === "number" ? o.detail : 1, pick, selectedId: S.selectedId, popupOpen: !!S.popup, fill });
+    if (pointer === "mouse" && S.hover) { S.readoutMuted = S.hoverKey; setHover(null, null); }
+    const lngLat = [e.lngLat.lng, e.lngLat.lat];
+    const run = () => { S.clickTimer = null; if (!S.destroyed && S.mapReady) runClickPlan(plan, pick, fill, lngLat, pointer); };
+    if (plan.delay > 0) S.clickTimer = win.setTimeout(run, plan.delay);
+    else run();
+  }
+
+  function runClickPlan(plan, pick, fill, lngLat, pointer) {
+    if (plan.do === "select") {
+      const v = S.viewById.get(plan.id);
+      if (!v) return;
+      if (pointer === "touch" || pointer === "pen") {
+        const tp = tapPlan(pick, S.map.getZoom());
+        S.tapFrame = tp.frame;
+        const km = lngLat ? haversineKm(lngLat[1], lngLat[0], v.lat, v.lon) : null;
+        const also = alsoNearText(tp.alsoIds.slice(0, 4).map((id) => S.viewById.get(id)).filter(Boolean).map(placeName));
+        S.tapText = (km === null ? "" : tapText({ site: Object.assign({}, v, { name: placeName(v) }), km })) + (also ? " " + also : "");
+        selectSite(v.id, "tap");
+      } else {
+        selectSite(v.id, "map");
+      }
+      sayMap(placeName(v) + " opened. " + levelLong(v.displayIsModel ? v.officialLevel : v.displayLevel) + ", official.");
+    } else if (plan.do === "gauge") {
+      const s = S.stationById.get(String(plan.id));
+      if (s) showStation(s, false);
+    } else if (plan.do === "epicentre") {
+      const ev = eventView(S.data.state || null);
+      if (ev && ev.lon !== null) openPopup([ev.lon, ev.lat], epicentrePopup(), "other");
+    } else if (plan.do === "fill" && fill && lngLat) {
+      openPopup(lngLat, fill.kind === "rupture" ? rupturePopup(fill.props) : hazardPopup(fill.props), "other");
+    } else if (plan.do === "close-popup") {
+      closePopup();
+    } else if (plan.do === "deselect") {
+      selectSite(null, "map");
+    } else if (plan.do === "nothing-near" && lngLat) {
+      S.tapText = tapText({ site: null, maxKm: tapRadiusKm(lngLat[1], S.map.getZoom(), PICK_REACH.touch) });
+      renderFindMsg();
+    }
+  }
+
+  // ---- the keyboard cross ----------------------------------------------------------------------
+
+  // While the canvas has keyboard focus a cross marks the middle of the free area; the
+  // mark nearest it (40 px) takes the hover state and the read-out, its words are said
+  // once when the map rests (450 ms), and Enter opens it. Arrow keys and + and - are
+  // MapLibre's own.
+  function bindCross() {
+    const canvas = S.map.getCanvas();
+    canvas.addEventListener("focus", () => win.requestAnimationFrame(() => {
+      if (S.destroyed || !S.mapReady || doc.activeElement !== canvas || !canvas.matches(":focus-visible")) return;
+      S.cross = true;
+      crossUpdate();
+    }), { signal: abort.signal });
+    canvas.addEventListener("blur", () => {
+      S.cross = false;
+      elCross.hidden = true;
+      hushMap();
+      if (S.hoverFrom === "cross") setHover(null, null);
+    }, { signal: abort.signal });
+    canvas.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" || !S.cross || !S.hover) return;
+      ev.preventDefault();
+      const p = S.hover;
+      runClickPlan({ do: p.kind === "place" ? "select" : p.kind, id: p.id }, p, null, null, "keyboard");
+    }, { signal: abort.signal });
+    S.map.on("move", () => { if (S.cross) crossUpdate(); else if (S.hover) placeReadout(); });
+    // The pick reads the loaded tiles. After a jump or a zoom the place under the cross
+    // may arrive a moment after the last move, so the cross looks again once the map rests.
+    S.map.on("idle", () => { if (S.cross) crossUpdate(); });
+  }
+
+  function crossUpdate() {
+    if (!S.mapReady) return;
+    const free = S.free || measureFree().free;
+    const r = free.safeRect;
+    const c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    placeAt(elCross, c.x, c.y);
+    elCross.hidden = false;
+    setHover(pickMark(candidatesAt(c, PICK_REACH.cross), c, { pointer: "cross", zoom: S.map.getZoom() }), "cross");
+  }
+
+  // No map: the controls that only move the map go, and the hint stops
+  // pointing at dots that are not there.
+  function mapMessage(text) {
+    S.noMap = true;
+    root.classList.add("tsu-no-map");
+    for (const b of [zoomInBtn, zoomOutBtn, centerBtn, keyBtn]) b.hidden = true;
+    if (S.legendOpen) setLegendOpen(false);
+    setPlaying(false);
+    elWavePanel.hidden = true;
+    renderStatus();
+    renderSheet();
+    elMapLoading.classList.add("hidden");
+    elMapMsg.hidden = false;
+    elMapMsg.textContent = text;
   }
 
   function updateMapTime() {
@@ -2568,7 +2635,6 @@ export function mount(element, options) {
       map.setFilter("iso-front", ["==", ["get", "minutes"], fm]);
       map.setFilter("iso-front-case", ["==", ["get", "minutes"], fm]);
       map.setFilter("iso-passed", ["all", ["==", ["get", "major"], true], ["<=", ["get", "minutes"], S.t]]);
-      map.setPaintProperty("sites", "circle-stroke-color", strokeExpr());
     }
     // The dashed now line is drawn only when the slider is somewhere else.
     const showNow = (S.followNow && !S.playing) || nm === fm ? -1 : nm;
@@ -2578,182 +2644,12 @@ export function mount(element, options) {
     }
   }
 
-  // `how`: "fly" moves the map to the site (search, list); "reveal" pans only
-  // when the site is hidden under the header, the controls or the sheet (a
-  // touch on the map); null leaves the view alone.
-  function updateMapSelection(how) {
-    if (!S.mapReady) return;
-    const map = S.map;
-    map.setFilter("site-selected", ["==", ["get", "site_id"], S.selectedId || ""]);
-    map.setFilter("site-selected-case", ["==", ["get", "site_id"], S.selectedId || ""]);
-    const v = S.selectedId ? S.viewById.get(S.selectedId) : null;
-    if (!v || v.lon === null) return;
-    if (how === "fly") moveTo([v.lon, v.lat], Math.max(map.getZoom(), 6.5));
-    else if (how === "reveal") {
-      const at = [v.lon, v.lat];
-      win.requestAnimationFrame(() => win.setTimeout(() => { if (!S.destroyed && S.mapReady) reveal(at); }, reducedMotion ? 0 : 260));
-    }
-  }
-
-  function isNarrow() {
-    return root.clientWidth < 768;
-  }
-
-  // The part of the map not covered by the floating header, the control
-  // column and the bottom stack (time bar and sheet).
-  function clearArea() {
-    const mapH = elMap.clientHeight;
-    const narrow = isNarrow();
-    const top = narrow ? elHeader.offsetHeight + 8 : 8;
-    const bottom = Math.min(elMapFoot.offsetHeight + 12, Math.round(mapH * (narrow ? 0.6 : 0.45)));
-    return { top, bottom, left: narrow ? 8 : 16, right: elCtl.offsetWidth + 16 };
-  }
-
-  function moveTo(center, zoom) {
-    const map = S.map;
-    const a = clearArea();
-    const offset = [Math.round((a.left - a.right) / 2), Math.round((a.top - a.bottom) / 2)];
-    if (reducedMotion) map.easeTo({ center, zoom, offset, duration: 0 });
-    else map.flyTo({ center, zoom, offset, duration: 900, essential: false });
-  }
-
-  function reveal(lngLat) {
-    const map = S.map;
-    const a = clearArea();
-    const w = elMap.clientWidth;
-    const hgt = elMap.clientHeight;
-    const p = map.project(lngLat);
-    const margin = 24;
-    const inside = p.x >= a.left + margin && p.x <= w - a.right - margin && p.y >= a.top + margin && p.y <= hgt - a.bottom - margin;
-    if (inside) return;
-    const cx = a.left + (w - a.left - a.right) / 2;
-    const cy = a.top + (hgt - a.top - a.bottom) / 2;
-    map.panBy([p.x - cx, p.y - cy], { duration: reducedMotion ? 0 : 400 });
-  }
-
-  function regionBox() {
-    const pts = filterSites(S.views, { region: S.region, text: "", area: S.area })
-      .filter((v) => v.lon !== null).map((v) => [v.lon, v.lat]);
-    if (S.region === "all" && !S.area) {
-      const ev = eventView(S.data.state || null);
-      if (ev && ev.lon !== null) pts.push([ev.lon, ev.lat]);
-      for (const s of S.stations) if (s.lon !== null) pts.push([s.lon, s.lat]);
-    }
-    if (!pts.length) return [[160, 30], [245, 66]];
-    return padBounds(bounds360(pts));
-  }
-
-  // Room for the overlays that sit on the map.
-  function fitPadding() {
-    const a = clearArea();
-    return { top: a.top + 8, bottom: a.bottom + 4, left: a.left + 12, right: a.right };
-  }
-
-  function fitRegion(animate) {
-    if (!S.mapReady) return;
-    const box = regionBox();
-    if (!box) return;
-    try {
-      S.map.fitBounds(box, { padding: fitPadding(), maxZoom: 8.5, duration: animate && !reducedMotion ? 800 : 0 });
-    } catch (err) {
-      S.map.jumpTo({ center: [-150, 50], zoom: 2.2 });
-    }
-  }
-
-  function hitTest(point) {
-    if (!S.mapReady) return null;
-    const map = S.map;
-    // A finger is wider than a pointer.
-    const pad = isNarrow() ? 14 : 6;
-    const box = [[point.x - pad, point.y - pad], [point.x + pad, point.y + pad]];
-    const order = ["sites", "gauges", "epi-dot", "epi-ring", "rupture-fill", "hazard-fill"];
-    const layers = order.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
-    if (!layers.length) return null;
-    const feats = map.queryRenderedFeatures(box, { layers });
-    if (!feats.length) return null;
-    if (feats.some((x) => x.layer.id === "sites")) {
-      // Of several dots under the finger, the one nearest its centre.
-      let best = null;
-      for (const f of feats) {
-        if (f.layer.id !== "sites" || !f.geometry || !Array.isArray(f.geometry.coordinates)) continue;
-        const q = map.project(f.geometry.coordinates);
-        const d = (q.x - point.x) * (q.x - point.x) + (q.y - point.y) * (q.y - point.y);
-        if (!best || d < best.d) best = { f, d };
-      }
-      if (best) return best.f;
-    }
-    for (const id of order) {
-      const f = feats.find((x) => x.layer.id === id);
-      if (f) return f;
-    }
-    return null;
-  }
-
-  // True when the event came from a mouse (or a pen), not a finger. A finger
-  // covers what it touches, so it gets help finding the nearest place; a
-  // mouse pointer is exact and gets exactly what it clicked.
-  function isMouseEvent(e) {
-    const o = e && e.originalEvent ? e.originalEvent : null;
-    if (o && typeof o.pointerType === "string" && o.pointerType) return o.pointerType !== "touch";
-    return !(win.matchMedia && win.matchMedia("(pointer: coarse)").matches);
-  }
-
-  function onMapClick(e) {
-    const f = hitTest(e.point);
-    const mouse = isMouseEvent(e);
-    if (S.waterTimer) { win.clearTimeout(S.waterTimer); S.waterTimer = null; }
-    if (!f || f.layer.id === "rupture-fill" || f.layer.id === "hazard-fill") {
-      if (mouse) {
-        if (!f) {
-          // A click on open water closes a popup, or else lets go of the
-          // selected place. It waits a moment first, so that a double click
-          // to zoom changes nothing.
-          S.waterTimer = win.setTimeout(() => {
-            S.waterTimer = null;
-            if (S.destroyed) return;
-            if (S.popup) closePopup();
-            else if (S.selectedId) selectSite(null, "map");
-          }, 280);
-          return;
-        }
-      } else {
-        // A finger, not on a dot: the nearest Tribal location within its
-        // reach, with the distance said in the sheet.
-        const pick = tapPick(filterSites(S.views, { region: S.region, text: "", area: S.area }),
-          e.lngLat.lat, e.lngLat.lng, tapRadiusKm(e.lngLat.lat, S.map.getZoom()));
-        if (pick.site) {
-          S.tapText = tapText(pick);
-          selectSite(pick.site.id, "tap");
-          return;
-        }
-        if (!f) {
-          if (S.popup) closePopup();
-          else if (!S.selectedId) { S.tapText = tapText(pick); renderFindMsg(); }
-          return;
-        }
-      }
-    }
-    const id = f.layer.id;
-    if (id === "sites") {
-      selectSite(f.properties.site_id, "map");
-    } else if (id === "gauges") {
-      const s = S.stations.find((x) => String(x.id) === String(f.properties.station_id));
-      if (s) showStation(s, false);
-    } else if (id === "epi-dot" || id === "epi-ring") {
-      openPopup(e.lngLat, epicentrePopup(), "other");
-    } else if (id === "rupture-fill") {
-      openPopup(e.lngLat, rupturePopup(f.properties), "other");
-    } else if (id === "hazard-fill") {
-      openPopup(e.lngLat, hazardPopup(f.properties), "other");
-    }
-  }
-
   function showStation(s, fly) {
     if (!S.mapReady || s.lon === null) return;
     if (!S.layers.gauges) { S.layers.gauges = true; renderLegend(); updateMapVisibility(); }
-    openPopup([s.lon, s.lat], stationPopup(s), "other", fly ? "bottom" : null);
+    openPopup([s.lon, s.lat], stationPopup(s), "other", null);
     if (fly) {
-      moveTo([s.lon, s.lat], Math.max(S.map.getZoom(), 5.5));
+      flyToPoint([s.lon, s.lat], Math.max(S.map.getZoom(), 5.5));
       elMapContainer.scrollIntoView({ block: "center" });
     }
   }
@@ -2769,22 +2665,16 @@ export function mount(element, options) {
     const popup = new S.lib.Popup(popupOptions);
     popup.setLngLat(lngLat).setDOMContent(node).addTo(S.map);
     S.popup = popup;
-    S.popupKind = kind;
     popup.on("close", () => { if (S.popup === popup) S.popup = null; });
   }
 
+  // A gauge's popup, in the same words as its row in the gauge section.
   function stationPopup(s) {
-    return h("div", { class: "tsu-pop" },
-      h("p", { class: "tsu-pop-title" }, s.name),
-      h("p", { class: "tsu-pop-sub" }, s.kind + (s.state ? ", " + s.state : "") + ", station " + fmtText(s.id) + " ", statusTag(s.statusKey, s.statusWord)),
-      h("dl", { class: "tsu-pop-facts" },
-        fact("Latest level", s.levelText),
-        fact("Detided residual", s.residualText + " (" + s.detideText + ")"),
-        fact("Largest residual since origin", s.maxResidualText),
-        fact("Newest sample", s.recordTime),
-        fact("Age", s.age)),
-      s.caution ? h("p", { class: "tsu-card-caution" }, h("strong", null, "Caution: "), s.caution) : null,
-      h("p", { class: "tsu-pop-label" }, "Instrument observation, not a model value."));
+    return gaugePopup(h, s, {
+      observations: S.data.observations, state: S.data.state, clock: S.clock,
+      originMs: parseTime(originTime()),
+      onSeeReadings: (id) => { closePopup(); gauges.select(id, { scroll: true, focus: true }); }
+    });
   }
 
   function epicentrePopup() {
@@ -2859,13 +2749,17 @@ export function mount(element, options) {
     S.destroyed = true;
     abort.abort();
     if (resizeObserver) resizeObserver.disconnect();
-    if (mapObserver) mapObserver.disconnect();
+    if (pinObserver) pinObserver.disconnect();
     for (const t of S.timers) win.clearInterval(t);
     if (S.playTimer) win.clearInterval(S.playTimer);
     if (S.refreshRetry) win.clearTimeout(S.refreshRetry);
-    if (S.waterTimer) win.clearTimeout(S.waterTimer);
+    for (const t of [S.clickTimer, S.revealTimer, S.sayTimer]) if (t) win.clearTimeout(t);
     closePopup();
+    for (const part of [status, sections, arrivals, place, gauges]) {
+      try { part.destroy(); } catch (err) { /* already gone */ }
+    }
     if (S.epiMarker) S.epiMarker.remove();
+    if (S.epiLabelMarker) S.epiLabelMarker.remove();
     if (S.map) { try { S.map.remove(); } catch (err) { /* already gone */ } }
     S.map = null;
     S.mapReady = false;

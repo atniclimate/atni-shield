@@ -1,0 +1,443 @@
+/* Sections below the first screen (web/ui/sections.js): official alerts and
+ * hazards, official status and model, contacts, resources, data sources and
+ * the footer. A-calm long-page recipe (scratch/design/proposals/A-calm/system.md
+ * section 7 "Long page" and "Tables"): a flat ground, a rule above each
+ * section, headings in the display face, no cards, colour for data only.
+ * Uses only the frozen --tsu-* tokens. Every class starts with tsu-pg.
+ *
+ * Page grid: the conductor wraps the sections in
+ *   <div class="tsu-page"><div class="tsu-pg-frame"><div class="tsu-pg"> ... </div></div></div>
+ * Phone: one column. 44rem and wider: contacts | resources side by side.
+ * 72rem and wider (12 columns, the A-calm recipe): alerts 7 | model 5,
+ * gauges 12, contacts 6 | resources 6, sources 12, footer 12. Alerts take the
+ * whole row when the model section is hidden. Any other child (the safety
+ * line, when the conductor places it in the grid) spans the full width.
+ * Sections sit at the top of their row, so a short one beside a long one is
+ * not stretched into an empty box.
+ *
+ * One gutter: the grid has no padding of its own. Its left edge is the
+ * content edge of .tsu-page (tsunami.css), whose inline padding is
+ * var(--tsu-gutter), the inset of the rail's text at each size. Body text is
+ * 14 (12 for meta, 16 for the safety line and item titles); nothing at 15. */
+
+.tsu-root .tsu-pg-frame { container: tsu-pg / inline-size; }
+.tsu-root .tsu-pg {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px;
+  max-width: 1600px; padding: 0;
+  color: var(--tsu-ink); font: 400 var(--tsu-fs-16)/1.5 var(--tsu-font-body);
+}
+.tsu-root .tsu-pg > * { grid-column: 1 / -1; min-width: 0; }
+.tsu-root .tsu-pg > .tsu-pg-sec { align-self: start; }
+@container tsu-pg (min-width: 44rem) {
+  .tsu-root .tsu-pg { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 40px; row-gap: 48px; }
+  .tsu-root .tsu-pg > .tsu-pg-contacts, .tsu-root .tsu-pg > .tsu-pg-resources { grid-column: auto; }
+}
+@container tsu-pg (min-width: 72rem) {
+  .tsu-root .tsu-pg { grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 40px; row-gap: 56px; }
+  .tsu-root .tsu-pg > .tsu-pg-alerts { grid-column: span 7; }
+  .tsu-root .tsu-pg > .tsu-pg-compare { grid-column: span 5; }
+  .tsu-root .tsu-pg > .tsu-pg-contacts, .tsu-root .tsu-pg > .tsu-pg-resources { grid-column: span 6; }
+  .tsu-root .tsu-pg > .tsu-pg-alerts.is-alone { grid-column: 1 / -1; }
+}
+
+/* A hidden attribute wins over every display rule below. */
+.tsu-root .tsu-pg-sec[hidden], .tsu-root .tsu-pg-sec [hidden] { display: none !important; }
+
+/* ---- section frame and type ---------------------------------------------------- */
+
+.tsu-root .tsu-pg-sec, .tsu-root .tsu-pg-sec *, .tsu-root .tsu-pg-sec *::before, .tsu-root .tsu-pg-sec *::after { box-sizing: border-box; }
+.tsu-root .tsu-pg-sec {
+  min-width: 0; margin: 0; padding: 16px 0 0; border-top: 1px solid var(--tsu-rule-strong);
+  container: tsu-sec / inline-size; color: var(--tsu-ink);
+  font: 400 var(--tsu-fs-16)/1.5 var(--tsu-font-body);
+}
+.tsu-root .tsu-pg-sec p, .tsu-root .tsu-pg-sec ul, .tsu-root .tsu-pg-sec h2, .tsu-root .tsu-pg-sec h3, .tsu-root .tsu-pg-sec h4 { margin: 0; padding: 0; }
+.tsu-root .tsu-pg-sec ul { list-style: none; }
+.tsu-root .tsu-pg-h2 { margin: 0 0 6px; font: 700 var(--tsu-fs-20)/1.2 var(--tsu-font-display); color: var(--tsu-ink-strong); }
+@container tsu-pg (min-width: 64rem) { .tsu-root .tsu-pg-h2 { font-size: var(--tsu-fs-24); } }
+.tsu-root .tsu-pg-h2:focus { outline: none; }
+.tsu-root .tsu-pg-h3 { margin: 0 0 6px; font: 700 var(--tsu-fs-16)/1.3 var(--tsu-font-display); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-h4 { margin: 16px 0 4px; font: 700 var(--tsu-fs-14)/1.35 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-h4:first-child { margin-top: 4px; }
+/* Spartan never sets a numeral: a heading made from data that carries one uses the text face. */
+.tsu-root .tsu-pg-textface { font-family: var(--tsu-font-body); }
+.tsu-root .tsu-pg-lede { max-width: 68ch; margin: 0 0 14px; font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pg-text { max-width: 68ch; margin: 0 0 8px; font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body); color: var(--tsu-ink); }
+.tsu-root .tsu-pg-meta { max-width: 72ch; font: 400 var(--tsu-fs-12)/1.45 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root p.tsu-pg-meta { margin: 2px 0 0; }
+.tsu-root .tsu-pg-num, .tsu-root .tsu-pg-n, .tsu-root .tsu-pg-range, .tsu-root .tsu-pg-tel {
+  font-family: var(--tsu-font-body); font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1;
+}
+.tsu-root .tsu-pg-sub { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--tsu-line); }
+.tsu-root .tsu-pg-part { min-width: 0; }
+.tsu-root .tsu-pg-empty { padding: 12px 0; font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body); color: var(--tsu-ink); }
+.tsu-root .tsu-pg-empty-title { font-weight: 700; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.tsu-root .tsu-pg-plain { margin: 4px 0 8px; font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body); }
+.tsu-root .tsu-pg-plain li { padding: 2px 0; }
+
+/* ---- data marks: level faces, flags, the model badge, glyphs, swatches ----------- */
+
+.tsu-root .tsu-pg-lvl {
+  display: inline-flex; align-items: center; flex: none; min-height: 1.375rem; padding: 0 0.375rem;
+  border-radius: var(--tsu-radius-sm); white-space: nowrap;
+  font: 700 var(--tsu-fs-12)/1 var(--tsu-font-display); letter-spacing: 0.04em;
+  color: var(--tsu-surface-base); background: var(--tsu-lvl-not-reported);
+}
+.tsu-root .tsu-pg-lvl[data-level="warning"] { background: var(--tsu-lvl-warning); }
+.tsu-root .tsu-pg-lvl[data-level="advisory"] { background: var(--tsu-lvl-advisory); }
+.tsu-root .tsu-pg-lvl[data-level="watch"] { background: var(--tsu-lvl-watch); }
+.tsu-root .tsu-pg-lvl[data-level="information"] { background: var(--tsu-lvl-information); }
+.tsu-root .tsu-pg-lvl[data-level="no_threat"] { background: var(--tsu-lvl-no-threat); }
+.tsu-root .tsu-pg-lvl[data-level="under_evaluation"] { background: var(--tsu-lvl-under-evaluation); }
+.tsu-root .tsu-pg-lvl[data-level="not_reported"], .tsu-root .tsu-pg-lvl[data-level="unknown"] {
+  color: var(--tsu-ink-strong); box-shadow: inset 0 0 0 1px var(--tsu-keyline); white-space: normal;
+}
+/* The model badge: one recipe on the whole page (the place card's .tsu-pc-model):
+   "Model ADVISORY", 1.5 px dashed amber, amber words, in every row. */
+.tsu-root .tsu-pg-model {
+  display: inline-flex; align-items: center; min-height: 1.375rem; padding: 0 0.375rem;
+  border: 1.5px dashed var(--tsu-amber); border-radius: var(--tsu-radius-sm);
+  font: 700 var(--tsu-fs-12)/1.1 var(--tsu-font-display); letter-spacing: 0.04em; color: var(--tsu-amber);
+}
+.tsu-root .tsu-pg-unofficial { margin: 0 0 12px; font: 700 var(--tsu-fs-14)/1.4 var(--tsu-font-body); color: var(--tsu-amber); }
+.tsu-root .tsu-pg-unofficial-inline { font-weight: 700; color: var(--tsu-amber); }
+/* The same label inside each row: shown only when the table is stacked. */
+.tsu-root .tsu-pg-cmp-label { display: none; font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-amber); }
+/* A message's state in words ("Cancelled. This was the final message ..."). */
+.tsu-root .tsu-pg-state-line { margin: 6px 0 2px; font: 700 var(--tsu-fs-14)/1.4 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-strong { font-weight: 700; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-glyph {
+  flex: none; display: inline-block; width: 0.625rem; height: 0.625rem; margin-top: 0.36em;
+  border: 1px solid currentColor; color: var(--tsu-ink-soft);
+}
+.tsu-root .tsu-pg-glyph[data-tone="amber"] { color: var(--tsu-amber); }
+.tsu-root .tsu-pg-glyph[data-glyph="solid"] { background: currentColor; }
+.tsu-root .tsu-pg-glyph[data-glyph="half"] { background: linear-gradient(to right, currentColor 50%, transparent 50%); }
+.tsu-root .tsu-pg-glyph[data-glyph="struck"] {
+  background: linear-gradient(to top right, transparent calc(50% - 0.75px), currentColor calc(50% - 0.75px), currentColor calc(50% + 0.75px), transparent calc(50% + 0.75px));
+}
+.tsu-root .tsu-pg-swatch {
+  flex: none; display: inline-block; width: 0.75rem; height: 0.75rem; margin-top: 0.3em; border-radius: 50%;
+  background: var(--tsu-coastal); border: 1px solid var(--tsu-keyline);
+}
+.tsu-root .tsu-pg-swatch[data-kind="warning"] { box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
+
+/* ---- notes (a glyph, then a sentence) -------------------------------------------- */
+
+.tsu-root .tsu-pg-note {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; max-width: 72ch; margin: 8px 0;
+  font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body); color: var(--tsu-ink);
+}
+.tsu-root .tsu-pg-note > span:not(.tsu-pg-glyph), .tsu-root .tsu-pg-note > div { flex: 1 1 14rem; min-width: 0; }
+.tsu-root .tsu-pg-note > .tsu-pg-glyph { flex: none; }
+.tsu-root .tsu-pg-note.is-problem { color: var(--tsu-amber); }
+.tsu-root .tsu-pg-note.is-problem .tsu-pg-plain { color: var(--tsu-amber); margin-bottom: 0; }
+.tsu-root .tsu-pg-note .tsu-pg-btn { flex: none; margin-left: 20px; }
+/* A list of notes, one line each (the map layers that could not be loaded). */
+.tsu-root .tsu-pg-notes { margin: 4px 0 0; }
+.tsu-root .tsu-pg-notes > .tsu-pg-note { margin: 0 0 6px; }
+
+/* ---- the safety line: first on the long page ------------------------------------- */
+/* Text 16 700 ink-strong, then "Emergency: call 911" as a 44 px link. At the top of
+   the alerts section it sits between the section's rule and its heading, closed off
+   by a hairline; placed in the grid by the conductor it is its own full-width row. */
+
+.tsu-root .tsu-pg-safety {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; min-width: 0;
+  color: var(--tsu-ink-strong); font: 400 var(--tsu-fs-16)/1.5 var(--tsu-font-body);
+}
+.tsu-root .tsu-pg-safety, .tsu-root .tsu-pg-safety * { box-sizing: border-box; }
+.tsu-root .tsu-pg-safety p { margin: 0; padding: 0; }
+.tsu-root .tsu-pg-safety-line { flex: 0 1 auto; max-width: 48rem; padding: 10px 0; font: 700 var(--tsu-fs-16)/1.5 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-safety-call { flex: none; max-width: 100%; font: 700 var(--tsu-fs-16)/1.3 var(--tsu-font-body); }
+.tsu-root .tsu-pg-safety .tsu-pg-safety-tel {
+  color: var(--tsu-ink-strong); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em;
+}
+.tsu-root .tsu-pg-sec > .tsu-pg-safety { margin: -6px 0 16px; padding-bottom: 6px; border-bottom: 1px solid var(--tsu-line); }
+.tsu-root .tsu-pg > .tsu-pg-safety { margin: -6px 0 -8px; }
+.tsu-root .tsu-pg-safety a:focus-visible { outline: 2px solid var(--tsu-focus-inner); outline-offset: 0; box-shadow: 0 0 0 4px var(--tsu-focus-outer); }
+@media (hover: hover) { .tsu-root .tsu-pg-safety a:hover { text-decoration-thickness: 2px; } }
+
+/* ---- links and buttons (44 px to press) -------------------------------------------- */
+
+.tsu-root .tsu-pg-sec a { color: var(--tsu-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+.tsu-root .tsu-pg-a { display: inline-flex; align-items: center; min-height: var(--tsu-touch); min-width: var(--tsu-touch); overflow-wrap: anywhere; }
+.tsu-root .tsu-pg-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; margin: 4px 0 0; font: 400 var(--tsu-fs-14)/1.35 var(--tsu-font-body); }
+.tsu-root .tsu-pg-sec .tsu-pg-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--tsu-touch); padding: 0 16px;
+  border: 1px solid var(--tsu-keyline); border-radius: var(--tsu-radius-md); background: var(--tsu-surface-overlay);
+  color: var(--tsu-ink-strong); font: 700 var(--tsu-fs-14)/1.2 var(--tsu-font-display); text-decoration: none; cursor: pointer;
+}
+.tsu-root .tsu-pg-cta { margin: 20px 0 0; }
+
+/* Focus: a 2 px white ring over a 4 px dark casing (inset on full-width rows). */
+.tsu-root .tsu-pg-sec a:focus-visible, .tsu-root .tsu-pg-sec button:focus-visible, .tsu-root .tsu-pg-sec .tsu-pg-h2:focus-visible {
+  outline: 2px solid var(--tsu-focus-inner); outline-offset: 0; box-shadow: 0 0 0 4px var(--tsu-focus-outer);
+}
+.tsu-root .tsu-pg-sec .tsu-pg-sum:focus-visible, .tsu-root .tsu-pg-sec .tsu-pg-seg-btn:focus-visible {
+  outline: 2px solid var(--tsu-focus-inner); outline-offset: -4px; box-shadow: inset 0 0 0 6px var(--tsu-focus-outer);
+}
+
+@media (hover: hover) {
+  .tsu-root .tsu-pg-sec .tsu-pg-btn:hover { background: var(--tsu-surface-hover); }
+  .tsu-root .tsu-pg-sec a:hover { text-decoration-thickness: 2px; }
+  .tsu-root .tsu-pg-seg-btn:not([aria-pressed="true"]):hover { background: var(--tsu-surface-hover); color: var(--tsu-ink-strong); }
+  .tsu-root .tsu-pg-sum:hover .tsu-pg-sum-text { text-decoration: underline; text-underline-offset: 0.18em; }
+}
+.tsu-root .tsu-pg-sec .tsu-pg-btn:active, .tsu-root .tsu-pg-seg-btn:active { background-image: linear-gradient(var(--tsu-glass-press), var(--tsu-glass-press)); }
+
+/* ---- segmented control (alert filter) ---------------------------------------------- */
+
+.tsu-root .tsu-pg-seg {
+  display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); max-width: 100%; margin: 2px 0 10px;
+  border: 1px solid var(--tsu-keyline); border-radius: var(--tsu-radius-md); overflow: hidden; background: var(--tsu-surface-overlay);
+}
+.tsu-root .tsu-pg-seg-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 8px;
+  min-width: 8.5rem; min-height: var(--tsu-touch); margin: 0; padding: 6px 14px;
+  border: 0; border-left: 1px solid var(--tsu-line-strong); background: transparent; color: var(--tsu-ink-soft);
+  font: 700 var(--tsu-fs-14)/1.15 var(--tsu-font-display); text-align: center; cursor: pointer;
+}
+.tsu-root .tsu-pg-seg-btn:first-child { border-left: 0; }
+.tsu-root .tsu-pg-seg-btn[aria-pressed="true"] { background: var(--tsu-face-selected); color: var(--tsu-ink-on-selected); }
+.tsu-root .tsu-pg-seg-count { font: 700 var(--tsu-fs-12)/1 var(--tsu-font-body); font-variant-numeric: tabular-nums; }
+@container tsu-sec (max-width: 34rem) {
+  .tsu-root .tsu-pg-seg { display: grid; width: 100%; }
+  .tsu-root .tsu-pg-seg-btn { flex-direction: column; flex-wrap: nowrap; gap: 4px; min-width: 0; padding: 6px 6px; font-size: var(--tsu-fs-12); }
+}
+/* Three segments need about 10.8rem plus 39 px for their longest words
+   ("Warning", "advisory"); under 14rem of the section (a phone at 175 or 200
+   percent text, or a very narrow box) they stack as full-width rows instead,
+   so no label is ever cut. */
+@container tsu-sec (max-width: 14rem) {
+  .tsu-root .tsu-pg-seg { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); }
+  .tsu-root .tsu-pg-seg-btn { flex-direction: row; justify-content: space-between; gap: 12px; padding: 6px 12px;
+    border-left: 0; border-top: 1px solid var(--tsu-line-strong); text-align: left; }
+  .tsu-root .tsu-pg-seg-btn:first-child { border-top: 0; }
+}
+.tsu-root .tsu-pg-seg-label { min-width: 0; overflow-wrap: anywhere; }
+.tsu-root .tsu-pg-count { margin: 0 0 4px; font: 400 var(--tsu-fs-14)/1.45 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+
+/* ---- official alert areas ------------------------------------------------------------- */
+
+.tsu-root .tsu-pg-item { display: grid; gap: 4px; padding: 14px 0; border-top: 1px solid var(--tsu-line); }
+.tsu-root .tsu-pg-item:first-child { border-top: 0; }
+.tsu-root .tsu-pg-item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 2px; }
+.tsu-root .tsu-pg-item-type { font: 700 var(--tsu-fs-16)/1.35 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-item-text { max-width: 68ch; font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body); color: var(--tsu-ink); overflow-wrap: anywhere; }
+.tsu-root .tsu-pg-msg2 .tsu-pg-item-top { margin-top: 6px; }
+.tsu-root .tsu-pg-arealist { display: grid; gap: 6px; margin: 8px 0 6px; }
+.tsu-root .tsu-pg-arealine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font: 400 var(--tsu-fs-14)/1.45 var(--tsu-font-body); }
+.tsu-root .tsu-pg-arealine > span:last-child { flex: 1 1 14rem; min-width: 0; }
+
+/* ---- other official coastal alerts ------------------------------------------------------ */
+
+.tsu-root .tsu-pg-cilist { margin: 6px 0 4px; }
+.tsu-root .tsu-pg-ci { display: grid; grid-template-columns: 0.75rem minmax(0, 1fr); gap: 0 14px; padding: 12px 0; border-top: 1px solid var(--tsu-line); }
+.tsu-root .tsu-pg-ci:first-child { border-top: 0; }
+.tsu-root .tsu-pg-ci-body { min-width: 0; }
+.tsu-root .tsu-pg-ci-title { font: 700 var(--tsu-fs-14)/1.4 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-ci-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; font: 400 var(--tsu-fs-14)/1.35 var(--tsu-font-body); }
+.tsu-root .tsu-pg-ci-acts > .tsu-pg-det-small { margin: 0; }
+.tsu-root .tsu-pg-ci-acts > .tsu-pg-det-small > .tsu-pg-sum { margin: 0; padding: 8px 0; font-weight: 400; }
+.tsu-root .tsu-pg-ci-acts > .tsu-pg-det-small[open] { flex-basis: 100%; }
+
+/* ---- disclosures ---------------------------------------------------------------------- */
+
+.tsu-root .tsu-pg-det { border-top: 1px solid var(--tsu-line); border-bottom: 1px solid var(--tsu-line); }
+.tsu-root .tsu-pg-det + .tsu-pg-det { border-top: 0; }
+.tsu-root .tsu-pg-bulletin { margin-top: 24px; }
+.tsu-root .tsu-pg-sum {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: var(--tsu-touch); margin: 0 -8px; padding: 8px; list-style: none; cursor: pointer;
+  font: 700 var(--tsu-fs-14)/1.35 var(--tsu-font-body); color: var(--tsu-ink-strong);
+}
+.tsu-root .tsu-pg-sum::-webkit-details-marker { display: none; }
+.tsu-root .tsu-pg-sum::marker { content: ""; }
+/* tsunami.css draws a caret before every summary; these disclosures carry the
+   A1 chevron (the same 24 px path as the status stack's) at the end instead. */
+.tsu-root .tsu-pg-sum::before { content: none; display: none; }
+.tsu-root .tsu-pg-sum-text { min-width: 0; overflow-wrap: anywhere; }
+.tsu-root .tsu-pg-chev { flex: none; width: 1.25rem; height: 1.25rem; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pg-det[open] > .tsu-pg-sum .tsu-pg-chev { transform: rotate(180deg); }
+.tsu-root .tsu-pg-det-body { padding: 2px 0 16px; }
+.tsu-root .tsu-pg-det-small { margin: 4px 0 2px; border: 0; }
+.tsu-root .tsu-pg-det-small > .tsu-pg-sum { justify-content: flex-start; font-size: var(--tsu-fs-14); font-weight: 700; color: var(--tsu-ink); }
+.tsu-root .tsu-pg-det-small > .tsu-pg-det-body { padding-bottom: 6px; }
+.tsu-root .tsu-pg-raw {
+  max-width: 72ch; margin: 4px 0 0; padding: 12px; overflow-wrap: anywhere; white-space: pre-wrap;
+  border: 1px solid var(--tsu-line); border-radius: var(--tsu-radius-sm); background: var(--tsu-surface-raised);
+  font: 400 var(--tsu-fs-12)/1.5 var(--tsu-font-body); color: var(--tsu-ink);
+}
+.tsu-root .tsu-pg-srcline { margin-top: 20px; }
+
+/* ---- tables ------------------------------------------------------------------------ */
+
+.tsu-root .tsu-pg-table { width: 100%; border-collapse: collapse; font: 400 var(--tsu-fs-14)/1.4 var(--tsu-font-body); color: var(--tsu-ink); }
+.tsu-root .tsu-pg-table th[scope="col"] {
+  padding: 6px 14px 8px 0; border-bottom: 1px solid var(--tsu-rule-strong); text-align: left; vertical-align: bottom;
+  font: 700 var(--tsu-fs-12)/1.3 var(--tsu-font-body); color: var(--tsu-ink-soft);
+}
+.tsu-root .tsu-pg-table th[scope="row"], .tsu-root .tsu-pg-table td {
+  padding: 12px 14px 12px 0; border-bottom: 1px solid var(--tsu-line); text-align: left; vertical-align: top; font-weight: 400;
+}
+.tsu-root .tsu-pg-table th[scope="row"] { font-weight: 700; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-table th:last-child, .tsu-root .tsu-pg-table td:last-child { padding-right: 0; }
+.tsu-root .tsu-pg-table .tsu-pg-meta { display: block; margin-top: 3px; font-weight: 400; }
+.tsu-root .tsu-pg-n { white-space: nowrap; }
+.tsu-root .tsu-pg-cmp-sum { margin-bottom: 14px; }
+.tsu-root .tsu-pg-cell { display: block; min-width: 0; }
+
+/* Official status and model: the region with its place count. A row where the
+   model is higher says so in words ("Model higher than official", amber); no
+   stripe or edge repeats it. */
+.tsu-root .tsu-pg-cmp .tsu-pg-model { white-space: nowrap; }
+.tsu-root .tsu-pg-cmp-name { display: block; }
+.tsu-root .tsu-pg-range { display: block; font-weight: 700; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-rel { color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pg-rel[data-tone="amber"] { font-weight: 700; color: var(--tsu-amber); }
+.tsu-root .tsu-pg-cmp td:nth-child(4) { min-width: 12rem; }
+
+/* A narrow section reads the table one region (or source) at a time: the
+   header row is kept for screen readers and each cell shows its own label.
+   The five-column comparison stacks under 52rem of its section (the A-calm
+   recipe; rem, so 200 percent text stacks it too), and each stacked region
+   then carries the unofficial label under its model band. */
+@container tsu-sec (max-width: 52rem) {
+  .tsu-root .tsu-pg-cmp-label { display: block; margin-top: 6px; }
+  /* In a narrow block the badge may wrap (200 percent text on a 360 px phone). */
+  .tsu-root .tsu-pg-cmp .tsu-pg-model { white-space: normal; padding-block: 2px; }
+  .tsu-root .tsu-pg-cmp, .tsu-root .tsu-pg-cmp tbody, .tsu-root .tsu-pg-cmp tr, .tsu-root .tsu-pg-cmp th[scope="row"] { display: block; }
+  .tsu-root .tsu-pg-cmp thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tsu-root .tsu-pg-cmp tr { padding: 14px 0 12px; border-bottom: 1px solid var(--tsu-line); }
+  .tsu-root .tsu-pg-table th.tsu-pg-cmp-region { margin: 0 0 8px; padding: 0; border: 0; }
+  .tsu-root .tsu-pg-cmp-name { font-size: var(--tsu-fs-16); }
+  .tsu-root .tsu-pg-cmp td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 12px; padding: 4px 0; border: 0; min-width: 0; }
+  .tsu-root .tsu-pg-cmp td::before { content: attr(data-label); grid-column: 1; padding-top: 0.15rem; font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+  .tsu-root .tsu-pg-cmp td > * { grid-column: 2; justify-self: start; }
+  .tsu-root .tsu-pg-cmp td:nth-child(4) { min-width: 0; }
+}
+@container tsu-sec (max-width: 22rem) {
+  .tsu-root .tsu-pg-cmp td { grid-template-columns: minmax(0, 1fr); }
+  .tsu-root .tsu-pg-cmp td > * { grid-column: 1; }
+}
+
+/* Data sources: rows, stacked under 56rem of their section. */
+.tsu-root .tsu-pg-state { display: inline-flex; align-items: flex-start; gap: 6px; font-weight: 700; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-state .tsu-pg-glyph { margin-top: 0.25em; }
+.tsu-root .tsu-pg-src td:nth-child(2) { min-width: 9rem; max-width: 22rem; }
+@container tsu-sec (max-width: 56rem) {
+  .tsu-root .tsu-pg-src, .tsu-root .tsu-pg-src tbody, .tsu-root .tsu-pg-src tr, .tsu-root .tsu-pg-src th[scope="row"] { display: block; }
+  .tsu-root .tsu-pg-src thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tsu-root .tsu-pg-src tr { padding: 14px 0 10px; border-bottom: 1px solid var(--tsu-line); }
+  .tsu-root .tsu-pg-src th[scope="row"] { margin: 0 0 6px; padding: 0; border: 0; font-size: var(--tsu-fs-14); }
+  .tsu-root .tsu-pg-src td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 12px; padding: 2px 0; border: 0; min-width: 0; max-width: none; white-space: normal; }
+  .tsu-root .tsu-pg-src td::before { content: attr(data-label); grid-column: 1; font: 700 var(--tsu-fs-12)/1.6 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+  .tsu-root .tsu-pg-src td > * { grid-column: 2; justify-self: start; }
+  .tsu-root .tsu-pg-src td:nth-child(2) { min-width: 0; }
+  .tsu-root .tsu-pg-src.tsu-pg-table td .tsu-pg-a { min-height: var(--tsu-touch); margin-block: 0; align-items: flex-start; }
+}
+@container tsu-sec (max-width: 22rem) {
+  .tsu-root .tsu-pg-src td { grid-template-columns: minmax(0, 1fr); }
+  .tsu-root .tsu-pg-src td > * { grid-column: 1; }
+}
+
+/* ---- emergency contacts ---------------------------------------------------------------- */
+
+.tsu-root .tsu-pg-sos { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin: 6px 0 10px; }
+.tsu-root .tsu-pg-sos-line { font: 700 var(--tsu-fs-16)/1.5 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-sec .tsu-pg-call { min-width: 8rem; font-family: var(--tsu-font-body); font-size: var(--tsu-fs-16); }
+.tsu-root .tsu-pg-groups { margin: 14px 0 12px; }
+.tsu-root .tsu-pg-groups .tsu-pg-sum .tsu-pg-num { font-weight: 400; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pg-ct { padding: 10px 0 12px; border-top: 1px solid var(--tsu-line); }
+.tsu-root .tsu-pg-ct:first-child { border-top: 0; padding-top: 2px; }
+.tsu-root .tsu-pg-ct-name { font: 700 var(--tsu-fs-14)/1.4 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-pg-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; margin: 2px 0 0; font: 400 var(--tsu-fs-14)/1.3 var(--tsu-font-body); }
+.tsu-root .tsu-pg-acts .tsu-pg-tel { font-weight: 700; }
+.tsu-root .tsu-pg-acts .tsu-pg-meta { margin: 0; }
+
+/* ---- quick resources -------------------------------------------------------------------- */
+
+.tsu-root .tsu-pg-lg { margin: 0 0 22px; }
+.tsu-root .tsu-pg-lg:first-child { margin-top: 14px; }
+.tsu-root .tsu-pg-table td .tsu-pg-a { margin-block: -12px; }
+.tsu-root .tsu-pg-lg .tsu-pg-h3 { margin-top: 8px; }
+.tsu-root .tsu-pg-rl li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px;
+  border-top: 1px solid var(--tsu-line);
+}
+.tsu-root .tsu-pg-rl li:first-child { border-top: 0; }
+.tsu-root .tsu-pg-rl-a { padding: 8px 0; font: 400 var(--tsu-fs-14)/1.4 var(--tsu-font-body); }
+.tsu-root .tsu-pg-rl .tsu-pg-meta { text-align: right; }
+@container tsu-sec (max-width: 26rem) {
+  .tsu-root .tsu-pg-rl li { grid-template-columns: minmax(0, 1fr); }
+  .tsu-root .tsu-pg-rl .tsu-pg-meta { text-align: left; padding-bottom: 8px; margin-top: -4px; }
+}
+
+/* ---- footer ---------------------------------------------------------------------------- */
+
+.tsu-root .tsu-pg-foot { border-top-color: var(--tsu-line); }
+.tsu-root .tsu-pg-foot .tsu-pg-h2 { margin-bottom: 8px; font-size: var(--tsu-fs-16); }
+.tsu-root .tsu-pg-foot-body { font: 400 var(--tsu-fs-12)/1.55 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-pg-foot-body p { max-width: 80ch; margin: 0 0 8px; }
+.tsu-root .tsu-pg-foot-body strong { color: var(--tsu-ink); }
+.tsu-root .tsu-pg-foot-body .tsu-pg-plain { font-size: var(--tsu-fs-12); }
+.tsu-root .tsu-pg-foot-nav ul { display: flex; flex-wrap: wrap; gap: 0 24px; margin: 0 0 12px; font: 400 var(--tsu-fs-14)/1.3 var(--tsu-font-body); }
+.tsu-root .tsu-pg-foot-cols { display: grid; gap: 4px 40px; }
+@container tsu-sec (min-width: 52rem) { .tsu-root .tsu-pg-foot-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.tsu-root .tsu-pg-privacy { color: var(--tsu-ink); }
+
+/* ---- motion: only the disclosure chevron turns, and only when motion is welcome ------ */
+
+@media (prefers-reduced-motion: no-preference) {
+  .tsu-root .tsu-pg-chev { transition: transform var(--tsu-dur-fast) var(--tsu-ease-standard); }
+}
+
+/* ---- forced colours --------------------------------------------------------------------- */
+
+@media (forced-colors: active) {
+  .tsu-root .tsu-pg-lvl, .tsu-root .tsu-pg-swatch { forced-color-adjust: none; outline: 2px solid CanvasText; }
+  .tsu-root .tsu-pg-model, .tsu-root .tsu-pg-flag, .tsu-root .tsu-pg-glyph { border-color: CanvasText; color: CanvasText; }
+  .tsu-root .tsu-pg-seg-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .tsu-root .tsu-pg-sec a:focus-visible, .tsu-root .tsu-pg-sec button:focus-visible, .tsu-root .tsu-pg-sec .tsu-pg-sum:focus-visible,
+  .tsu-root .tsu-pg-sec .tsu-pg-h2:focus-visible, .tsu-root .tsu-pg-safety a:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
+  .tsu-root .tsu-pg-sec .tsu-pg-btn, .tsu-root .tsu-pg-seg { border-color: ButtonText; }
+  .tsu-root .tsu-pg-safety, .tsu-root .tsu-pg-safety-line { color: CanvasText; }
+  .tsu-root .tsu-pg-safety .tsu-pg-safety-tel { color: LinkText; }
+}
+
+
+/* ---- print: white paper, dark inks, level faces keep their colour ------------------------- */
+/* The ink and surface tokens are re-set for paper inside the sections, so every rule above
+   prints dark on white; a few marks then get their own paper colours. */
+
+@media print {
+  .tsu-root .tsu-pg-frame, .tsu-root .tsu-pg-sec, .tsu-root .tsu-pg-safety {
+    --tsu-ink-strong: #000000; --tsu-ink: #111111; --tsu-ink-soft: #333333; --tsu-ink-muted: #333333; --tsu-ink-faint: #555555;
+    --tsu-surface-base: #FFFFFF; --tsu-surface-raised: #FFFFFF; --tsu-surface-overlay: #FFFFFF; --tsu-surface-hover: #FFFFFF;
+    --tsu-line: #999999; --tsu-line-strong: #999999; --tsu-rule-strong: #000000; --tsu-keyline: #000000;
+    --tsu-amber: #8A5A00; --tsu-coastal: #0F766E; --tsu-face-selected: #000000; --tsu-ink-on-selected: #FFFFFF;
+  }
+  .tsu-root .tsu-pg { display: block; max-width: none; padding: 0; }
+  .tsu-root .tsu-pg-sec { margin: 0 0 18px; padding-top: 10px; }
+  .tsu-root .tsu-pg-lvl, .tsu-root .tsu-pg-swatch, .tsu-root .tsu-pg-seg-btn[aria-pressed="true"] { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .tsu-root .tsu-pg-lvl { color: #000000; box-shadow: inset 0 0 0 1px #000000; }
+  .tsu-root .tsu-pg-lvl[data-level="not_reported"], .tsu-root .tsu-pg-lvl[data-level="unknown"] { background: #FFFFFF; box-shadow: inset 0 0 0 1.5px #000000; }
+  .tsu-root .tsu-pg-sum { margin: 0; padding-inline: 0; }
+  .tsu-root .tsu-pg-chev { display: none; }
+  .tsu-root .tsu-pg-sec a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 0.6875rem; overflow-wrap: anywhere; }
+  .tsu-root .tsu-pg-item, .tsu-root .tsu-pg-ci, .tsu-root .tsu-pg-ct, .tsu-root .tsu-pg-table tr, .tsu-root .tsu-pg-safety { break-inside: avoid; }
+  /* Closed disclosures print open: the bulletin's forecast start times, observations
+     and full text, and every area of a coastal alert. A disclosure opened only for
+     paper takes the full width, as an open one does on screen. */
+  .tsu-root .tsu-pg-ci-acts > .tsu-pg-det-small { flex-basis: 100%; }
+}
+/* On its own: an engine that does not know ::details-content drops only this rule.
+   The JS fallback (beforeprint in sections.js) covers those engines. */
+@media print {
+  .tsu-root .tsu-pg-frame details::details-content { content-visibility: visible; display: block; }
+}

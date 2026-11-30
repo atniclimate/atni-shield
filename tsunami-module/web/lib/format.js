@@ -38,8 +38,11 @@ const M_TO_FT = 3.28084;
 // "not estimated" even if a central value is present.
 export function fmtAmplitudeRange(low, high) {
   if (!isNumber(low) || !isNumber(high)) return NOT_ESTIMATED;
-  const lo = Math.min(low, high);
-  const hi = Math.max(low, high);
+  // A negative end or a low end above the high end is not a range: nothing
+  // is made of it.
+  if (low < 0 || high < 0 || low > high) return NOT_ESTIMATED;
+  const lo = low;
+  const hi = high;
   return lo.toFixed(2) + " to " + hi.toFixed(2) + " m (" +
     (lo * M_TO_FT).toFixed(1) + " to " + (hi * M_TO_FT).toFixed(1) + " ft)";
 }

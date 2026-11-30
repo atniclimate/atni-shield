@@ -1,0 +1,429 @@
+/* Arrival list (decision B). Colour, type, spacing, radius and motion come
+   only from the frozen A-calm tokens (scratch/design/proposals/A-calm/system.md
+   section 1). Every selector starts with .tsu-root.
+
+   One loud thing: the now line, a 2 px rule in white ink (never the wave's
+   red). Everything else is quiet: grey inks, hairlines, the level colour only
+   on a level face, amber only beside the word "unofficial" or "model", sea
+   green only for official coastal alerts.
+
+   Three parts above the rows (ui/arrivals.js): the head scrolls away; the bar
+   (regions, filters, Local | UTC) and the label line stick, so the controls
+   are in reach from anywhere in the list. */
+
+.tsu-root .tsu-arr {
+  container: tsu-arr / inline-size;
+  /* Its own stacking context: the sticky bar and label line (z-index 2 and 3)
+     stay inside the list, so the find field's suggestions (a z-indexed
+     sibling above the list) are never painted under them (phone-1). */
+  isolation: isolate;
+  /* Control height: 44 px wherever a finger may be the pointer; a compact 32
+     px row with a mouse only (WCAG 2.5.8 is 24). */
+  --tsu-arr-ctl-h: 2rem;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--tsu-arr-bg, var(--tsu-surface-raised));
+  color: var(--tsu-ink);
+  font: 400 var(--tsu-fs-14)/1.4 var(--tsu-font-body);
+  text-align: left;
+}
+@media (any-pointer: coarse) {
+  .tsu-root .tsu-arr { --tsu-arr-ctl-h: var(--tsu-touch); }
+}
+.tsu-root .tsu-arr[data-fit="flow"] {
+  display: block;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+/* A row brought into view by focus lands below the stuck bar and label. On
+   the rows, not as scroll-padding on the box: with scroll-padding, focusing a
+   control in the stuck bar itself would scroll the list to "uncover" it. */
+.tsu-root .tsu-arr[data-fit="flow"] .tsu-arr-item { scroll-margin-top: var(--tsu-arr-sticky-h, 0px); }
+/* The component hides rows and lines with the hidden attribute; a class that
+   sets display must never undo it. */
+.tsu-root .tsu-arr [hidden], .tsu-root .tsu-arr[hidden] { display: none !important; }
+/* Resets in :where() so they never outrank a class rule below. */
+.tsu-root :where(.tsu-arr) :where(h2, p, ol, li) { margin: 0; padding: 0; }
+.tsu-root :where(.tsu-arr) :where(button) {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.tsu-root .tsu-arr .tsu-num { font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1; }
+.tsu-root .tsu-arr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- head: scrolls away ---------------------------------------------------- */
+.tsu-root .tsu-arr-head { flex: none; display: grid; gap: 2px; padding: 12px var(--tsu-gutter) 8px; }
+.tsu-root .tsu-arr-title { font: 700 var(--tsu-fs-16)/1.2 var(--tsu-font-display); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-arr-count { font: 700 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink); }
+.tsu-root .tsu-arr-lead, .tsu-root .tsu-arr-clock { font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); max-width: var(--tsu-measure); }
+.tsu-root .tsu-arr-err { display: flex; gap: 8px; align-items: flex-start; font: 700 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-amber); }
+/* The phone's Arrival times panel names itself in its own bar ("Back to map,
+   Arrival times"): the list's title is kept for screen readers only there
+   (art-15). These are the conditions under which the base sheet shows that
+   bar (tsunami.css sections 13 and 14). */
+@container tsu (max-width: 63.99rem) {
+  .tsu-root .tsu-listpanel .tsu-arr-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tsu-root .tsu-listpanel .tsu-arr-head { padding-top: 4px; padding-bottom: 6px; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  @container tsu (min-width: 40rem) and (max-width: 63.99rem) {
+    .tsu-root .tsu-listpanel .tsu-arr-title { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+    .tsu-root .tsu-listpanel .tsu-arr-head { padding-top: 12px; padding-bottom: 8px; }
+  }
+}
+
+/* ---- bar: the controls, two short lines ----------------------------------- */
+.tsu-root .tsu-arr-bar {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  padding: 4px var(--tsu-gutter) 2px;
+  background: var(--tsu-arr-bg, var(--tsu-surface-raised));
+  border-top: 1px solid var(--tsu-line);
+  overflow-anchor: none;
+}
+.tsu-root .tsu-arr[data-fit="flow"][data-pin="all"] .tsu-arr-bar { position: sticky; top: 0; }
+
+/* Segmented groups: each cell carries its own border (the cells overlap by
+   1 px), so a cell is the full control height and the line is no taller. */
+.tsu-root :is(.tsu-arr-regions, .tsu-arr-switch) { display: grid; }
+.tsu-root :is(.tsu-arr-reg, .tsu-arr-sw) { border: 1px solid var(--tsu-line-strong); }
+.tsu-root :is(.tsu-arr-reg, .tsu-arr-sw) + :is(.tsu-arr-reg, .tsu-arr-sw) { margin-left: -1px; }
+.tsu-root :is(.tsu-arr-reg, .tsu-arr-sw):first-child { border-radius: var(--tsu-radius-md) 0 0 var(--tsu-radius-md); }
+.tsu-root :is(.tsu-arr-reg, .tsu-arr-sw):last-child { border-radius: 0 var(--tsu-radius-md) var(--tsu-radius-md) 0; }
+.tsu-root :is(.tsu-arr-reg, .tsu-arr-sw):is([aria-pressed="true"], :focus-visible) { z-index: 1; }
+
+/* Region: six equal segments, code and count on one line. */
+.tsu-root .tsu-arr-regions { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.tsu-root .tsu-arr-reg {
+  position: relative;
+  min-height: var(--tsu-arr-ctl-h);
+  min-width: 0;
+  padding: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: 4px;
+  background: var(--tsu-surface-overlay);
+  color: var(--tsu-ink-soft);
+  text-align: center;
+}
+.tsu-root .tsu-arr-code { font: 700 var(--tsu-fs-12)/1.15 var(--tsu-font-display); letter-spacing: 0.02em; color: var(--tsu-ink-strong); }
+.tsu-root .tsu-arr-n { font: 400 var(--tsu-fs-12)/1.15 var(--tsu-font-body); }
+
+/* Filters and the clock switch share the second line. A filter's count drops
+   under its word before anything leaves the line. */
+.tsu-root .tsu-arr-ctl { display: flex; flex-wrap: wrap; gap: 2px 4px; }
+/* At large text each filter takes its own line rather than widen the list. */
+.tsu-root .tsu-arr-filters { flex: 1 1 0; display: flex; flex-wrap: wrap; gap: 4px; }
+/* Equal shares of the line; a filter wraps to its own line only when its
+   word no longer fits beside the other (200 percent text), never sooner. */
+.tsu-root .tsu-arr-filter {
+  position: relative;
+  flex: 1 1 0;
+  min-height: var(--tsu-arr-ctl-h);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  text-align: left;
+  background: var(--tsu-surface-overlay);
+  border: 1px solid var(--tsu-line-strong);
+  border-radius: var(--tsu-radius-md);
+}
+.tsu-root .tsu-arr-f1 { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; min-width: 0;
+  font: 700 var(--tsu-fs-12)/1.2 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-arr-fw { white-space: nowrap; }
+.tsu-root .tsu-arr-fn { font-weight: 400; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-arr-filter .tsu-arr-g { color: var(--tsu-amber); }
+
+.tsu-root .tsu-arr-switch { flex: none; grid-template-columns: auto auto; }
+.tsu-root .tsu-arr-sw {
+  position: relative;
+  min-height: var(--tsu-arr-ctl-h);
+  min-width: var(--tsu-arr-ctl-h);
+  padding: 0 8px;
+  font: 700 var(--tsu-fs-12)/1 var(--tsu-font-body);
+  color: var(--tsu-ink-soft);
+  background: var(--tsu-surface-overlay);
+}
+
+/* Only while the list is cut to one county: that, and the way back. */
+.tsu-root .tsu-arr-area { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
+  font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-arr-btn {
+  position: relative;
+  min-height: var(--tsu-arr-ctl-h);
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  font: 700 var(--tsu-fs-12)/1 var(--tsu-font-body);
+  color: var(--tsu-ink-strong);
+  background: var(--tsu-surface-overlay);
+  border: 1px solid var(--tsu-keyline);
+  border-radius: var(--tsu-radius-md);
+}
+
+/* Pressed and selected invert: white face, dark ink. */
+.tsu-root :is(.tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter)[aria-pressed="true"] {
+  background: var(--tsu-face-selected);
+  color: var(--tsu-ink-on-selected);
+  border-color: var(--tsu-face-selected);
+}
+.tsu-root :is(.tsu-arr-reg, .tsu-arr-filter)[aria-pressed="true"] :is(.tsu-arr-code, .tsu-arr-n, .tsu-arr-f1, .tsu-arr-fn, .tsu-arr-g) {
+  color: var(--tsu-ink-on-selected);
+}
+.tsu-root .tsu-arr-filter[aria-pressed="true"] .tsu-arr-disc { border-color: var(--tsu-ink-on-selected); }
+
+/* ---- the label line, sticky under the bar ---------------------------------- */
+.tsu-root .tsu-arr-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+/* The browser's own scroll anchoring keeps the reader's row in place when a
+   font swap or a wrap changes heights above it; the component's keyed
+   anchoring (by site id) covers browsers without it. The bar and the label
+   line are never an anchor. */
+.tsu-root .tsu-arr[data-fit="flow"] .tsu-arr-body { overflow: visible; min-height: auto; }
+
+.tsu-root .tsu-arr-sticky {
+  flex: none;
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 1px;
+  /* Ragged-right text: the right gutter can be narrower, so the exact label
+     keeps one line in a 360 px rail or phone. */
+  padding: 4px 10px 5px var(--tsu-gutter);
+  background: var(--tsu-arr-bg, var(--tsu-surface-raised));
+  border-bottom: 1px solid var(--tsu-line-strong);
+  overflow-anchor: none;
+}
+.tsu-root .tsu-arr[data-fit="flow"] .tsu-arr-sticky { position: sticky; top: var(--tsu-arr-bar-h, 0px); }
+/* The label's dashed glyph hangs in the gutter, so the exact label keeps one
+   line wherever the text fits the column (a 360 px phone, every rail). */
+.tsu-root .tsu-arr-label { position: relative; font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-amber); }
+.tsu-root .tsu-arr-label .tsu-arr-g { position: absolute; top: 0.25em; right: calc(100% + 3px); }
+.tsu-root .tsu-arr-method, .tsu-root .tsu-arr-official { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-arr-official { color: var(--tsu-ink); }
+.tsu-root .tsu-arr-withheld { font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-amber); }
+
+/* ---- rows ---------------------------------------------------------------------- */
+.tsu-root .tsu-arr-list { list-style: none; }
+/* Off-screen rows skip rendering, so a tick, a filter or a Local | UTC change
+   lays out only the rows in view. The browser remembers each row's last size. */
+.tsu-root .tsu-arr-item { border-bottom: 1px solid var(--tsu-line); content-visibility: auto; contain-intrinsic-size: auto 3.125rem; }
+.tsu-root .tsu-arr-row {
+  display: block;
+  width: 100%;
+  min-height: var(--tsu-touch);
+  padding: 6px var(--tsu-gutter);
+  text-align: left;
+  color: var(--tsu-ink);
+  background: transparent;
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* Name and window share the first line wherever a short name fits beside the
+   window (a 324 px rail, a 360 px phone): a long name wraps inside its own
+   column and the window stays at the right, so most rows are two lines. */
+.tsu-root .tsu-arr-l1 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 12px; }
+.tsu-root .tsu-arr-who { flex: 1 1 6.5rem; min-width: 0; overflow-wrap: anywhere; }
+.tsu-root .tsu-arr-name { font: 700 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink-strong); }
+/* A real space precedes each (ui/arrivals.js); the margin adds the rest of the gap. */
+.tsu-root .tsu-arr-q { margin-left: 2px; font: 400 var(--tsu-fs-12)/1.3 var(--tsu-font-body); color: var(--tsu-ink-soft); white-space: nowrap; }
+.tsu-root .tsu-arr-rc { margin-left: 2px; font: 400 var(--tsu-fs-12)/1.3 var(--tsu-font-body); color: var(--tsu-ink-muted); white-space: nowrap; }
+.tsu-root .tsu-arr-when { flex: 0 1 auto; text-align: right; font: 700 var(--tsu-fs-14)/1.3 var(--tsu-font-body); color: var(--tsu-ink); }
+.tsu-root .tsu-arr-ws, .tsu-root .tsu-arr-we { white-space: nowrap; }
+.tsu-root .tsu-arr-item.is-untimed .tsu-arr-when { font-weight: 400; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-arr-l2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 2px 12px;
+  margin-top: 2px;
+  font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body);
+  color: var(--tsu-ink);
+}
+.tsu-root .tsu-arr-st { color: var(--tsu-ink); }
+.tsu-root .tsu-arr-x { display: inline-flex; gap: 6px; align-items: flex-start; min-width: 0; }
+.tsu-root .tsu-arr-x-model { color: var(--tsu-amber); }
+.tsu-root .tsu-arr-x-warn { color: var(--tsu-amber); font-weight: 700; }
+.tsu-root .tsu-arr-x-info { color: var(--tsu-ink-soft); }
+.tsu-root .tsu-arr-x .tsu-arr-g { margin-top: 0.22em; }
+.tsu-root .tsu-arr-x .tsu-arr-disc { margin-top: 0.16em; }
+
+/* A 320 px phone: the filters drop their small glyphs (their words say the
+   same), so filters and Local | UTC keep one line. */
+@container tsu-arr (max-width: 21rem) {
+  .tsu-root .tsu-arr-filter > :is(.tsu-arr-g, .tsu-arr-disc) { display: none; }
+}
+/* A narrow list (a phone at 200 percent text) puts the window under the name. */
+@container tsu-arr (max-width: 20rem) {
+  .tsu-root .tsu-arr-who { flex-basis: 100%; }
+  .tsu-root .tsu-arr-when { text-align: left; }
+}
+/* A wide list (the phone panel on a tablet) keeps one reading measure: the
+   name and its window stay within one glance (art-24). The panel's face
+   continues to the right. */
+@container tsu-arr (min-width: 44rem) {
+  .tsu-root .tsu-arr-head, .tsu-root .tsu-arr-bar, .tsu-root .tsu-arr-sticky, .tsu-root .tsu-arr-list, .tsu-root .tsu-arr-empty { max-width: 40rem; }
+}
+
+/* ---- glyphs and faces ---------------------------------------------------------- */
+.tsu-root .tsu-arr-g { flex: none; display: inline-block; width: 0.625rem; height: 0.625rem; border: 1px solid currentColor; }
+.tsu-root .tsu-arr-g-dashed { border: 1.5px dashed currentColor; }
+.tsu-root .tsu-arr-g-struck {
+  background: linear-gradient(to top right, transparent calc(50% - 0.75px), currentColor calc(50% - 0.75px), currentColor calc(50% + 0.75px), transparent calc(50% + 0.75px));
+}
+.tsu-root .tsu-arr-disc {
+  flex: none;
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--tsu-coastal);
+  border: 1px solid var(--tsu-keyline);
+}
+.tsu-root .tsu-arr-disc.is-warning { margin-left: 3px; margin-right: 3px; box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
+.tsu-root .tsu-arr-lvl {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.375rem;
+  padding: 0 0.375rem;
+  border-radius: var(--tsu-radius-sm);
+  font: 700 var(--tsu-fs-12)/1 var(--tsu-font-display);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--tsu-ink-on-selected);
+  background: var(--tsu-arr-lvl-c, var(--tsu-lvl-not-reported));
+}
+.tsu-root .tsu-arr-lvl-warning { --tsu-arr-lvl-c: var(--tsu-lvl-warning); }
+.tsu-root .tsu-arr-lvl-advisory { --tsu-arr-lvl-c: var(--tsu-lvl-advisory); }
+.tsu-root .tsu-arr-lvl-watch { --tsu-arr-lvl-c: var(--tsu-lvl-watch); }
+.tsu-root .tsu-arr-lvl-information { --tsu-arr-lvl-c: var(--tsu-lvl-information); }
+.tsu-root .tsu-arr-lvl-no_threat { --tsu-arr-lvl-c: var(--tsu-lvl-no-threat); }
+.tsu-root .tsu-arr-lvl-under_evaluation { --tsu-arr-lvl-c: var(--tsu-lvl-under-evaluation); }
+.tsu-root :is(.tsu-arr-lvl-not_reported, .tsu-arr-lvl-unknown) { color: var(--tsu-ink-strong); box-shadow: inset 0 0 0 1px var(--tsu-keyline); }
+
+/* ---- the now line: ink, never the map's red front -------------------------------- */
+/* Ragged right like the label line, so "Now 11:12 pm AKST. Windows above
+   have opened (model)." keeps one line in a 360 px rail or phone. */
+.tsu-root .tsu-arr-now {
+  padding: 4px 10px 5px var(--tsu-gutter);
+  border-top: 2px solid var(--tsu-ink-strong);
+  border-bottom: 1px solid var(--tsu-line);
+  background: var(--tsu-surface-base);
+  font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body);
+  color: var(--tsu-ink-soft);
+}
+.tsu-root .tsu-arr-now b { font-weight: 700; color: var(--tsu-ink-strong); }
+
+.tsu-root .tsu-arr-empty { padding: 16px var(--tsu-gutter); font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body); color: var(--tsu-ink); }
+
+/* ---- states -------------------------------------------------------------------------- */
+@media (hover: hover) {
+  .tsu-root .tsu-arr-row:hover { background: var(--tsu-surface-overlay); }
+  .tsu-root :is(.tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter, .tsu-arr-btn):not([aria-pressed="true"]):hover { background: var(--tsu-surface-hover); }
+}
+.tsu-root .tsu-arr-item.is-hover .tsu-arr-row { background: var(--tsu-surface-overlay); }
+.tsu-root :is(.tsu-arr-row, .tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter, .tsu-arr-btn):active { background: var(--tsu-glass-press); }
+
+/* Selected: the whole row inverts (A-calm list recipe; the gauge section's
+   label cell uses the same face). */
+.tsu-root .tsu-arr-item.is-selected .tsu-arr-row { background: var(--tsu-face-selected); color: var(--tsu-ink-on-selected); }
+.tsu-root .tsu-arr-item.is-selected :is(.tsu-arr-name, .tsu-arr-q, .tsu-arr-rc, .tsu-arr-when, .tsu-arr-l2, .tsu-arr-st, .tsu-arr-x) { color: var(--tsu-ink-on-selected); }
+.tsu-root .tsu-arr-item.is-selected .tsu-arr-disc { border-color: var(--tsu-ink-on-selected); }
+.tsu-root .tsu-arr-item.is-selected .tsu-arr-disc.is-warning { box-shadow: 0 0 0 2px var(--tsu-face-selected), 0 0 0 3.5px var(--tsu-ink-on-selected); }
+.tsu-root .tsu-arr-item.is-selected .tsu-arr-lvl { box-shadow: 0 0 0 1px var(--tsu-ink-on-selected); }
+
+/* Focus: the two-ring DDM focus, drawn inside full-width rows and segment cells. */
+.tsu-root :is(.tsu-arr-row, .tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter, .tsu-arr-btn):focus { outline: none; }
+.tsu-root :is(.tsu-arr-row, .tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter, .tsu-arr-btn):focus-visible {
+  outline: 2px solid var(--tsu-focus-inner);
+  outline-offset: -4px;
+  box-shadow: inset 0 0 0 2px var(--tsu-focus-outer), inset 0 0 0 6px var(--tsu-focus-outer);
+}
+.tsu-root .tsu-arr-item.is-selected .tsu-arr-row:focus-visible,
+.tsu-root :is(.tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter)[aria-pressed="true"]:focus-visible {
+  outline-color: var(--tsu-ink-on-selected);
+  box-shadow: none;
+}
+/* A compact control is too short for the inset casing: the ring sits on its edge. */
+.tsu-root :is(.tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter, .tsu-arr-btn):focus-visible { outline-offset: -2px; box-shadow: inset 0 0 0 4px var(--tsu-focus-outer); }
+.tsu-root :is(.tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter)[aria-pressed="true"]:focus-visible { box-shadow: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tsu-root :is(.tsu-arr-row, .tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter, .tsu-arr-btn) {
+    transition: background-color var(--tsu-dur-micro) var(--tsu-ease-standard);
+  }
+}
+
+/* ---- forced colours: every word in system colours; the level colour stays as a swatch ---
+   No element that carries text opts out of forced colours (readers critique,
+   must fix 5). The level word takes the theme's ink on the theme's ground in a
+   frame; the level's own colour stays beside it as a small square with no
+   text (A-calm section 10: the level still shows), like the coastal disc. */
+@media (forced-colors: active) {
+  .tsu-root .tsu-arr-disc { forced-color-adjust: none; outline: 1px solid CanvasText; }
+  .tsu-root .tsu-arr-lvl {
+    forced-color-adjust: auto;
+    gap: 0.375rem;
+    color: CanvasText;
+    background: Canvas;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+  .tsu-root .tsu-arr-lvl::before {
+    content: "";
+    flex: none;
+    width: 0.625rem;
+    height: 0.625rem;
+    forced-color-adjust: none;
+    background: var(--tsu-arr-lvl-c, transparent);
+    outline: 1px solid CanvasText;
+  }
+  .tsu-root .tsu-arr-g { border-color: CanvasText; }
+  .tsu-root .tsu-arr-bar, .tsu-root .tsu-arr-sticky { background: Canvas; }
+  .tsu-root .tsu-arr-item.is-selected .tsu-arr-row,
+  .tsu-root :is(.tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter)[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .tsu-root :is(.tsu-arr-lvl-not_reported, .tsu-arr-lvl-unknown)::before { display: none; }
+  .tsu-root .tsu-arr-item.is-selected .tsu-arr-row :not(.tsu-arr-lvl, .tsu-arr-disc),
+  .tsu-root :is(.tsu-arr-reg, .tsu-arr-filter)[aria-pressed="true"] :not(.tsu-arr-disc) { color: HighlightText; border-color: HighlightText; }
+  .tsu-root :is(.tsu-arr-row, .tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter, .tsu-arr-btn):focus-visible { outline: 3px solid Highlight; outline-offset: -3px; box-shadow: none; }
+  .tsu-root .tsu-arr-item.is-selected .tsu-arr-row:focus-visible { outline-color: HighlightText; }
+  .tsu-root .tsu-arr-now { border-top: 3px solid CanvasText; }
+  .tsu-root :is(.tsu-arr-sw, .tsu-arr-reg, .tsu-arr-filter, .tsu-arr-btn) { border: 1px solid ButtonText; }
+}
+
+/* ---- print: every listed row, unscrolled; the controls do not print ------------------ */
+@media print {
+  .tsu-root .tsu-arr, .tsu-root .tsu-arr[data-fit="flow"] { display: block; height: auto; overflow: visible; }
+  .tsu-root .tsu-arr-body { overflow: visible; border-top: 0; }
+  .tsu-root .tsu-arr-sticky, .tsu-root .tsu-arr-bar { position: static; }
+  .tsu-root :is(.tsu-arr-switch, .tsu-arr-regions, .tsu-arr-filters, .tsu-arr-area .tsu-arr-btn) { display: none; }
+  .tsu-root .tsu-listpanel .tsu-arr-title { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+  .tsu-root .tsu-arr-item { break-inside: avoid; }
+  .tsu-root .tsu-arr-item.is-selected .tsu-arr-row { background: transparent; color: var(--tsu-ink); box-shadow: inset 3px 0 0 var(--tsu-ink-strong); }
+  .tsu-root .tsu-arr-lvl, .tsu-root .tsu-arr-disc { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
