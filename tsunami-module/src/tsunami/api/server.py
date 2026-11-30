@@ -351,6 +351,15 @@ def export_static(hub: Hub, out_dir: Path) -> list[Path]:
         "hazard_zones": assemble.read_json(paths.CACHE / "hazard" / "hazard_zones.geojson", EMPTY_FC),
         "basemap": {"land": "land", "bathymetry": [], "attribution": "NOAA NCEI ETOPO 2022; Natural Earth"},
     }
+    # Shaded-depth images travel with the payloads; their urls are relative to the data folder.
+    meta = assemble.read_json(paths.BASEMAP / "basemap.json", None)
+    if meta and meta.get("bathymetry"):
+        import shutil
+        (out_dir / "basemap").mkdir(parents=True, exist_ok=True)
+        for im in meta["bathymetry"]:
+            name = Path(im["url"]).name
+            shutil.copyfile(paths.BASEMAP / name, out_dir / "basemap" / name)
+        payloads["basemap"] = meta
     written = []
     for name, obj in payloads.items():
         path = out_dir / f"{name}.json"

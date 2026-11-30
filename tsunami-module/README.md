@@ -280,6 +280,10 @@ Management and Climate Readiness response regions (Open Government Licence -
 British Columbia); Oregon DOGAMI Open-File Report O-13-19; Washington
 Geological Survey Digital Data Series 22.
 
+## Acknowledgements
+
+Background photograph on the map page: Patrick Freeland.
+
 ## License
 
 PolyForm Noncommercial License 1.0.0. See `LICENSE.md` in the repository root.

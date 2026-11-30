@@ -1,4 +1,4 @@
-"""The precedence rule (CLAUDE.md rule 1), applied in one place.
+"""The precedence rule (the module's first rule: official status wins), applied in one place.
 
 Official status wins: NTWC or PTWC bulletin, then instrument observations, then
 this module's model. The module never shows an alert level lower than the

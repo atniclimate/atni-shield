@@ -56,8 +56,16 @@ def _cmd_replay(args) -> int:
 
 def _cmd_export_static(args) -> int:
     from .api import server
-    hub = server.Hub(mode="replay", fixture=args.name)
-    hub.start()
+    if args.live:
+        hub = server.Hub(mode="live", fixture=args.name, event_id=args.event_id)
+        hub._seed_official_history()
+        hub.poll_official()
+        hub._load_site_zones()
+        hub.poll_event()
+        hub.poll_observations()
+    else:
+        hub = server.Hub(mode="replay", fixture=args.name)
+        hub.start()
     for p in server.export_static(hub, Path(args.dir)):
         print(p)
     return 0
@@ -100,9 +108,11 @@ def main(argv=None) -> int:
     p.add_argument("--event-id", help="USGS event id (live mode)")
     p.set_defaults(fn=_cmd_snapshot)
 
-    p = sub.add_parser("export-static", help="write the replay's API payloads as static JSON files")
+    p = sub.add_parser("export-static", help="write the API payloads as static JSON files (replay by default)")
     p.add_argument("--name", default=DEFAULT_REPLAY)
     p.add_argument("--dir", default="web/fixtures")
+    p.add_argument("--live", action="store_true", help="poll the live sources once instead of replaying")
+    p.add_argument("--event-id", help="USGS event id to model (live mode)")
     p.set_defaults(fn=_cmd_export_static)
 
     args = ap.parse_args(argv)
