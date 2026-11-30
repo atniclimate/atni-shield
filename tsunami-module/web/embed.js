@@ -30,7 +30,7 @@ import {
 } from "./lib/status.js";
 import { geoMessage, haversineKm, nearestSite } from "./lib/tracking.js";
 import { sheetReduce, swipeAction, tapRadiusKm, tapText, tsunamiNamedView } from "./lib/ui.js";
-import { coastalSiteIndex } from "./lib/coastal.js";
+import { coastalSiteIndex, coastalZoneFeatures, ringIndex } from "./lib/coastal.js";
 import {
   bounds360, clampMinutes, collectionPoints, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, nowStep
 } from "./lib/wavefront.js";
@@ -153,6 +153,10 @@ export function mount(element, options) {
     views: [],
     viewById: new Map(),
     coastalIndex: new Map(),
+    // NWS zone outlines of the coastal alerts in force, and the coastal index
+    // the map's rings use (places in a drawn zone carry no ring).
+    czones: { fc: EMPTY_FC, drawn: new Set(), counts: { warning: 0, other: 0 } },
+    ringIndex: new Map(),
     stations: [],
     isoIndex: isochroneIndex(null),
     clock: { kind: "none", referenceMs: null, now: () => null },
@@ -710,9 +714,13 @@ export function mount(element, options) {
       S.rawById = new Map(((d.sites && Array.isArray(d.sites.features) ? d.sites.features : [])
         .filter((f) => f && f.properties).map((f) => [f.properties.site_id, f.properties])));
     }
-    if (viewsChanged || made.state !== d.state) {
+    if (viewsChanged || made.state !== d.state || made.czones !== d.coastal_zones) {
+      const stateChanged = viewsChanged || made.state !== d.state;
       made.state = d.state;
-      S.coastalIndex = coastalSiteIndex(d.state || null, S.views);
+      made.czones = d.coastal_zones;
+      if (stateChanged) S.coastalIndex = coastalSiteIndex(d.state || null, S.views);
+      S.czones = coastalZoneFeatures(d.state || null, d.coastal_zones || null);
+      S.ringIndex = ringIndex(S.coastalIndex, S.views, S.czones.drawn);
     }
     if (made.observations !== d.observations) {
       made.observations = d.observations;
@@ -776,7 +784,7 @@ export function mount(element, options) {
   // names it instead of silently drawing nothing.
   function payloadProblem(name, value) {
     const isObject = !!value && typeof value === "object" && !Array.isArray(value);
-    if (["hazard_zones", "site_areas", "land", "source", "isochrones", "sites"].indexOf(name) >= 0) {
+    if (["hazard_zones", "site_areas", "land", "source", "isochrones", "sites", "coastal_zones"].indexOf(name) >= 0) {
       return isObject && Array.isArray(value.features) ? null : "the file holds no list of features";
     }
     if (name === "basemap") return isObject && (value.land || value.bathymetry) ? null : "the file holds no basemap";
@@ -843,6 +851,7 @@ export function mount(element, options) {
         // new status gives their state or province.
         takeState(peek.value);
         applyData();
+        loadCoastalZones();
       }
       // The place list and the gauge readings of that build.
       const missing = [];
@@ -875,6 +884,20 @@ export function mount(element, options) {
     } finally {
       S.refreshing = false;
     }
+  }
+
+  // The NWS zone outlines of the coastal alerts (optional). A copy without
+  // them, or a failed request, leaves the rings on the places; nothing is
+  // reported missing.
+  function loadCoastalZones() {
+    if (opts.data) return Promise.resolve();
+    return fetchOne("coastal_zones").then((r) => {
+      if (S.destroyed) return;
+      const next = r.ok ? r.value : null;
+      if (!next && !S.data.coastal_zones) return;
+      S.data.coastal_zones = next;
+      applyData();
+    });
   }
 
   async function firstLoad() {
@@ -935,6 +958,7 @@ export function mount(element, options) {
     S.data.state = first.state;
     setClock(first.state);
     applyData();
+    loadCoastalZones();
     // Places as soon as they are read; a slow gauge file does not hold them.
     Object.assign(S.data, await take(["sites"]));
     if (S.destroyed) return;
@@ -975,6 +999,7 @@ export function mount(element, options) {
       S.conn.error = null;
       takeState(got.state);
       applyData();
+      loadCoastalZones();
       Object.assign(S.data, await rest);
       if (S.destroyed) return;
       const key = solutionKey(S.data.state, S.data.sites);
@@ -1624,7 +1649,8 @@ export function mount(element, options) {
 
   // A key swatch drawn the way the map draws the mark (lib/marks.js).
   function keySwatch(key) {
-    const css = { front: "tsu-sw-wave", hour: "tsu-sw-iso", epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal" };
+    const css = { front: "tsu-sw-wave", hour: "tsu-sw-iso", epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal",
+      czone: "tsu-sw-czone", "czone-warning": "tsu-sw-czone-warning" };
     if (css[key]) return h("span", { class: "legend-swatch " + css[key], "aria-hidden": "true" });
     const ns = "http://www.w3.org/2000/svg";
     const svg = doc.createElementNS(ns, "svg");
@@ -1653,9 +1679,10 @@ export function mount(element, options) {
 
     // What each mark means, with how many are on the map now. Redrawn only
     // when a word or a count changes.
-    const rows = keyRows(markCounts(markFeatures(S.views, S.coastalIndex).features), {
+    const rows = keyRows(markCounts(markFeatures(S.views, S.ringIndex).features), {
       gauges: S.stations.filter((s) => s.lon !== null && s.lat !== null).length,
-      unchecked: uncheckedRegions(S.data.state || null)
+      unchecked: uncheckedRegions(S.data.state || null),
+      zones: S.czones.counts
     });
     const extras = [
       S.layers.areas ? ["tsu-sw-area", "Outline: Tribal lands"] : null,
@@ -1853,7 +1880,7 @@ export function mount(element, options) {
   function addLayers() {
     const map = S.map;
     const src = (id, extra) => map.addSource(id, Object.assign({ type: "geojson", data: EMPTY_FC }, extra || {}));
-    ["land", "hazard", "areas", "iso", "quake", "me"].forEach((id) => src(id));
+    ["land", "hazard", "czones", "areas", "iso", "quake", "me"].forEach((id) => src(id));
     // Promoted ids: the hover feature-state and the selected filter survive every setData.
     src("sites", { promoteId: "site_id" });
     src("gauges", { promoteId: "station_id" });
@@ -1865,6 +1892,12 @@ export function mount(element, options) {
     // level colour; the scenario label stays on the map while they are shown.
     map.addLayer({ id: "hazard-fill", type: "fill", source: "hazard", layout: { visibility: "none" }, paint: { "fill-color": C.hazard, "fill-opacity": 0.12 } });
     map.addLayer({ id: "hazard-line", type: "line", source: "hazard", layout: { visibility: "none" }, paint: { "line-color": C.hazard, "line-width": 1.2, "line-dasharray": [3, 2] } });
+    // NWS coastal alert zones, as the official zone outlines: sea green, never a
+    // tsunami level colour. A warning zone is filled brighter and outlined thicker.
+    const czWarn = ["==", ["get", "kind"], "warning"];
+    map.addLayer({ id: "czone-fill", type: "fill", source: "czones", paint: { "fill-color": C.coastal, "fill-opacity": ["case", czWarn, 0.26, 0.1] } });
+    map.addLayer({ id: "czone-line", type: "line", source: "czones", layout: { "line-join": "round" },
+      paint: { "line-color": C.coastal, "line-width": ["case", czWarn, 2, 1.25], "line-opacity": ["case", czWarn, 1, 0.85] } });
     // Tribal lands from the coast band; below it they are specks beside the marks.
     const isArea = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false];
     map.addLayer({ id: "areas-fill", type: "fill", source: "areas", minzoom: 6, filter: isArea, paint: { "fill-color": C.ink, "fill-opacity": 0.05 } });
@@ -1916,10 +1949,11 @@ export function mount(element, options) {
     };
     set("land", [d.land], () => d.land);
     set("hazard", [d.hazard_zones], () => d.hazard_zones);
+    set("czones", [S.czones.fc], () => S.czones.fc);
     set("areas", [d.site_areas], () => d.site_areas);
     set("iso", [d.isochrones], () => d.isochrones);
     set("quake", [d.source], () => d.source);
-    set("sites", [S.views, S.coastalIndex], () => markFeatures(S.views, S.coastalIndex));
+    set("sites", [S.views, S.ringIndex], () => markFeatures(S.views, S.ringIndex));
     set("gauges", [S.stations], () => gaugeFeatures(S.stations));
     S.propsById = new Map(((d.sites && d.sites.features) || []).map((f) => [f && f.properties ? f.properties.site_id : null, (f && f.properties) || {}]));
     S.stationById = new Map(S.stations.map((s) => [String(s.id), s]));
@@ -1948,7 +1982,7 @@ export function mount(element, options) {
     updateEpiCue();
   }
 
-  // The shaded depth, dimmed (lib/marks.js SHELF_PAINT) so every mark reaches 3:1.
+  // The shaded depth (lib/marks.js SHELF_PAINT).
   // True when a path resolves to the host this page came from.
   function ownHost(url) {
     try {
@@ -2307,10 +2341,10 @@ export function mount(element, options) {
   // A rupture patch or an official hazard zone under the point (their popups).
   function fillAt(point) {
     const map = S.map;
-    const layers = ["rupture-fill", "hazard-fill"].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
+    const layers = ["rupture-fill", "hazard-fill", "czone-fill"].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
     if (!layers.length) return null;
     const f = map.queryRenderedFeatures([[point.x - 2, point.y - 2], [point.x + 2, point.y + 2]], { layers })[0];
-    return f ? { kind: f.layer.id === "rupture-fill" ? "rupture" : "hazard", props: f.properties || {} } : null;
+    return f ? { kind: f.layer.id === "rupture-fill" ? "rupture" : f.layer.id === "czone-fill" ? "czone" : "hazard", props: f.properties || {} } : null;
   }
 
   // One mousemove listener: the mark under a mouse lights (feature-state) and the read-out
@@ -2572,7 +2606,7 @@ export function mount(element, options) {
       const ev = eventView(S.data.state || null);
       if (ev && ev.lon !== null) openPopup([ev.lon, ev.lat], epicentrePopup(), "other");
     } else if (plan.do === "fill" && fill && lngLat) {
-      openPopup(lngLat, fill.kind === "rupture" ? rupturePopup(fill.props) : hazardPopup(fill.props), "other");
+      openPopup(lngLat, fill.kind === "rupture" ? rupturePopup(fill.props) : fill.kind === "czone" ? czonePopup(fill.props) : hazardPopup(fill.props), "other");
     } else if (plan.do === "close-popup") {
       closePopup();
     } else if (plan.do === "deselect") {
@@ -2720,6 +2754,16 @@ export function mount(element, options) {
         fact("Length x width", num(p.length_km, 0, "km") + " x " + num(p.width_km, 0, "km")),
         fact("Scaling relation", fmtText(p.scaling))),
       h("p", { class: "tsu-pop-label" }, unofficial()));
+  }
+
+  function czonePopup(p) {
+    return h("div", { class: "tsu-pop" },
+      h("p", { class: "tsu-pop-title" }, fmtText(p.events)),
+      h("dl", { class: "tsu-pop-facts" },
+        fact("Zone", fmtText(p.name) + " (" + fmtText(p.zone) + ")"),
+        fact("Issued by", fmtText(p.issuer)),
+        fact("In force", fmtText(p.until))),
+      h("p", { class: "tsu-pop-label" }, "Official NWS coastal alert zone. Not a tsunami level; it does not change the tsunami status."));
   }
 
   function hazardPopup(p) {

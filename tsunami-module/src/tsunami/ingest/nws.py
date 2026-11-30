@@ -3,6 +3,7 @@
 Endpoints (confirmed with one request each on 2026-11-30):
   https://api.weather.gov/alerts/active?event=Tsunami%20Warning,Tsunami%20Advisory,Tsunami%20Watch
   https://api.weather.gov/points/LAT,LON      (properties.forecastZone)
+  https://api.weather.gov/zones/forecast/UGC   (zone outline, for the map; added 2026-11-30)
 
 Only alerts with status "Actual" count. Test messages are ignored. Network
 failure never raises.
@@ -221,6 +222,91 @@ def fetch_active_coastal_alerts(*, cache) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# NWS zone outlines of the coastal alerts in force (geometry only).
+# The alerts name public forecast zones (UGC) and carry no geometry of their
+# own, so the map draws each zone's official outline from
+# api.weather.gov/zones/forecast/<UGC>. Outlines change rarely: a stored copy
+# is reused for a week. They are simplified for the map (about 500 m) and
+# never used for anything but drawing. US public data, T0.
+
+ZONE_URL = "https://api.weather.gov/zones/forecast/%s"
+ZONE_MAX_AGE_S = 7 * 24 * 3600
+ZONE_SIMPLIFY_DEG = 0.005
+ZONE_DIGITS = 4
+ZONE_LIMIT = 80
+ZONE_ATTRIBUTION = "Zone outlines: US National Weather Service (api.weather.gov), simplified for the map."
+
+
+def zone_key(code: str) -> str:
+    return "nws_zone_%s.json" % re.sub(r"[^A-Za-z0-9_-]", "_", str(code))
+
+
+def _round_coords(c, digits):
+    if isinstance(c, (list, tuple)) and c and isinstance(c[0], (int, float)):
+        return [round(float(c[0]), digits), round(float(c[1]), digits)]
+    return [_round_coords(x, digits) for x in c]
+
+
+def zone_outline(text: str, *, tolerance: float = ZONE_SIMPLIFY_DEG, digits: int = ZONE_DIGITS):
+    """(geometry dict, name) of a /zones/forecast/<UGC> answer, simplified, or (None, None)."""
+    try:
+        from shapely.geometry import mapping, shape
+
+        data = json.loads(text)
+        geom = shape(data["geometry"])
+        name = (data.get("properties") or {}).get("name") or None
+    except Exception:
+        return None, None
+    if geom.is_empty or geom.geom_type not in ("Polygon", "MultiPolygon"):
+        return None, None
+    small = geom.simplify(tolerance, preserve_topology=True)
+    if small.is_empty:
+        return None, None
+    m = mapping(small)
+    return {"type": m["type"], "coordinates": _round_coords(m["coordinates"], digits)}, name
+
+
+def coastal_zone_shapes(coastal: dict | None, *, cache, delay_s: float = POLITE_DELAY_S,
+                        limit: int = ZONE_LIMIT) -> dict:
+    """GeoJSON outlines of the NWS public zones named by the coastal alerts in force.
+
+    Only geometry and the zone name travel; which alert covers a zone stays in
+    the state payload. A zone whose outline could not be fetched is listed in
+    "missing" (the map then keeps its rings on those places). Never raises.
+    """
+    codes = []
+    for a in (coastal or {}).get("alerts") or []:
+        if (a or {}).get("issuer") != "NWS":
+            continue
+        for z in a.get("zones") or []:
+            if isinstance(z, str) and _UGC_RE.match(z) and not is_marine_zone(z) and z not in codes:
+                codes.append(z)
+    features, missing, fetched = [], [], []
+    requests = 0
+    for code in codes[:limit]:
+        url = ZONE_URL % code
+        stored = cache.load(zone_key(code))
+        if not (stored is not None and stored.source_url == url) and requests and delay_s and not cache.replay:
+            time.sleep(delay_s)
+        if not (stored is not None and stored.source_url == url):
+            requests += 1
+        entry = cache.fetch(zone_key(code), url, max_age_s=ZONE_MAX_AGE_S, validate=_is_json_object)
+        geom, name = zone_outline(entry.text) if entry.has_data else (None, None)
+        if geom is None:
+            missing.append(code)
+            continue
+        fetched.append(entry.retrieved_at)
+        features.append({"type": "Feature",
+                         "properties": {"zone": code, "name": name, "source_url": entry.source_url,
+                                        "retrieved_at": entry.retrieved_at},
+                         "geometry": geom})
+    missing.extend(codes[limit:])
+    return {"type": "FeatureCollection", "tier": "T0", "attribution": ZONE_ATTRIBUTION,
+            "simplified_deg": ZONE_SIMPLIFY_DEG, "missing": missing,
+            "retrieved_at": max(fetched) if fetched else None, "features": features}
+
+
+# ---------------------------------------------------------------------------
 # site -> zone
 
 
@@ -401,5 +487,5 @@ def site_zones(sites: list, *, cache, store_path=None, delay_s: float = POLITE_D
 
 
 __all__ = ["fetch_active_tsunami_alerts", "fetch_active_coastal_alerts", "fetch_nws_coastal_alerts",
-           "parse_coastal_alerts",
+           "parse_coastal_alerts", "coastal_zone_shapes", "zone_outline", "zone_key",
            "site_zones", "parse_alerts", "zone_from_point", "point_key"]

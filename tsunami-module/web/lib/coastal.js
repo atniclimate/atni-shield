@@ -226,3 +226,68 @@ export function coastalAbsenceView(state) {
     missing: []
   };
 }
+
+// ---- NWS zone polygons ----------------------------------------------------------
+// The official forecast-zone outlines of the coastal alerts in force, from the
+// coastal_zones payload (geometry only, from api.weather.gov/zones, simplified
+// by the build). Which zones are drawn, and the kind each is drawn as, come
+// from the status payload's own alert list: a zone outline that no alert in
+// the status names is never drawn, so a zones file from another build cannot
+// show an alert that is not in force. A zone named by more than one alert is
+// drawn as the most serious kind (the list's own order, most serious first).
+const KIND_RANK = { warning: 0, watch: 1, advisory: 2, statement: 3 };
+
+export function coastalZoneFeatures(state, zonesPayload) {
+  const empty = { type: "FeatureCollection", features: [] };
+  const drawn = new Set();
+  const counts = { warning: 0, other: 0 };
+  const v = coastalView(state);
+  const feats = zonesPayload && Array.isArray(zonesPayload.features) ? zonesPayload.features : [];
+  if (!v.show || !feats.length) return { fc: empty, drawn, counts };
+  const byZone = new Map();
+  for (const it of v.items) {
+    for (const z of it.zones) {
+      const prev = byZone.get(z);
+      const rank = (k) => (Object.prototype.hasOwnProperty.call(KIND_RANK, k) ? KIND_RANK[k] : 9);
+      if (!prev) byZone.set(z, { kind: it.kind, events: [it.event], issuer: it.issuer, until: it.until });
+      else {
+        if (prev.events.indexOf(it.event) < 0) prev.events.push(it.event);
+        if (rank(it.kind) < rank(prev.kind)) Object.assign(prev, { kind: it.kind, issuer: it.issuer, until: it.until });
+      }
+    }
+  }
+  const out = [];
+  for (const f of feats) {
+    const p = (f && f.properties) || {};
+    const zone = p.zone ? String(p.zone) : "";
+    const g = f && f.geometry;
+    if (!zone || !byZone.has(zone) || drawn.has(zone)) continue;
+    if (!g || (g.type !== "Polygon" && g.type !== "MultiPolygon") || !Array.isArray(g.coordinates)) continue;
+    const a = byZone.get(zone);
+    drawn.add(zone);
+    if (a.kind === "warning") counts.warning += 1;
+    else counts.other += 1;
+    out.push({
+      type: "Feature",
+      properties: { zone, name: p.name ? String(p.name) : zone, kind: a.kind, events: a.events.join(", "), issuer: a.issuer, until: a.until },
+      geometry: g
+    });
+  }
+  return { fc: { type: "FeatureCollection", features: out }, drawn, counts };
+}
+
+// The coastal index for the map's rings: places whose NWS zone is drawn as an
+// outline carry no ring of their own (the outline says it); every other place
+// in an alerted area keeps its ring (a British Columbia place, or a zone whose
+// outline could not be fetched). The list and the place card keep the full index.
+export function ringIndex(index, views, drawn) {
+  if (!index || !drawn || !drawn.size) return index;
+  const zoneOf = new Map();
+  for (const v of views || []) if (v && v.id) zoneOf.set(v.id, v.nwsZone ? String(v.nwsZone) : "");
+  const out = new Map();
+  for (const [id, e] of index) {
+    if (drawn.has(zoneOf.get(id) || "")) continue;
+    out.set(id, e);
+  }
+  return out;
+}

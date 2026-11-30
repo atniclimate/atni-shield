@@ -56,18 +56,11 @@ export const MAP_COLOURS = {
   }
 };
 
-// The shaded depth under the marks, dimmed so every mark reaches 3:1 on the
-// brightest shelf (decision C: "about 0.5"). Measured in scratch/build/M
-// (measure.mjs, the 99th-percentile ground under the places): at 0.55 sea
-// green is 2.3:1, at 0.45 3.1:1, at 0.40 3.8:1 or more for every mark. At
-// local zoom the image turns into blocks, so it fades further.
-// The image is coarse: past zoom 5 its cells show as stair-steps along every
-// coast, so it has faded out before the zoom a chosen place opens at (6.5),
-// and the coast there is the smooth edge of the land on flat water.
+// The shaded depth under the marks, at the strength the page had before the
+// design pass (owner, 2026-11-30: "restore the bathymetry"). It stays on at
+// every zoom; the marks carry their own dark casings.
 export const SHELF_PAINT = {
-  "raster-brightness-max": 0.22,
-  "raster-saturation": -0.35,
-  "raster-opacity": ["interpolate", ["linear"], ["zoom"], 5, 1, 6.25, 0],
+  "raster-opacity": 0.85,
   "raster-fade-duration": 0
 };
 
@@ -202,7 +195,7 @@ function standInForm(lvl) {
 // vocabulary is there before it is needed; rare marks appear only when used.
 //   counts: markCounts(); opts: { gauges: number, unchecked: ["BC"] }
 // Row: { key, group, swatch, text, count (number | null), countText }
-export function keyRows(counts, { gauges = null, unchecked = [] } = {}) {
+export function keyRows(counts, { gauges = null, unchecked = [], zones = null } = {}) {
   const c = Object.assign(markCounts([]), counts || {});
   const row = (key, group, text, count) => ({
     key, group, swatch: key, text,
@@ -233,6 +226,9 @@ export function keyRows(counts, { gauges = null, unchecked = [] } = {}) {
   }
   if (c.evaluating) rows.push(row("evaluating", PLACES, "Purple ring: official level under evaluation", c.evaluating));
   if (c.unreported) rows.push(row("unreported", PLACES, "Hollow grey dot: official level not reported", c.unreported));
+  // NWS zone outlines (lib/coastal.js coastalZoneFeatures): counted in zones, not places.
+  if (zones && zones.warning) rows.push(row("czone-warning", COAST, "Sea-green area, bright outline: NWS coastal warning zone", zones.warning));
+  if (zones && zones.other) rows.push(row("czone", COAST, "Sea-green outline: NWS coastal advisory, watch or statement zone", zones.other));
   if (c.coastalWarning) rows.push(row("coastal-warning", COAST, "Sea-green ring, two when zoomed in: inside a coastal warning area (NWS or Environment Canada)", c.coastalWarning));
   if (c.coastalOther) rows.push(row("coastal", COAST, "One sea-green ring: inside a coastal advisory, watch or statement area", c.coastalOther));
   if (Array.isArray(unchecked) && unchecked.length) {

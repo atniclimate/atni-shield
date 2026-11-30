@@ -557,7 +557,7 @@ export function wheelPolicy(s) {
 //        fill: { kind: "rupture" | "hazard", id } | null (a fill under the pointer) }
 // Returns { do, kind, id, delay }:
 //   do "select" (a place), "gauge" (its popup), "epicentre" (its popup),
-//      "fill" (rupture or hazard popup), "close-popup", "deselect",
+//      "fill" (rupture, hazard or coastal zone popup), "close-popup", "deselect",
 //      "nothing-near" (touch: say nothing is in reach), "none".
 //   delay > 0: wait that long and drop the action if a double click comes.
 // A mouse click on open water lets go of the place (click-away); a finger
@@ -579,7 +579,9 @@ export function clickPlan(s) {
   if (pick && pick.kind === "gauge") return { do: "gauge", kind: "gauge", id: pick.id, delay };
   if (pick && pick.kind === "epicentre") return { do: "epicentre", kind: "epicentre", id: "epicentre", delay };
   if (st.popupOpen) return { do: "close-popup", kind: null, id: null, delay: DOUBLE_CLICK_MS };
-  if (st.fill) return { do: "fill", kind: st.fill.kind, id: st.fill.id === undefined ? null : st.fill.id, delay: DOUBLE_CLICK_MS };
+  // A coastal alert zone covers the land along the coast: with a place open, a
+  // press there lets go of the place (click-away) instead of opening the zone.
+  if (st.fill && !(st.fill.kind === "czone" && st.selectedId)) return { do: "fill", kind: st.fill.kind, id: st.fill.id === undefined ? null : st.fill.id, delay: DOUBLE_CLICK_MS };
   if (touch) return st.selectedId ? { do: "none", kind: null, id: null, delay: 0 } : { do: "nothing-near", kind: null, id: null, delay: DOUBLE_CLICK_MS };
   if (st.selectedId) return { do: "deselect", kind: "place", id: st.selectedId, delay: DOUBLE_CLICK_MS };
   return { do: "none", kind: null, id: null, delay: 0 };

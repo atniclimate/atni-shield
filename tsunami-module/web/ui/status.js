@@ -33,6 +33,9 @@
 
 import { DETAIL_PARTS, PIN_RATIO, detailsView, pinWanted, stackView, statusChange } from "../lib/statusnotes.js";
 
+// Official levels shown as a floating button instead of a full-width band.
+const QUIET_LEVELS = new Set(["information", "no_threat"]);
+
 const ICON = {
   chevron: "M6 9l6 6 6-6",
   back: "M15 18l-6-6 6-6",
@@ -116,7 +119,8 @@ export function createStatus(ctx) {
   const doorBtn = h("button", {
     type: "button", class: "tsu-band-door", "aria-expanded": "false", "aria-controls": panelId, "data-fk": "status-details",
     onclick: () => setOpen(!open, false, doorBtn)
-  }, h("span", { class: "tsu-band-door-word" }, "Details"), sr(" about the official status"), icon("chevron", "tsu-band-chev"));
+  }, h("span", { class: "tsu-band-door-word" }, "Details"), sr(" about the official status"), icon("chevron", "tsu-band-chev"),
+  h("span", { class: "tsu-band-q", "aria-hidden": "true" }, "?"));
   const band = h("div", { class: "tsu-band tsu-lvl-not_reported tsu-band-ink-light" },
     h("span", { class: "tsu-band-lead" }, levelEl, flagsEl), verifyEl, doorBtn);
 
@@ -333,7 +337,12 @@ export function createStatus(ctx) {
 
   function patchStack(v) {
     let changed = false;
-    const bandCls = "tsu-band tsu-lvl-" + v.band.levelKey + " tsu-band-ink-" + v.band.ink;
+    // A level that asks no action of anyone (information, no threat) is a
+    // small floating button, the level word and a "?" that opens Details,
+    // and gives its 44 px row back to the map. Watch, advisory, warning and
+    // a status that could not be read keep the full band.
+    const quiet = QUIET_LEVELS.has(v.band.levelKey);
+    const bandCls = "tsu-band tsu-lvl-" + v.band.levelKey + " tsu-band-ink-" + v.band.ink + (quiet ? " tsu-band-quiet" : "");
     changed = setClass(band, bandCls) || changed;
     changed = setText(levelEl, v.band.levelShort) || changed;
     changed = patchFlags(flagsEl, v.band.flags) || changed;

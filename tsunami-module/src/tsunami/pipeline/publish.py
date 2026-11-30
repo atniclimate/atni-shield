@@ -36,7 +36,7 @@ from ..api import precedence
 SKIP_DIRS = {"fixtures", "tools", "node_modules", "data"}
 SKIP_FILES = {"package.json", "package-lock.json", ".gitignore"}
 PAYLOADS = ("state", "sites", "isochrones", "source", "observations", "site_areas", "land",
-            "hazard_zones", "basemap")
+            "hazard_zones", "basemap", "coastal_zones")
 PROJECT_NOTE = ("This public copy is rebuilt about every %d minutes from official sources; "
                 "the page shows its own data-as-of time.")
 _OLD_NOTE = re.compile(r"This public copy (?:does not update by itself: data as of [^.<]*\.|"
@@ -107,6 +107,9 @@ def check_payloads(data_dir: Path) -> dict:
         raise PublishError("state does not carry the unofficial-model label")
     if "official" not in state or "sources" not in state:
         raise PublishError("state is incomplete (official / sources)")
+    zones = json.loads((data_dir / "coastal_zones.json").read_text(encoding="utf-8"))
+    if zones.get("tier") != "T0":
+        raise PublishError("coastal zone outlines are not stamped T0")
     return state
 
 

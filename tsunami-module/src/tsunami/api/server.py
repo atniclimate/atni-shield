@@ -45,6 +45,7 @@ class Hub:
         self.official: dict | None = None
         self.observations: dict | None = None
         self.coastal: dict | None = None        # official NWS coastal flood / high surf / storm surge alerts
+        self.coastal_zones: dict | None = None  # NWS zone outlines of those alerts (geometry only)
         self.impact: dict | None = None
         self.eta: dict | None = None            # result of pipeline.eta_run.run
         self.site_zones: dict = {}
@@ -162,6 +163,13 @@ class Hub:
                 self.coastal = got
         except Exception as exc:
             self.log(f"coastal alert poll failed: {exc!r}")
+        # The official outline of every NWS zone those alerts name, for the map.
+        try:
+            shapes = nws.coastal_zone_shapes(self.coastal, cache=self.cache)
+            with self.lock:
+                self.coastal_zones = shapes
+        except Exception as exc:
+            self.log(f"coastal zone outlines failed: {exc!r}")
 
     def _remember(self, st: dict | None) -> None:
         code = (st or {}).get("event_code")
@@ -276,6 +284,10 @@ class Hub:
         with self.lock:
             return self.observations or {"stations": []}
 
+    def coastal_zones_payload(self) -> dict:
+        with self.lock:
+            return self.coastal_zones or {"type": "FeatureCollection", "tier": "T0", "missing": [], "features": []}
+
 
 def create_app(hub: Hub):
     from fastapi import FastAPI, HTTPException
@@ -323,6 +335,10 @@ def create_app(hub: Hub):
     def observations():
         return JSONResponse(hub.observations_payload(), headers=headers)
 
+    @app.get("/api/coastal_zones")
+    def coastal_zones():
+        return JSONResponse(hub.coastal_zones_payload(), headers=headers)
+
     @app.get("/api/site_areas")
     def site_areas():
         return cached("site_areas", lambda: assemble.read_json(paths.SITES / "tribal_site_areas.geojson", EMPTY_FC))
@@ -359,6 +375,7 @@ def export_static(hub: Hub, out_dir: Path) -> list[Path]:
     payloads = {
         "state": hub.state_payload(), "sites": hub.sites_payload(), "isochrones": hub.isochrones,
         "source": hub.source, "observations": hub.observations_payload(),
+        "coastal_zones": hub.coastal_zones_payload(),
         "site_areas": assemble.read_json(paths.SITES / "tribal_site_areas.geojson", EMPTY_FC),
         "land": assemble.land_geojson("50m"),
         "hazard_zones": assemble.read_json(paths.CACHE / "hazard" / "hazard_zones.geojson", EMPTY_FC),
