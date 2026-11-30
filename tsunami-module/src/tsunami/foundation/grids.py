@@ -2,7 +2,9 @@
 
 Grid A, basin: 160E to 115W, 30N to 66N at 2 arc-minutes, on a continuous
 0 to 360 longitude axis so the antimeridian is an ordinary column.
-Grid B, Pacific Northwest nest: 130W to 121W, 41.5N to 51.5N at 15 arc-seconds.
+Grid B, Pacific Northwest nest: 134W to 121W, 41.5N to 55.5N at 15 arc-seconds. The
+SPEC box (130W to 121W, 41.5N to 51.5N) was widened so the British Columbia coast,
+Haida Gwaii and the mainland fjords are resolved for the BC First Nations layer.
 
 Source for both: NOAA NCEI ETOPO 2022 15 arc-second, served by NOAA CoastWatch
 ERDDAP. Grid A is the 15 arc-second grid decimated by 8 (point sample), because
@@ -28,7 +30,7 @@ ETOPO_LICENSE = ("NOAA NCEI ETOPO 2022 (DOI 10.25921/fd45-gt74). Free to use and
 RAW_FILES = {
     "etopo15s_stride8_160E_180.nc": ERDDAP + "?z[(30):8:(66)][(160):8:(180)]",
     "etopo15s_stride8_180_115W.nc": ERDDAP + "?z[(30):8:(66)][(-180):8:(-115)]",
-    "etopo15s_pnw_130W_121W.nc": ERDDAP + "?z[(41.5):1:(51.5)][(-130):1:(-121)]",
+    "etopo15s_pnw_134W_121W_to_55p5N.nc": ERDDAP + "?z[(41.5):1:(55.5)][(-134):1:(-121)]",
 }
 
 
@@ -124,7 +126,7 @@ def build_grid_a(raw_dir: Path = paths.BATHY, out: Path = paths.GRID_A) -> Path:
 
 
 def build_grid_b(raw_dir: Path = paths.BATHY, out: Path = paths.GRID_B) -> Path:
-    lat, lon, z = _read_raw(raw_dir / "etopo15s_pnw_130W_121W.nc")
+    lat, lon, z = _read_raw(raw_dir / "etopo15s_pnw_134W_121W_to_55p5N.nc")
     depth = np.where(z < 0, -z, np.nan).astype("float32")
     _write(out, "grid B Pacific Northwest 15 arc-second", lat, lon, depth, _ocean_mask(depth), False,
            "ETOPO 2022 15 arc-second; " + ERDDAP)

@@ -30,6 +30,23 @@ _WC94 = {
     "normal":      ((-1.88, 0.50), (-1.14, 0.35)),
     "all":         ((-2.44, 0.59), (-1.01, 0.32)),
 }
+# The coefficients above were checked on 2026-11-30 UTC against Table 2A of the paper
+# (rows log(RLD) = a + b * M and log(RW) = a + b * M) and match it.
+
+# Same table: standard deviation of log10(RLD) and of log10(RW), by slip type.
+WC94_LOG10_SD = {
+    "strike-slip": (0.15, 0.14),
+    "reverse":     (0.16, 0.15),
+    "normal":      (0.17, 0.12),
+    "all":         (0.16, 0.15),
+}
+# Same table: moment-magnitude range of the data behind each regression.
+WC94_MAGNITUDE_RANGE = {
+    "strike-slip": (4.8, 8.1),
+    "reverse":     (4.8, 7.6),
+    "normal":      (5.2, 7.3),
+    "all":         (4.8, 8.1),
+}
 
 
 def slip_type(rake_deg: float | None) -> str:

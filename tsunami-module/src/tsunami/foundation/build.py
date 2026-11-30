@@ -77,10 +77,12 @@ def write_manifest() -> dict:
     add(paths.GRID_A, None, grids.ETOPO_LICENSE, "Grid A basin 2 arc-minute, 0-360 longitude",
         derived_from=["etopo15s_stride8_160E_180.nc", "etopo15s_stride8_180_115W.nc"])
     add(paths.GRID_B, None, grids.ETOPO_LICENSE, "Grid B Pacific Northwest 15 arc-second",
-        derived_from=["etopo15s_pnw_130W_121W.nc"])
+        derived_from=["etopo15s_pnw_134W_121W_to_55p5N.nc"])
     for p in (paths.SITES_GEOJSON, paths.SITES / "tribal_site_areas.geojson", paths.SITES_CANDIDATES):
-        add(p, None, sites.SOURCE["license"], "Tribal location layer (T0, Census AIANNH)",
-            derived_from=[str(paths.RAW_AIANNH), str(paths.RAW_COUNTIES)])
+        add(p, None, sites.SOURCE["license"] + "; " + sites.SOURCE_BC["license"],
+            "Tribal location layer (T0: Census AIANNH; BC First Nations from the Cascadia Nation registry)",
+            derived_from=[str(paths.RAW_AIANNH), str(paths.RAW_COUNTIES), str(paths.RAW_CASCADIA)],
+            note=sites.SOURCE_BC["attribution"] + ". BC tier: " + sites.SOURCE_BC["tier_basis"])
     hz = paths.CACHE / "hazard"
     add(hz / "dogami_distant_raw.geojson",
         "https://services8.arcgis.com/8PAo5HGmvRMlF2eU/arcgis/rest/services/DOGAMI_Tsunami_Evacuation_Zones_2013/FeatureServer/0",
@@ -99,6 +101,24 @@ def write_manifest() -> dict:
                              "sha256": _sha256(p), "bytes": p.stat().st_size,
                              "license": "US Government work, public domain", "tier": "T0",
                              "note": "read in place from the operator's raw-data library; not copied"})
+    reg = paths.RAW_CASCADIA / "MANIFEST.tsv"
+    if reg.exists():
+        upstream.append({"path": str(paths.RAW_CASCADIA), "read_only": True,
+                         "source_url": "https://open.canada.ca/ (ISC First Nation Locations; NRCan Aboriginal Lands of Canada)",
+                         "manifest_tsv_sha256": _sha256(reg),
+                         "source_commit": "pnw-tribal-dashboard 94dd21be42a12046431abdd073be62a89622a5b3",
+                         "license": sites.SOURCE_BC["license"], "tier": "T0",
+                         "tier_basis": sites.SOURCE_BC["tier_basis"],
+                         "note": "registry index and boundary files read in place; contacts not read; not copied"})
+    wa = paths.CACHE / "hazard" / "ger_portal_tsunami_hazard.zip"
+    if wa.exists():
+        entries.append({"path": wa.relative_to(paths.ROOT).as_posix(),
+                        "role": "official hazard zones, Washington (not yet processed)",
+                        "source_url": "https://fortress.wa.gov/dnr/geologydata/publications/data_download/ger_portal_tsunami_hazard.zip",
+                        "retrieved_at": _mtime_utc(wa), "built_at": None, "sha256": _sha256(wa),
+                        "bytes": wa.stat().st_size,
+                        "license": "Washington Geological Survey, Digital Data Series 22, version 2.2 (public)",
+                        "tier": "T0"})
     manifest = {"manifest_version": 1,
                 "written_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "note": "data/cache is git-ignored; this manifest records what it should contain",

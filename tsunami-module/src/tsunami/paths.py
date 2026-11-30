@@ -30,6 +30,11 @@ RAW_COUNTIES = Path(os.environ.get(
     "TSUNAMI_COUNTY_ZIP", r"H:\raw-data\census-cartographic\GENZ2024\cb_2024_us_county_500k.zip"))
 
 
+# Shared governed Tribal data pool. Only the Cascadia Nation registry (T0) is read from it.
+TRIBAL_DATA = Path(os.environ.get("ATNI_TRIBAL_DATA", r"I:\Tribal-data"))
+RAW_CASCADIA = Path(os.environ.get("TSUNAMI_CASCADIA_REGISTRY", TRIBAL_DATA / "cascadia-registry"))
+
+
 def ensure_dirs() -> None:
     for p in (BATHY, BASEMAP, SITES, LIVE, OUT):
         p.mkdir(parents=True, exist_ok=True)

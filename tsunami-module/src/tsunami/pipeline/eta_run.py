@@ -42,8 +42,7 @@ SHELTERED_GROUPS = {"juan_de_fuca_san_juans", "north_puget_sound", "central_sout
 OPEN_GROUPS = {"alaska", "wa_outer_coast", "oregon_coast", "california", "british_columbia",
                "dart_buoy_position"}
 
-DISPLAY_ZONE = {"AK": "America/Anchorage", "WA": "America/Los_Angeles",
-                "OR": "America/Los_Angeles", "CA": "America/Los_Angeles"}
+DISPLAY_ZONE = sites_mod.STATE_ZONE
 
 
 def parse_utc(s: str | None) -> datetime | None:
@@ -54,6 +53,22 @@ def parse_utc(s: str | None) -> datetime | None:
 
 def iso(dt: datetime | None) -> str | None:
     return None if dt is None else dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def local_text(dt: datetime, zone: str, country: str | None) -> str:
+    """Local display time with an explicit zone.
+
+    United States sites use the zone abbreviation (PST, AKST). Canadian sites use the UTC
+    offset instead: British Columbia keeps one offset all year, and the abbreviation the
+    time-zone database gives for it is not the name people there use.
+    """
+    loc = dt.astimezone(ZoneInfo(zone))
+    if country == "CA":
+        off = loc.utcoffset().total_seconds() / 3600.0
+        sign = "+" if off >= 0 else "-"
+        hours = f"{abs(off):g}"
+        return loc.strftime("%Y-%m-%d %H:%M") + f" UTC{sign}{hours}"
+    return loc.strftime("%Y-%m-%d %H:%M %Z")
 
 
 def eta_uncertainty_min(eta_min: float, water_class: str) -> float:
@@ -180,9 +195,9 @@ def site_etas(sol: dict, event: dict) -> list[dict]:
                 row["eta_utc"] = iso(arr)
                 row["eta_earliest_utc"] = iso(arr - timedelta(minutes=unc))
                 row["eta_latest_utc"] = iso(arr + timedelta(minutes=unc))
-                zone = DISPLAY_ZONE.get(p.get("state") or "")
+                zone = p.get("time_zone") or DISPLAY_ZONE.get(p.get("state") or "")
                 if zone:
-                    row["eta_local"] = arr.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%d %H:%M %Z")
+                    row["eta_local"] = local_text(arr, zone, p.get("country"))
             notes = []
             if row["wet_cell_far"]:
                 notes.append("nearest tidal-water cell is more than 5 km from the site boundary")
@@ -196,8 +211,8 @@ def site_etas(sol: dict, event: dict) -> list[dict]:
 
 CSV_COLUMNS = ["site_id", "name", "name_full", "area_type", "state", "water_class",
                "eta_utc", "eta_earliest_utc", "eta_latest_utc", "eta_local",
-               "eta_minutes", "eta_uncertainty_minutes", "eta_note",
-               "shore_lat", "shore_lon", "grid", "wet_cell_distance_m", "wet_cell_far",
+               "eta_minutes", "eta_uncertainty_minutes", "eta_scope", "eta_note",
+               "shore_lat", "shore_lon", "grid", "wet_cell_distance_m", "wet_cell_far", "country", "time_zone",
                "method", "label", "event_id", "origin_time_utc", "data_as_of_utc", "source", "tier"]
 
 
@@ -279,7 +294,7 @@ def run(event: dict, out_dir: Path = paths.OUT, log=print) -> dict:
     meta = {"event_id": event["event_id"], "origin_time": event.get("origin_time"),
             "data_as_of": event.get("updated"), "method": tt.METHOD_LABEL, "label": UNOFFICIAL_LABEL,
             "eta_definition": "earliest modelled first arrival along the site's shoreline, if a tsunami was generated",
-            "site_source": sites_mod.SOURCE}
+            "site_source": sites_mod.SOURCE, "site_sources": [sites_mod.SOURCE, sites_mod.SOURCE_BC]}
     (out_dir / "eta_sites.geojson").write_text(
         json.dumps({"type": "FeatureCollection", "metadata": meta, "features": feats}), encoding="utf-8")
 

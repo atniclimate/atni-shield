@@ -15,6 +15,10 @@ UNOFFICIAL_LABEL = "UNOFFICIAL MODEL ESTIMATE - verify with tsunami.gov"
 # Ordered low to high. under_evaluation and not_reported carry no rank.
 RANK = {"no_threat": 0, "information": 1, "watch": 2, "advisory": 3, "warning": 4}
 UNRANKED = ("under_evaluation", "not_reported")
+# For comparing the model with official status: "no_threat" and "information" both mean that
+# no alert level is reached, so a model band of "information" (high end under the advisory
+# threshold) beside an official "no tsunami threat" is agreement, not a disagreement.
+ALERT_RANK = {"no_threat": 0, "information": 0, "watch": 1, "advisory": 2, "warning": 3}
 MODEL_BANDS = ("information", "advisory", "warning")
 
 
@@ -69,10 +73,9 @@ def official_level_for_site(state: str | None, official: dict | None, zone: str 
 def relation(official_level: str | None, model_band: str | None) -> str:
     if model_band not in MODEL_BANDS:
         return "no_model"
-    ro = rank(official_level)
-    if ro is None:
+    if rank(official_level) is None:
         return "no_official"
-    rm = RANK[model_band]
+    ro, rm = ALERT_RANK[official_level], ALERT_RANK[model_band]
     return "model_higher" if rm > ro else "model_lower" if rm < ro else "same"
 
 
