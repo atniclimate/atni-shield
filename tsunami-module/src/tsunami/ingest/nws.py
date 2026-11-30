@@ -105,6 +105,84 @@ def fetch_active_tsunami_alerts(*, cache) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Other official coastal hazards (coastal flood, high surf, storm surge).
+# These are separate NWS products. They are listed beside the tsunami status
+# and never change, raise or lower a tsunami level.
+
+COASTAL_EVENTS = ("Coastal Flood Warning", "Coastal Flood Watch", "Coastal Flood Advisory",
+                  "Coastal Flood Statement", "High Surf Warning", "High Surf Advisory",
+                  "Storm Surge Warning", "Storm Surge Watch")
+COASTAL_AREAS = ("AK", "WA", "OR", "CA")
+COASTAL_URL = ("https://api.weather.gov/alerts/active?event="
+               + ",".join(e.replace(" ", "%20") for e in COASTAL_EVENTS)
+               + "&area=" + ",".join(COASTAL_AREAS))
+KEY_COASTAL = "nws_alerts_active_coastal.json"
+_COASTAL_SET = {e.lower() for e in COASTAL_EVENTS}
+# Severity order for display only (most serious first); not a tsunami level.
+_COASTAL_ORDER = {"warning": 0, "watch": 1, "advisory": 2, "statement": 3}
+
+
+def parse_coastal_alerts(text: str) -> dict:
+    """{"alerts": [...], "updated": time or None}. Actual, non-cancel messages of COASTAL_EVENTS only."""
+    data = json.loads(text)
+    alerts = []
+    for feature in data.get("features") or []:
+        props = (feature or {}).get("properties") or {}
+        event = str(props.get("event") or "").strip()
+        if event.lower() not in _COASTAL_SET:
+            continue
+        if props.get("status") != "Actual" or props.get("messageType") == "Cancel":
+            continue
+        ugc = [z for z in ((props.get("geocode") or {}).get("UGC") or []) if isinstance(z, str)]
+        kind = event.rsplit(" ", 1)[-1].lower()
+        alerts.append({
+            "event": event, "kind": kind,
+            "headline": props.get("headline") or None,
+            "area_text": props.get("areaDesc") or None,
+            "sent": iso_z(parse_iso(props.get("sent"))),
+            "effective": iso_z(parse_iso(props.get("effective"))),
+            "onset": iso_z(parse_iso(props.get("onset"))),
+            "expires": iso_z(parse_iso(props.get("expires"))),
+            "ends": iso_z(parse_iso(props.get("ends"))),
+            "sender": props.get("senderName") or None,
+            "description": props.get("description") or None,
+            "instruction": props.get("instruction") or None,
+            "zones": ugc,
+            "source_url": props.get("@id") or feature.get("id") or None,
+        })
+    alerts.sort(key=lambda a: (_COASTAL_ORDER.get(a["kind"], 9), a["event"], a["area_text"] or ""))
+    return {"alerts": alerts, "updated": iso_z(parse_iso(data.get("updated")))}
+
+
+def fetch_active_coastal_alerts(*, cache) -> dict:
+    """Active NWS coastal flood, high surf and storm surge alerts for AK, WA, OR, CA. Never raises on network failure."""
+    entry = cache.fetch(KEY_COASTAL, COASTAL_URL, history=True, validate=_is_json_object)
+    blank = {"alerts": [], "status": "unavailable", "record_time": None, "retrieved_at": None,
+             "source_url": COASTAL_URL, "error": None, "label": COASTAL_LABEL}
+    if not entry.has_data:
+        return {**blank, "error": entry.error or "no data"}
+    try:
+        parsed = parse_coastal_alerts(entry.text)
+    except (ValueError, TypeError, AttributeError) as exc:
+        return {**blank, "error": "could not parse NWS alerts: %s" % exc}
+    sent = [a["sent"] for a in parsed["alerts"] if a["sent"]]
+    ref = cache.reference_time(entry.retrieved_at)
+    if entry.fresh:
+        status = "ok"
+    else:
+        since = age_seconds(ref, entry.retrieved_at)
+        status = "ok" if (since is not None and since <= BULLETIN_STALE_S) else "stale"
+    return {"alerts": parsed["alerts"], "status": status,
+            "record_time": max(sent) if sent else parsed["updated"],
+            "retrieved_at": entry.retrieved_at, "source_url": entry.source_url,
+            "error": entry.error, "label": COASTAL_LABEL}
+
+
+COASTAL_LABEL = ("Official NWS coastal alerts (coastal flood, high surf, storm surge). "
+                 "Separate from the tsunami status; they do not change it.")
+
+
+# ---------------------------------------------------------------------------
 # site -> zone
 
 
@@ -284,4 +362,5 @@ def site_zones(sites: list, *, cache, store_path=None, delay_s: float = POLITE_D
     return out
 
 
-__all__ = ["fetch_active_tsunami_alerts", "site_zones", "parse_alerts", "zone_from_point", "point_key"]
+__all__ = ["fetch_active_tsunami_alerts", "fetch_active_coastal_alerts", "parse_coastal_alerts",
+           "site_zones", "parse_alerts", "zone_from_point", "point_key"]

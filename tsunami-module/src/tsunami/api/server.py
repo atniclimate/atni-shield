@@ -44,6 +44,7 @@ class Hub:
         self.event: dict | None = None
         self.official: dict | None = None
         self.observations: dict | None = None
+        self.coastal: dict | None = None        # official NWS coastal flood / high surf / storm surge alerts
         self.impact: dict | None = None
         self.eta: dict | None = None            # result of pipeline.eta_run.run
         self.site_zones: dict = {}
@@ -150,6 +151,17 @@ class Hub:
                 self._remember(st)
         except Exception as exc:
             self.log(f"bulletin poll failed: {exc!r}")
+        self.poll_coastal()
+
+    def poll_coastal(self) -> None:
+        """Other official coastal hazards, on the bulletin's schedule. Shown beside, never merged into, the tsunami status."""
+        from ..ingest import nws
+        try:
+            got = nws.fetch_active_coastal_alerts(cache=self.cache)
+            with self.lock:
+                self.coastal = got
+        except Exception as exc:
+            self.log(f"coastal alert poll failed: {exc!r}")
 
     def _remember(self, st: dict | None) -> None:
         code = (st or {}).get("event_code")
@@ -257,6 +269,7 @@ class Hub:
                                       validation=(self.eta or {}).get("validation"), now=_now(),
                                       official_by_code=self._official_series())
             st["model_error"] = self.model_error
+            st["coastal_alerts"] = self.coastal
         return st
 
     def observations_payload(self) -> dict:

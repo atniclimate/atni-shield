@@ -368,6 +368,20 @@
 .tsu-root .tsu-chip-live:hover, .tsu-root .tsu-chip-live[aria-expanded="true"] { background: rgba(70, 55, 8, 0.95); }
 .tsu-root .tsu-chip-ctx { border-color: #FFFFFF; }
 .tsu-root .tsu-chip-model { background: rgba(44, 35, 4, 0.9); border: 1.5px dashed #E0B341; color: var(--tsu-amber-ink); }
+/* Other official coastal hazards (NWS): their own sea colour, never a tsunami level colour. */
+.tsu-root .tsu-chip-coastal { background: rgba(6, 52, 58, 0.94); border: 1px solid #2DD4BF; color: #CCFBF1; font-weight: 700; }
+.tsu-root .tsu-chip-coastal.tsu-chip-coastal-warning { border: 2px solid #FFFFFF; color: #FFFFFF; font-weight: 800; }
+.tsu-root .tsu-chip-coastal:hover, .tsu-root .tsu-chip-coastal[aria-expanded="true"] { background: rgba(10, 75, 82, 0.96); }
+.tsu-root .tsu-coastal-note { font-size: 0.8rem; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-coastal-list { list-style: none; display: flex; flex-direction: column; gap: 0.5rem; margin: 0.5rem 0; padding: 0; }
+.tsu-root .tsu-coastal-item { border-left: 3px solid #2DD4BF; padding: 0.15rem 0 0.15rem 0.6rem; }
+.tsu-root .tsu-coastal-item.tsu-coastal-warning { border-left-color: #FFFFFF; }
+.tsu-root .tsu-coastal-event { font-weight: 800; color: #FFFFFF; }
+.tsu-root .tsu-coastal-until { font-weight: 600; color: #CCFBF1; font-variant-numeric: tabular-nums; }
+.tsu-root .tsu-coastal-area { font-size: 0.85rem; color: var(--tsu-ink); }
+.tsu-root .tsu-coastal-headline, .tsu-root .tsu-coastal-instr { font-size: 0.8rem; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-sheet-coastal { color: #CCFBF1; }
+.tsu-root .tsu-sheet-coastal strong { color: #FFFFFF; }
 .tsu-root .tsu-chip-verify { color: #A5F3FC; text-decoration: underline; text-underline-offset: 2px; }
 
 /* Panels that open from the pill and the chips, under the header. */

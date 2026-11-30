@@ -35,7 +35,7 @@ import {
 } from "./lib/status.js";
 import { geoMessage, nearestSite, trackingView } from "./lib/tracking.js";
 import {
-  VERIFY_TEXT, contextChipView, liveChipView, modelChipView, pillView, placeView, sheetReduce,
+  VERIFY_TEXT, coastalForSite, coastalView, contextChipView, liveChipView, modelChipView, pillView, placeView, sheetReduce,
   statusPanelView, swipeAction, tapPick, tapRadiusKm, tapText
 } from "./lib/ui.js";
 import { EMERGENCY_LINE, SHAKING_LINE, resourcesView } from "./lib/resources.js";
@@ -157,6 +157,7 @@ export function mount(element, options) {
     sheet: "hint",
     statusOpen: false,
     chipOpen: false,
+    chipKind: "live",
     searchOpen: false,
     legendOpen: false,
     data: {},
@@ -330,7 +331,7 @@ export function mount(element, options) {
   pillBtn.addEventListener("click", () => setStatusOpen(!S.statusOpen));
 
   const liveChip = h("button", { type: "button", class: "tsu-chip tsu-chip-live", "aria-expanded": "false", "aria-controls": chipPanelId, hidden: true, "data-fk": "chip-live" });
-  liveChip.addEventListener("click", () => setChipOpen(!S.chipOpen));
+  liveChip.addEventListener("click", () => setChipOpen(!(S.chipOpen && S.chipKind === "live"), false, "live"));
   const ctxChip = h("button", { type: "button", class: "tsu-chip tsu-chip-ctx", "aria-controls": statusPanelId, hidden: true, "data-fk": "chip-ctx" });
   ctxChip.addEventListener("click", () => setStatusOpen(true));
   const modelChip = h("button", { type: "button", class: "tsu-chip tsu-chip-model", hidden: true, "data-fk": "chip-model" });
@@ -340,8 +341,10 @@ export function mount(element, options) {
     const head = compareCard.el.querySelector(".card-title");
     if (head) { head.tabIndex = -1; head.focus({ preventScroll: true }); }
   });
+  const coastalChip = h("button", { type: "button", class: "tsu-chip tsu-chip-coastal", "aria-expanded": "false", "aria-controls": chipPanelId, hidden: true, "data-fk": "chip-coastal" });
+  coastalChip.addEventListener("click", () => setChipOpen(!(S.chipOpen && S.chipKind === "coastal"), false, "coastal"));
   const verifyChip = link("https://www.tsunami.gov", VERIFY_TEXT, "tsu-chip tsu-chip-verify");
-  const elChips = h("div", { class: "tsu-chips" }, liveChip, ctxChip, modelChip, verifyChip);
+  const elChips = h("div", { class: "tsu-chips" }, coastalChip, liveChip, ctxChip, modelChip, verifyChip);
 
   const elStatusPanel = h("div", { class: "tsu-status-panel tsu-glass", id: statusPanelId, role: "region", "aria-label": "Official bulletin details", hidden: true });
   const elChipPanel = h("div", { class: "tsu-chip-panel tsu-glass", id: chipPanelId, role: "region", "aria-label": "About this copy", hidden: true });
@@ -522,12 +525,14 @@ export function mount(element, options) {
     }
   }
 
-  function setChipOpen(open, focusBack) {
+  function setChipOpen(open, focusBack, kind) {
     S.chipOpen = !!open;
+    if (kind) S.chipKind = kind;
+    else if (open) S.chipKind = "live";
     if (S.chipOpen) S.statusOpen = false;
     renderChipPanel();
     renderStatusPanel();
-    if (!S.chipOpen && focusBack) liveChip.focus({ preventScroll: true });
+    if (!S.chipOpen && focusBack) (S.chipKind === "coastal" ? coastalChip : liveChip).focus({ preventScroll: true });
   }
 
   function setSearchOpen(open, focus) {
@@ -874,6 +879,13 @@ export function mount(element, options) {
     } else if (S.chipOpen) {
       S.chipOpen = false;
     }
+    const coastal = coastalView(state);
+    coastalChip.hidden = !coastal.show;
+    coastalChip.classList.toggle("tsu-chip-coastal-warning", !!(coastal.top && coastal.top.kind === "warning"));
+    if (coastal.show) {
+      setKids(coastalChip, coastal.chip);
+      coastalChip.setAttribute("aria-label", coastal.chip + ". Official NWS coastal alert, separate from the tsunami status. Show details.");
+    }
     const ctx = contextChipView(state);
     ctxChip.hidden = !ctx.show;
     if (ctx.show) setKids(ctxChip, ctx.text);
@@ -890,10 +902,29 @@ export function mount(element, options) {
   function renderChipPanel() {
     const state = S.data.state || null;
     const live = liveChipView(state, { isStatic: opts.isStatic });
-    const open = S.chipOpen && live.show;
-    liveChip.setAttribute("aria-expanded", open ? "true" : "false");
+    const coastal = coastalView(state);
+    const kind = S.chipKind === "coastal" ? "coastal" : "live";
+    const open = S.chipOpen && (kind === "coastal" ? coastal.show : live.show);
+    liveChip.setAttribute("aria-expanded", open && kind === "live" ? "true" : "false");
+    coastalChip.setAttribute("aria-expanded", open && kind === "coastal" ? "true" : "false");
     elChipPanel.hidden = !open;
+    elChipPanel.setAttribute("aria-label", kind === "coastal" ? "Official NWS coastal alerts" : "About this copy");
     if (!open) { setKids(elChipPanel); return; }
+    if (kind === "coastal") {
+      const fetched = state && state.coastal_alerts && state.coastal_alerts.retrieved_at ? " Fetched " + fmtUtc(state.coastal_alerts.retrieved_at) + "." : "";
+      keepFocus(elChipPanel, () => setKids(elChipPanel,
+        panelHead("Coastal alerts (NWS)", () => setChipOpen(false, true), "chip-close"),
+        h("p", { class: "tsu-coastal-note" }, "Official National Weather Service alerts for coastal flooding, high surf and storm surge. " +
+          "They are separate from the tsunami status and do not change it."),
+        h("ul", { class: "tsu-coastal-list" }, coastal.items.map((a) => h("li", { class: "tsu-coastal-item tsu-coastal-" + a.kind },
+          h("p", { class: "tsu-coastal-event" }, a.event, " ", h("span", { class: "tsu-coastal-until" }, a.until)),
+          h("p", { class: "tsu-coastal-area" }, a.area),
+          a.headline ? h("p", { class: "tsu-coastal-headline" }, a.headline) : null,
+          a.instruction ? h("p", { class: "tsu-coastal-instr" }, a.instruction) : null,
+          a.url ? h("p", null, link(a.url, "Full NWS alert text")) : null))),
+        h("p", null, "Check ", link("https://www.weather.gov", "weather.gov"), " for the latest." + fetched)));
+      return;
+    }
     keepFocus(elChipPanel, () => setKids(elChipPanel,
       panelHead("About this copy", () => setChipOpen(false, true), "chip-close"),
       live.lines.map((l) => h("p", null, l)),
@@ -1577,6 +1608,9 @@ export function mount(element, options) {
       setKids(elSheetBody, head,
         p.inconsistency ? h("p", { class: "tsu-row-warn" }, p.inconsistency) : null,
         eta, official, model,
+        coastalForSite(S.data.state || null, site).map((a) => h("p", { class: "tsu-sheet-row tsu-sheet-coastal tsu-coastal-" + a.kind },
+          h("span", { class: "tsu-k" }, "NWS "), h("strong", null, a.event), " here, " + a.until + ". ",
+          h("button", { type: "button", class: "wave-btn tsu-btn-inline", "data-fk": "sheet-coastal", onclick: () => setChipOpen(true, false, "coastal") }, "Details"))),
         h("p", { class: "tsu-sheet-hazard" }, p.hazard),
         more);
     });
