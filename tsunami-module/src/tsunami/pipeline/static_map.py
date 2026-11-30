@@ -1,0 +1,210 @@
+"""Static PNG maps of the travel-time result, for the shareable snapshot (SPEC 7).
+
+Two images: the basin (wavefront every 30 minutes) and the Pacific Northwest
+(wavefront every 15 minutes, numbered Tribal locations with an ETA table).
+Every image leads with the official status and carries the unofficial label and
+"data as of" taken from the records, never from the clock.
+"""
+from __future__ import annotations
+
+import json
+import math
+import textwrap
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+from matplotlib.collections import LineCollection, PatchCollection  # noqa: E402
+from matplotlib.patches import Polygon as MplPolygon  # noqa: E402
+
+from .. import paths  # noqa: E402
+from ..api import precedence  # noqa: E402
+
+LEVEL_TEXT = {"warning": "TSUNAMI WARNING", "advisory": "TSUNAMI ADVISORY", "watch": "TSUNAMI WATCH",
+              "information": "Information statement", "no_threat": "No tsunami threat",
+              "under_evaluation": "Level being evaluated", "not_reported": "Official status not reported"}
+LEVEL_COLOR = {"warning": "#b3261e", "advisory": "#b25e00", "watch": "#8a6d00", "information": "#1d5fa8",
+               "no_threat": "#2e6b3a", "under_evaluation": "#5b5b5b", "not_reported": "#5b5b5b"}
+OCEAN, LAND, INK = "#dfe9f1", "#f4f1ea", "#1c2530"
+
+
+def _land_patches(ax, fc, lon360: bool, bbox):
+    patches = []
+    x0, y0, x1, y1 = bbox
+    for f in fc["features"]:
+        g = f["geometry"]
+        polys = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
+        for poly in polys:
+            ring = np.asarray(poly[0], dtype=float)
+            if lon360:
+                ring = ring.copy()
+                ring[:, 0] = np.mod(ring[:, 0], 360.0)
+                if ring[:, 0].max() - ring[:, 0].min() > 180:   # ring straddles 0/360; outside this map
+                    continue
+            if ring[:, 0].max() < x0 or ring[:, 0].min() > x1 or ring[:, 1].max() < y0 or ring[:, 1].min() > y1:
+                continue
+            patches.append(MplPolygon(ring, closed=True))
+    ax.add_collection(PatchCollection(patches, facecolor=LAND, edgecolor="#8a8f96", linewidth=0.3, zorder=2))
+
+
+def _iso_lines(ax, iso_fc, grids, step, lon360: bool, bbox=None):
+    segs, minutes = [], []
+    for f in iso_fc["features"]:
+        p = f["properties"]
+        if p["grid"] not in grids or p["minutes"] % step:
+            continue
+        for line in f["geometry"]["coordinates"]:
+            a = np.asarray(line, dtype=float)
+            if lon360:
+                a = a.copy()
+                a[:, 0] = np.mod(a[:, 0], 360.0)
+            segs.append(a)
+            minutes.append(p["minutes"])
+    if not segs:
+        return
+    lc = LineCollection(segs, array=np.asarray(minutes, dtype=float), cmap="viridis_r",
+                        linewidths=0.7, zorder=3)
+    if bbox is not None:      # colour scale from the lines that cross this map only
+        x0, y0, x1, y1 = bbox
+        vis = [m for a, m in zip(segs, minutes)
+               if ((a[:, 0] >= x0) & (a[:, 0] <= x1) & (a[:, 1] >= y0) & (a[:, 1] <= y1)).any()]
+        if vis:
+            lc.set_clim(min(vis), max(vis))
+    ax.add_collection(lc)
+    return lc
+
+
+def _header(fig, state: dict, subtitle: str):
+    official = state.get("official") or {}
+    level = official.get("max_level") or "not_reported"
+    areas = "; ".join(a.get("text", "") for a in official.get("areas") or [])
+    elsewhere = (official.get("elsewhere") or {}).get("text") or ""
+    num = official.get("message_number")
+    issued = official.get("issued") or "time not reported"
+    line1 = f"OFFICIAL: {LEVEL_TEXT.get(level, level)}"
+    if areas:
+        line1 += f" - {areas}"
+    line2 = " ".join(elsewhere.split())
+    line3 = (f"{official.get('center') or 'NTWC'} message {num if num is not None else 'not reported'}, "
+             f"issued {issued}. Data as of {state.get('data_as_of') or 'not reported'}. Check tsunami.gov for the current status.")
+    blocks = [(line1, 11.5, "bold", LEVEL_COLOR.get(level, INK), 118),
+              (line2, 10, "normal", INK, 150),
+              (line3, 8.5, "normal", INK, 175),
+              (f"{precedence.UNOFFICIAL_LABEL}. {subtitle}", 8.5, "bold", "#7a1f1f", 165)]
+    y = 0.985
+    for text, size, weight, color, width in blocks:
+        if not text:
+            continue
+        for part in textwrap.wrap(text, width):
+            fig.text(0.012, y, part, fontsize=size, fontweight=weight, color=color, va="top")
+            y -= size * 0.00235
+        y -= 0.004
+
+
+def _event_text(event: dict | None) -> str:
+    if not event:
+        return "event not reported"
+    return (f"M{event.get('magnitude')} {event.get('place') or ''}, origin "
+            f"{event.get('origin_time') or 'time not reported'} (USGS {event.get('event_id')})")
+
+
+def basin_map(state: dict, sites_fc: dict, iso_fc: dict, source_fc: dict, land_fc: dict, out: Path) -> Path:
+    bbox = (160.0, 30.0, 245.0, 66.0)
+    fig = plt.figure(figsize=(13, 7.6), dpi=130)
+    ax = fig.add_axes([0.045, 0.06, 0.90, 0.76])
+    ax.set_facecolor(OCEAN)
+    _land_patches(ax, land_fc, True, bbox)
+    lc = _iso_lines(ax, iso_fc, ("A", "B"), 30, True)
+    for f in source_fc["features"]:
+        if f["properties"]["kind"] == "epicenter":
+            x, y = f["geometry"]["coordinates"]
+            ax.plot([x % 360], [y], marker="*", ms=16, color="#b3261e", mec="white", zorder=6)
+    xs = [f["geometry"]["coordinates"][0] % 360 for f in sites_fc["features"]]
+    ys = [f["geometry"]["coordinates"][1] for f in sites_fc["features"]]
+    cols = [LEVEL_COLOR.get(f["properties"].get("display_level"), "#5b5b5b") for f in sites_fc["features"]]
+    ax.scatter(xs, ys, s=14, c=cols, edgecolors="white", linewidths=0.4, zorder=5)
+    ax.set_xlim(bbox[0], bbox[2]); ax.set_ylim(bbox[1], bbox[3])
+    ax.set_aspect(1.0 / math.cos(math.radians(50.0)))
+    ticks = np.arange(160, 246, 10)
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([f"{t}E" if t < 180 else "180" if t == 180 else f"{360 - t}W" for t in ticks], fontsize=8)
+    ax.tick_params(axis="y", labelsize=8)
+    if lc is not None:
+        cb = fig.colorbar(lc, ax=ax, orientation="horizontal", fraction=0.035, pad=0.06, aspect=60)
+        cb.set_label("Modelled first-arrival time, hours after the earthquake (lines every 30 minutes)", fontsize=8.5)
+        hrs = np.arange(0, 16)
+        cb.set_ticks(hrs * 60); cb.set_ticklabels([str(h) for h in hrs]); cb.ax.tick_params(labelsize=8)
+    _header(fig, state, "Lines show when a wave COULD arrive IF one was generated. Dots: Tribal locations "
+                        "(US Census AIANNH areas), coloured by official level. " + _event_text(state.get("event")))
+    fig.savefig(out, facecolor="white")
+    plt.close(fig)
+    return out
+
+
+def pnw_map(state: dict, sites_fc: dict, iso_fc: dict, land_fc: dict, out: Path) -> Path:
+    bbox = (-128.6, 41.6, -121.6, 49.6)
+    rows = []
+    for f in sites_fc["features"]:
+        p = f["properties"]
+        lon, lat = f["geometry"]["coordinates"]
+        if not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]) or p.get("eta_minutes") is None:
+            continue
+        if p.get("census_mtfcc") == "G2102":      # off-reservation trust land: listed in the CSV, not on this map
+            continue
+        rows.append((p["eta_minutes"], lon, lat, p))
+    rows.sort(key=lambda r: r[0])
+    fig = plt.figure(figsize=(13, 9.6), dpi=130)
+    ax = fig.add_axes([0.04, 0.05, 0.50, 0.79])
+    ax.set_facecolor(OCEAN)
+    _land_patches(ax, land_fc, False, bbox)
+    lc = _iso_lines(ax, iso_fc, ("A", "B"), 15, False, bbox)
+    for k, (_, lon, lat, p) in enumerate(rows, 1):
+        col = LEVEL_COLOR.get(p.get("display_level"), "#5b5b5b")
+        ax.plot([lon], [lat], marker="o", ms=11, color=col, mec="white", mew=0.8, zorder=6)
+        ax.text(lon, lat, str(k), fontsize=6.2, color="white", ha="center", va="center", zorder=7, fontweight="bold")
+    ax.set_xlim(bbox[0], bbox[2]); ax.set_ylim(bbox[1], bbox[3])
+    ax.set_aspect(1.0 / math.cos(math.radians(45.5)))
+    ax.tick_params(labelsize=8)
+    if lc is not None:
+        cb = fig.colorbar(lc, ax=ax, orientation="horizontal", fraction=0.03, pad=0.045, aspect=50)
+        cb.set_label("Modelled first-arrival time, hours after the earthquake (lines every 15 minutes)", fontsize=8.5)
+        lo, hi = lc.get_clim()
+        hrs = np.arange(math.ceil(lo / 60), math.floor(hi / 60) + 1)
+        cb.set_ticks(hrs * 60); cb.set_ticklabels([str(h) for h in hrs]); cb.ax.tick_params(labelsize=8)
+    tx = fig.add_axes([0.56, 0.05, 0.43, 0.79]); tx.axis("off")
+    tx.text(0.0, 1.0, "Modelled earliest arrival, IF a tsunami was generated", fontsize=10, fontweight="bold", va="top")
+    tx.text(0.0, 0.972, "No.  Census area name                       Arrival (local)      Range    Official level",
+            fontsize=7.6, family="monospace", va="top")
+    y = 0.948
+    step = min(0.0235, 0.93 / max(1, len(rows)))
+    for k, (_, lon, lat, p) in enumerate(rows, 1):
+        local = (p.get("eta_local") or "not reported")[11:]
+        unc = p.get("eta_uncertainty_minutes")
+        rng = f"+/-{int(unc)} min" if unc is not None else "not reported"
+        lvl = LEVEL_TEXT.get(p.get("official_level"), p.get("official_level") or "not reported")
+        mark = "*" if p.get("water_class") == "sheltered" else " "
+        tx.text(0.0, y, f"{k:>2}.  {p['name'][:34]:<34}{mark}  {local:<13}  {rng:<10} {lvl}",
+                fontsize=7.6, family="monospace", va="top", color=INK)
+        y -= step
+    tx.text(0.0, max(y - 0.01, 0.0),
+            "* sheltered inland water: arrival time is less certain there.\n"
+            "Names and areas are US Census Bureau AIANNH names and area types. Off-reservation trust lands\n"
+            "are in eta_sites.csv. Arrival = earliest point on the area's shoreline. British Columbia: no site layer yet.",
+            fontsize=7, va="top", color="#444")
+    _header(fig, state, "Travel-time model only: it says WHEN, not WHETHER or HOW BIG. " + _event_text(state.get("event")))
+    fig.savefig(out, facecolor="white")
+    plt.close(fig)
+    return out
+
+
+def write_maps(state: dict, sites_fc: dict, out_dir: Path = paths.OUT, stem: str = "eta_map") -> list[Path]:
+    from ..api import assemble
+    iso_fc = json.loads((paths.OUT / "isochrones.geojson").read_text(encoding="utf-8"))
+    source_fc = json.loads((paths.OUT / "source.geojson").read_text(encoding="utf-8"))
+    land50 = assemble.land_geojson("50m")
+    land10 = assemble.land_geojson("10m", digits=4)
+    return [basin_map(state, sites_fc, iso_fc, source_fc, land50, out_dir / f"{stem}_basin.png"),
+            pnw_map(state, sites_fc, iso_fc, land10, out_dir / f"{stem}_pnw.png")]

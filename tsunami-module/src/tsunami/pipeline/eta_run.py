@@ -33,6 +33,8 @@ ISO_STEP_MIN = 5
 ISO_MAJOR_MIN = 15
 ISO_MAX_MIN = 15 * 60
 NTWC_FIXTURE = paths.FIXTURES / "ntwc_tpaoox_msg1_travel_times.json"
+# Official arrival-time tables on file, by USGS event id. Validation runs only for a matching event.
+VALIDATION_FIXTURES = {"us6000uee5": NTWC_FIXTURE}
 
 # Validation targets from SPEC 4.1 (median absolute error, minutes).
 TARGETS = {"open": 10.0, "sheltered": 20.0}
@@ -199,9 +201,10 @@ CSV_COLUMNS = ["site_id", "name", "name_full", "area_type", "state", "water_clas
                "method", "label", "event_id", "origin_time_utc", "data_as_of_utc", "source", "tier"]
 
 
-def validate(sol: dict, event: dict, fixture: Path = NTWC_FIXTURE) -> dict | None:
+def validate(sol: dict, event: dict, fixture: Path | None = None) -> dict | None:
     """Compare modelled arrival times with the official NTWC table. No per-site tuning."""
-    if not fixture.exists():
+    fixture = fixture or VALIDATION_FIXTURES.get(event.get("event_id"))
+    if fixture is None or not fixture.exists():
         return None
     origin = parse_utc(event.get("origin_time"))
     if origin is None:
@@ -317,4 +320,5 @@ def run(event: dict, out_dir: Path = paths.OUT, log=print) -> dict:
                 "isochrone_features": len(iso_feats), "validation_file": "eta_validation.json" if val else None}
     (out_dir / "eta_run.json").write_text(json.dumps(run_meta, indent=1), encoding="utf-8")
     log(f"  wrote {out_dir / 'eta_sites.csv'} ({run_meta['sites_with_eta']} of {len(rows)} sites with an ETA)")
-    return {"rows": rows, "validation": val, "meta": run_meta}
+    return {"rows": rows, "validation": val, "meta": run_meta, "solution": sol,
+            "sites_fc": {"type": "FeatureCollection", "metadata": meta, "features": feats}}

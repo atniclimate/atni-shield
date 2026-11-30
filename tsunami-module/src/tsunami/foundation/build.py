@@ -81,6 +81,16 @@ def write_manifest() -> dict:
     for p in (paths.SITES_GEOJSON, paths.SITES / "tribal_site_areas.geojson", paths.SITES_CANDIDATES):
         add(p, None, sites.SOURCE["license"], "Tribal location layer (T0, Census AIANNH)",
             derived_from=[str(paths.RAW_AIANNH), str(paths.RAW_COUNTIES)])
+    hz = paths.CACHE / "hazard"
+    add(hz / "dogami_distant_raw.geojson",
+        "https://services8.arcgis.com/8PAo5HGmvRMlF2eU/arcgis/rest/services/DOGAMI_Tsunami_Evacuation_Zones_2013/FeatureServer/0",
+        "Oregon DOGAMI Open-File Report O-13-19, public", "official hazard zones, Oregon distant (AKMax) evacuation zone",
+        note="generalized by the service to about 40 m; context layer only")
+    add(hz / "hazard_zones.geojson", None, "Oregon DOGAMI Open-File Report O-13-19, public",
+        "official hazard-zone context layer", derived_from=["dogami_distant_raw.geojson"])
+    for n in ("bathy_a_west.png", "bathy_a_east.png", "bathy_b_pnw.png"):
+        add(paths.BASEMAP / n, None, grids.ETOPO_LICENSE, "offline basemap shaded depth image",
+            derived_from=["grid_a_basin_2min.nc" if "_a_" in n else "grid_b_pnw_15s.nc"])
     upstream = []
     for p, url in ((paths.RAW_AIANNH, sites.SOURCE["url"]),
                    (paths.RAW_COUNTIES, "https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_500k.zip")):

@@ -1,0 +1,302 @@
+"""Local HTTP API and UI server (docs/CONTRACT.md section 7).
+
+One process: a background poller keeps the event, the official status and the
+observations fresh, reruns the model when the earthquake record changes, and
+the HTTP side serves the assembled payloads and the files in web/.
+
+Binds to 127.0.0.1 only. Nothing is sent anywhere; the only outbound traffic is
+the ingest adapters' GET requests to the public sources.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+import traceback
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .. import paths
+from . import assemble, precedence
+
+BULLETIN_POLL_S = 60
+GAUGE_POLL_S = 120
+EVENT_POLL_S = 300
+EMPTY_FC = {"type": "FeatureCollection", "features": []}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Hub:
+    """Holds the current payloads. All writes go through the lock."""
+
+    def __init__(self, *, mode: str = "live", fixture: str = "2026-11-30_rat_islands",
+                 event_id: str | None = None, log=print):
+        from ..ingest.cache import Cache
+        self.mode = mode
+        self.fixture = fixture
+        self.pinned_event_id = event_id
+        self.log = log
+        self.lock = threading.RLock()
+        self.cache = Cache(paths.LIVE, replay=(mode == "replay"))
+        self.event: dict | None = None
+        self.official: dict | None = None
+        self.observations: dict | None = None
+        self.impact: dict | None = None
+        self.eta: dict | None = None            # result of pipeline.eta_run.run
+        self.site_zones: dict = {}
+        self.model_key: str | None = None
+        self.model_error: str | None = None
+        self.isochrones = EMPTY_FC
+        self.source = EMPTY_FC
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # ---- model -------------------------------------------------------------
+
+    @staticmethod
+    def _model_key(event: dict | None) -> str | None:
+        if not event:
+            return None
+        keys = ("event_id", "origin_time", "latitude", "longitude", "depth_km", "magnitude", "moment_tensor")
+        return json.dumps({k: event.get(k) for k in keys}, sort_keys=True, default=str)
+
+    def recompute_model(self, force: bool = False) -> None:
+        """Rerun travel time and impact when the earthquake record has changed."""
+        event = self.event
+        key = self._model_key(event)
+        if event is None or (key == self.model_key and not force):
+            return
+        from ..pipeline import eta_run
+        try:
+            eta = eta_run.run(event, log=self.log)
+            impact = None
+            try:
+                from ..physics import impact as impact_mod
+                impact = impact_mod.estimate(event, eta["rows"], eta["solution"])
+                (paths.OUT / "impact_estimate.json").write_text(json.dumps(impact, indent=1), encoding="utf-8")
+            except Exception as exc:   # the ETA table must survive an impact failure
+                self.log(f"impact estimate failed: {exc!r}")
+                self.model_error = f"impact estimate failed: {exc}"
+            eta.pop("solution", None)  # free the grids
+            iso = assemble.read_json(paths.OUT / "isochrones.geojson", EMPTY_FC)
+            src = assemble.read_json(paths.OUT / "source.geojson", EMPTY_FC)
+            with self.lock:
+                self.eta, self.impact, self.isochrones, self.source = eta, impact, iso, src
+                self.model_key = key
+                if impact is not None:
+                    self.model_error = None
+        except Exception as exc:
+            self.log("model run failed:\n" + traceback.format_exc())
+            with self.lock:
+                self.model_error = f"model run failed: {exc}"
+
+    # ---- ingest ------------------------------------------------------------
+
+    def load_replay(self) -> None:
+        from ..ingest import replay
+        bundle = replay.load_fixture_bundle(self.fixture)
+        with self.lock:
+            self.event = bundle.get("event")
+            self.official = bundle.get("official_status")
+            self.observations = bundle.get("observations")
+        self._load_site_zones()
+        self.recompute_model()
+
+    def _load_site_zones(self) -> None:
+        try:
+            from ..ingest import nws
+            fc = assemble.read_json(paths.SITES_GEOJSON, EMPTY_FC)
+            sites = [{"site_id": f["properties"]["site_id"], "shore_lat": f["geometry"]["coordinates"][1],
+                      "shore_lon": f["geometry"]["coordinates"][0]} for f in fc["features"]]
+            zones = nws.site_zones(sites, cache=self.cache)
+            with self.lock:
+                self.site_zones = zones or {}
+        except Exception as exc:
+            self.log(f"site zone lookup unavailable: {exc!r}")
+
+    def poll_event(self) -> None:
+        from ..ingest import usgs
+        try:
+            event_id = self.pinned_event_id or (self.event or {}).get("event_id")
+            if event_id is None:
+                found = usgs.detect_events(cache=self.cache)
+                if found:
+                    found.sort(key=lambda e: e.get("origin_time") or "", reverse=True)
+                    event_id = found[0].get("event_id")
+            if event_id is None:
+                return
+            ev = usgs.fetch_event(event_id, cache=self.cache)
+            if ev and ev.get("latitude") is not None and ev.get("magnitude") is not None:
+                with self.lock:
+                    self.event = ev
+            self.recompute_model()
+        except Exception as exc:
+            self.log(f"event poll failed: {exc!r}")
+
+    def poll_official(self) -> None:
+        from ..ingest import ntwc
+        try:
+            st = ntwc.fetch_official_status(cache=self.cache)
+            with self.lock:
+                self.official = st
+        except Exception as exc:
+            self.log(f"bulletin poll failed: {exc!r}")
+
+    def poll_observations(self) -> None:
+        from ..ingest import observations
+        try:
+            origin = (self.event or {}).get("origin_time")
+            obs = observations.fetch_observations(origin, cache=self.cache)
+            with self.lock:
+                self.observations = obs
+        except Exception as exc:
+            self.log(f"observation poll failed: {exc!r}")
+
+    def _run(self) -> None:
+        last = {"event": 0.0, "official": 0.0, "obs": 0.0}
+        zones_done = False
+        while not self._stop.is_set():
+            t = time.monotonic()
+            if t - last["official"] >= BULLETIN_POLL_S:
+                last["official"] = t
+                self.poll_official()
+            if t - last["event"] >= EVENT_POLL_S:
+                last["event"] = t
+                self.poll_event()
+            if t - last["obs"] >= GAUGE_POLL_S:
+                last["obs"] = t
+                self.poll_observations()
+            if not zones_done:
+                zones_done = True
+                self._load_site_zones()
+            self._stop.wait(5.0)
+
+    def start(self) -> None:
+        if self.mode == "replay":
+            self.load_replay()
+            return
+        self.poll_official()          # the official status is on screen before anything else
+        self._thread = threading.Thread(target=self._run, name="tsunami-poller", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    # ---- payloads ----------------------------------------------------------
+
+    def sites_payload(self) -> dict:
+        with self.lock:
+            eta, official, impact, zones = self.eta, self.official, self.impact, dict(self.site_zones)
+        if eta is not None:
+            eta_fc = eta["sites_fc"]
+        else:   # no event yet: show the site layer with no ETA
+            base = assemble.read_json(paths.SITES_GEOJSON, EMPTY_FC)
+            feats = []
+            for f in base["features"]:
+                lon, lat = f["geometry"]["coordinates"]
+                p = {**f["properties"], "eta_minutes": None, "eta_uncertainty_minutes": None, "eta_utc": None,
+                     "eta_earliest_utc": None, "eta_latest_utc": None, "eta_local": None,
+                     "eta_note": "no open event", "shore_lat": lat, "shore_lon": lon,
+                     "label": precedence.UNOFFICIAL_LABEL}
+                feats.append({"type": "Feature", "id": p["site_id"], "properties": p, "geometry": f["geometry"]})
+            eta_fc = {"type": "FeatureCollection", "metadata": {}, "features": feats}
+        return assemble.build_sites(eta_fc, official, impact, zones)
+
+    def state_payload(self) -> dict:
+        sites_fc = self.sites_payload()
+        with self.lock:
+            st = assemble.build_state(mode=self.mode, event=self.event, official=self.official,
+                                      observations=self.observations, impact=self.impact, sites_fc=sites_fc,
+                                      validation=(self.eta or {}).get("validation"), now=_now())
+            st["model_error"] = self.model_error
+        return st
+
+    def observations_payload(self) -> dict:
+        with self.lock:
+            return self.observations or {"stations": []}
+
+
+def create_app(hub: Hub):
+    from fastapi import FastAPI, HTTPException
+    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.staticfiles import StaticFiles
+
+    app = FastAPI(title="ATNI-SHIELD tsunami module", docs_url=None, redoc_url=None)
+    static_cache: dict[str, dict] = {}
+    headers = {"Cache-Control": "no-store"}
+
+    def cached(name: str, build):
+        if name not in static_cache:
+            static_cache[name] = build()
+        return static_cache[name]
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "mode": hub.mode}
+
+    @app.get("/api/state")
+    def state():
+        return JSONResponse(hub.state_payload(), headers=headers)
+
+    @app.get("/api/sites")
+    def sites():
+        return JSONResponse(hub.sites_payload(), headers=headers)
+
+    @app.get("/api/isochrones")
+    def isochrones():
+        return JSONResponse(hub.isochrones, headers=headers)
+
+    @app.get("/api/source")
+    def source():
+        return JSONResponse(hub.source, headers=headers)
+
+    @app.get("/api/observations")
+    def observations():
+        return JSONResponse(hub.observations_payload(), headers=headers)
+
+    @app.get("/api/site_areas")
+    def site_areas():
+        return cached("site_areas", lambda: assemble.read_json(paths.SITES / "tribal_site_areas.geojson", EMPTY_FC))
+
+    @app.get("/api/land")
+    def land():
+        return cached("land", lambda: assemble.land_geojson("10m", digits=3))
+
+    @app.get("/api/hazard_zones")
+    def hazard_zones():
+        return cached("hazard", lambda: assemble.read_json(paths.CACHE / "hazard" / "hazard_zones.geojson", EMPTY_FC))
+
+    @app.get("/api/basemap")
+    def basemap():
+        return cached("basemap", lambda: assemble.read_json(
+            paths.BASEMAP / "basemap.json",
+            {"land": "land", "bathymetry": [], "attribution": "NOAA NCEI ETOPO 2022; Natural Earth"}))
+
+    @app.get("/api/basemap/{name}")
+    def basemap_file(name: str):
+        path = (paths.BASEMAP / name).resolve()
+        if path.parent != paths.BASEMAP.resolve() or path.suffix != ".png" or not path.exists():
+            raise HTTPException(status_code=404)
+        return FileResponse(path, media_type="image/png")
+
+    if paths.WEB.exists():
+        app.mount("/", StaticFiles(directory=str(paths.WEB), html=True), name="web")
+    return app
+
+
+def serve(*, mode: str = "live", fixture: str = "2026-11-30_rat_islands", event_id: str | None = None,
+          host: str = "127.0.0.1", port: int = 8787) -> None:
+    import uvicorn
+    hub = Hub(mode=mode, fixture=fixture, event_id=event_id)
+    print(f"starting in {mode} mode; first model run takes about 15 seconds")
+    hub.start()
+    if mode == "live" and event_id:
+        hub.poll_event()
+    print(f"map: http://{host}:{port}/   (Ctrl+C to stop)")
+    try:
+        uvicorn.run(create_app(hub), host=host, port=port, log_level="warning")
+    finally:
+        hub.stop()
