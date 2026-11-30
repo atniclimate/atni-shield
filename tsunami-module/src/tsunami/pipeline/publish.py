@@ -17,7 +17,10 @@ none is open the map says so and still shows the official status.
 
 The build stops, and nothing should be published, when a check fails: every
 site must be stamped T0, the state must carry the unofficial-model label, and
-no payload may be missing. This module only writes files. Publishing them is
+no payload may be missing. An open earthquake with no model result is refused unless
+the state says why (model_status "out_of_domain" or "failed"); such a copy publishes the
+official status, coastal alerts and gauges and must carry no model value of any kind
+(no arrival time, wave line, source patch, band or amplitude). This module only writes files. Publishing them is
 the caller's step (a workflow run by the repository owner's automation).
 """
 from __future__ import annotations
@@ -46,6 +49,130 @@ _OLD_NOTE = re.compile(r"This public copy (?:does not update by itself: data as 
 
 class PublishError(RuntimeError):
     """A check failed. Nothing from this build should be published."""
+
+
+# Model status carried by the state (docs/CONTRACT.md section 7c). An older Hub or copy
+# carries none; every check below then behaves as before model_status existed.
+MODEL_OK = "ok"
+NO_MODEL = ("out_of_domain", "failed")
+MODEL_STATUSES = (MODEL_OK,) + NO_MODEL
+# Site fields that only a model run can fill. A no-model copy must carry every one empty.
+ETA_FIELDS = ("eta_minutes", "eta_uncertainty_minutes", "eta_utc", "eta_earliest_utc",
+              "eta_latest_utc", "eta_local")
+MODEL_SITE_FIELDS = ETA_FIELDS + ("amplitude_low_m", "amplitude_central_m", "amplitude_high_m",
+                                  "amplitude_methods", "model_band")
+REASON_MAX = 300
+_TRACEBACK = "Traceback (most recent call last)"
+
+
+def model_status_of(obj) -> str | None:
+    """model_status of a Hub or a state dict; None when it is absent (an older copy)."""
+    return obj.get("model_status") if isinstance(obj, dict) else getattr(obj, "model_status", None)
+
+
+def plain_reason(text) -> str | None:
+    """A short one-line reason from an error text: never a traceback.
+
+    From a traceback it keeps the last line ("Type: message"). Missing stays missing.
+    """
+    if text is None:
+        return None
+    lines = [ln.strip() for ln in str(text).splitlines() if ln.strip()]
+    tb = next((k for k, ln in enumerate(lines) if ln.startswith(_TRACEBACK)), None)
+    if tb is not None:   # "prefix:\nTraceback ...\n  File ...\nType: message" -> "prefix: Type: message"
+        head = " ".join(lines[:tb]).rstrip(":")
+        tail = lines[-1] if len(lines) > tb + 1 else ""
+        lines = [x for x in (head, tail) if x]
+        line = ": ".join(lines)
+    else:
+        line = " ".join(lines)
+    line = " ".join(line.split())
+    if not line:
+        return None
+    return line if len(line) <= REASON_MAX else line[:REASON_MAX - 3].rstrip() + "..."
+
+
+_FAILED_PREFIX = "model run failed:"
+# A (dotted) type name, then ": " or the end: "I:/x" (a drive letter) or "https://" is not a type.
+_TYPE_HEAD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)(?::\s|:?$)")
+
+
+def error_type(text) -> str | None:
+    """The public reason of a failed run: the exception type only, never its message.
+
+    The message can name a file path, so it stays in the log and the build summary.
+    "ValueError" -> "ValueError"; "model run failed: ValueError: ..." or a traceback ->
+    "ValueError". Text with no type in front gives None (a failed run with no reason).
+    """
+    line = plain_reason(text)
+    if line is None:
+        return None
+    if line.startswith(_FAILED_PREFIX):
+        line = line[len(_FAILED_PREFIX):].strip()
+    m = _TYPE_HEAD.match(line)
+    return m.group(1) if m else None
+
+
+def check_model_gate(hub) -> str | None:
+    """Before export: may this hub be published? Returns its model_status.
+
+    No model_status (an older Hub) or "ok": exactly the rule from before, an open
+    earthquake with no model result is refused. "out_of_domain" and "failed" publish
+    the official status, coastal alerts and gauges with no model, but only when the hub
+    holds no model result at all, so an earlier run's numbers can never ship.
+    """
+    status = model_status_of(hub)
+    if status is not None and status not in MODEL_STATUSES:
+        raise PublishError(f"unknown model status: {status!r}")
+    if status in NO_MODEL:
+        if hub.event is None:
+            raise PublishError(f"model status is {status} but no earthquake is open")
+        if getattr(hub, "eta", None) is not None or getattr(hub, "impact", None) is not None:
+            raise PublishError(f"model status is {status} but the hub still holds a model result")
+        for name in ("isochrones", "source"):
+            if ((getattr(hub, name, None) or {}).get("features")):
+                raise PublishError(f"model status is {status} but the hub still holds {name}")
+        return status
+    if hub.event is not None and hub.eta is None:
+        # An open earthquake with no model result and no stated reason would publish a map
+        # without arrival times and look like "no estimate". Fail and keep the last copy.
+        raise PublishError("the model did not run for the open earthquake: %s" % (hub.model_error or "no result"))
+    return status
+
+
+def check_no_model_payloads(data_dir: Path, state: dict, sites: dict) -> None:
+    """A copy whose model_status is not "ok" carries no model value of any kind."""
+    status = model_status_of(state)
+    event = state.get("event") or {}
+    if not event:
+        raise PublishError(f"model status is {status} but the state has no open earthquake")
+    eid = event.get("event_id")
+    meta_eid = (sites.get("metadata") or {}).get("event_id")
+    if meta_eid is not None and meta_eid != eid:
+        raise PublishError(f"no-model copy carries a site layer for another earthquake ({meta_eid})")
+    for f in sites.get("features") or []:
+        p = f.get("properties") or {}
+        held = [k for k in MODEL_SITE_FIELDS if p.get(k) is not None]
+        if p.get("model_notes"):
+            held.append("model_notes")
+        if p.get("local_source"):
+            held.append("local_source")
+        if held:
+            raise PublishError("no-model copy (%s) still carries model values at %s: %s"
+                               % (status, p.get("site_id"), ", ".join(held)))
+    for name in ("isochrones", "source"):
+        fc = json.loads((data_dir / f"{name}.json").read_text(encoding="utf-8"))
+        if fc.get("features"):
+            raise PublishError(f"no-model copy ({status}) still carries {name}")
+    if state.get("impact_summary") is not None:
+        raise PublishError(f"no-model copy ({status}) still carries an impact summary")
+    if state.get("validation") is not None:
+        raise PublishError(f"no-model copy ({status}) still carries a model validation")
+    if (state.get("local_source") or {}).get("active"):
+        raise PublishError(f"no-model copy ({status}) still marks a local source")
+    for r in (state.get("comparison") or {}).get("rows") or []:
+        if r.get("model_band") is not None or r.get("model_amplitude_high_m") is not None:
+            raise PublishError(f"no-model copy ({status}) still carries a model band for {r.get('region')}")
 
 
 def required_inputs() -> list[Path]:
@@ -110,6 +237,11 @@ def check_payloads(data_dir: Path) -> dict:
     zones = json.loads((data_dir / "coastal_zones.json").read_text(encoding="utf-8"))
     if zones.get("tier") != "T0":
         raise PublishError("coastal zone outlines are not stamped T0")
+    status = model_status_of(state)
+    if status is not None and status not in MODEL_STATUSES:
+        raise PublishError(f"unknown model status: {status!r}")
+    if status in NO_MODEL:
+        check_no_model_payloads(data_dir, state, sites)
     return state
 
 
@@ -136,13 +268,18 @@ def build_site(out: Path, *, event_id: str | None = None, project_page: Path | N
     paths.ensure_dirs()
 
     hub = load_hub(event_id, log=log)
-    if hub.event is not None and hub.eta is None:
-        # An open earthquake with no model result would publish a map without
-        # arrival times and look like "no estimate". Fail and keep the last copy.
-        raise PublishError("the model did not run for the open earthquake: %s" % (hub.model_error or "no result"))
+    status = check_model_gate(hub)
     server.export_static(hub, data)
 
     state = check_payloads(data)
+    if model_status_of(state) != status:
+        raise PublishError("the state's model status (%s) differs from the hub's (%s)"
+                           % (model_status_of(state), status))
+    if status == "failed":
+        # The public reason is the exception type only: its message can name a file path.
+        state["model_error"] = error_type(state.get("model_error"))
+    elif status in NO_MODEL:
+        state["model_error"] = plain_reason(state.get("model_error"))
     # How this copy is kept current. server_time (already in the state) is the build time.
     state["publication"] = {"auto": True, "cadence_minutes": int(cadence_minutes)}
     (data / "state.json").write_text(json.dumps(state), encoding="utf-8")
@@ -168,7 +305,10 @@ def build_site(out: Path, *, event_id: str | None = None, project_page: Path | N
         "coastal_alerts": len(coastal.get("alerts") or []),
         "coastal_sources": {s.get("id"): s.get("status") for s in coastal.get("sources") or []},
         "sources": {s.get("id"): s.get("status") for s in state.get("sources") or []},
+        "model_status": model_status_of(state),
         "model_error": state.get("model_error"),
+        # A failed run's full message, for the build log only; never written into the site.
+        "model_error_detail": getattr(hub, "model_error_detail", None),
         "web_files": copied,
         "project_page_note_updated": page_ok,
     }

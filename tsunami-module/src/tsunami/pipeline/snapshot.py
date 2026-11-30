@@ -68,6 +68,20 @@ def _img(path: Path, alt: str) -> str:
     return f'<img alt="{html.escape(alt)}" src="data:image/png;base64,{data}">'
 
 
+def _no_map_text(state: dict) -> str | None:
+    """Why the snapshot has no model maps, from model_status. None (nothing said, as before
+    model_status existed) for an older state or a status that is not a no-model one."""
+    status = state.get("model_status")
+    if status == "out_of_domain":
+        return ("No model maps: no model for this earthquake, it is outside the modelled area. "
+                "This says nothing about the hazard. The official status above is what counts (tsunami.gov).")
+    if status == "failed":
+        from .publish import error_type     # the exception type only: its message can name a file path
+        why = error_type(state.get("model_error"))
+        return "No model maps: the model run failed" + (f" ({why})." if why else ".")
+    return None
+
+
 def sites_csv_text(sites_fc: dict) -> str:
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=CSV_COLUMNS, extrasaction="ignore", lineterminator="\n")
@@ -167,6 +181,9 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
     add("<h2>Maps</h2>")
     for path, alt in images:
         add(_img(path, alt))
+    no_map = None if images else _no_map_text(state)
+    if no_map:
+        add(f"<div class='note'>{html.escape(no_map)}</div>")
 
     add("<h2>Tribal locations, earliest modelled arrival first</h2>"
         "<table><tr><th>Location (source name)</th><th>State / province</th><th>Official level</th><th>Arrival (UTC)</th>"

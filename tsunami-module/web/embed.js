@@ -26,7 +26,7 @@ import { fmtLatLon, fmtNumber, fmtText } from "./lib/format.js";
 import { filterSites, normalizeRegion, regionLabel, siteViews, sortByEta } from "./lib/sites.js";
 import { buildSearchIndex, searchEntries } from "./lib/search.js";
 import {
-  HAZARD_ZONE_CAVEAT, bannerView, eventView, missingLayersText, modelErrorText, officialRegionLevel, stationViews, usableState
+  HAZARD_ZONE_CAVEAT, bannerView, dropsModelFiles, eventView, missingLayersText, modelErrorText, officialRegionLevel, stationViews, usableState
 } from "./lib/status.js";
 import { geoMessage, haversineKm, nearestSite } from "./lib/tracking.js";
 import { sheetReduce, swipeAction, tapRadiusKm, tapText, tsunamiNamedView } from "./lib/ui.js";
@@ -798,8 +798,7 @@ export function mount(element, options) {
   // new ones are read.
   function takeState(state) {
     const prev = S.data.state || null;
-    const eventOf = (s) => (s && s.event ? s.event.event_id : null);
-    if (prev && eventOf(prev) !== eventOf(state)) {
+    if (dropsModelFiles(prev, state)) {
       S.data.isochrones = null;
       S.data.source = null;
       S.data.sites = null;

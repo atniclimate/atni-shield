@@ -14,7 +14,7 @@ import { UNOFFICIAL_LABEL, compareLevels, levelRank, levelShort } from "./levels
 import { VERIFY_TEXT, contextChipView, coastalView, liveChipView, modelChipView, pillView, statusPanelView, tsunamiNamedView } from "./ui.js";
 import { COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalStatusRows, coastalStripView } from "./coastal.js";
 import {
-  comparisonView, eventView, layerWord, missingLayersText, modelErrorText, officialContextView, officialTopLevel, statusBarView, statusKey
+  comparisonView, eventView, layerWord, missingLayersText, modelErrorText, noModelView, officialContextView, officialTopLevel, statusBarView, statusKey
 } from "./status.js";
 import { normalizeRegion, regionLabel } from "./sites.js";
 import { fmtUtc, fmtUtcShort, parseTime } from "./time.js";
@@ -248,6 +248,16 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
       long: [merr]
     });
   }
+  // Outside the modelled area: no model ran. Not a failure, so an ink note
+  // with a hollow glyph, in the same place in the order as the failed note.
+  const nomodel = noModelView(state);
+  if (nomodel) {
+    notes.push({
+      key: "model_error", tone: "ink", glyph: "hollow", door: "model",
+      text: nomodel.text,
+      long: [nomodel.note, nomodel.more]
+    });
+  }
 
   const model = modelChipView(state);
   if (model.show) {
@@ -457,7 +467,8 @@ export function stackView(m) {
   });
   const ink = bandInk(p.levelKey);
   // No map (the library or the style failed): there is no red line to explain.
-  const wave = !model.noMap && typeof model.waveText === "string" && model.waveText.trim() ? model.waveText.trim() : null;
+  // Outside the modelled area no model ran, so there is no red line either.
+  const wave = !model.noMap && !noModelView(state) && typeof model.waveText === "string" && model.waveText.trim() ? model.waveText.trim() : null;
   const fresh = freshLine(state, { isStatic: !!model.isStatic, nowMs: deviceNow, loading: !!model.loading });
   const box = tsunamiBoxView(state, p.levelKey, { stale: !!fresh.stale, connLost: !!model.connLost });
   return {
@@ -608,17 +619,18 @@ export function detailsView(m) {
     ? "the advisory threshold (from " + th.advisory_m.toFixed(2) + " m) and the warning threshold (from " + th.warning_m.toFixed(2) + " m)"
     : "the advisory and warning thresholds (not reported in this copy)";
   const methods = methodLabels(state);
+  const nomodel = noModelView(state);
   const quake = {
     text: ev
       ? ev.magnitudeText + ", " + ev.place + ". Origin " + ev.originText + ". Depth " + ev.depthText + ". USGS " + ev.eventId + " (" + ev.reviewText + ")."
       : "Earthquake record: not reported.",
     sourceUrl: ev ? ev.sourceUrl : null,
-    about: [
+    about: nomodel ? [nomodel.note, nomodel.more] : [
       "The red line and the arrival times come from this tool's own travel-time model.",
       "The model bands come from its wave height estimate: the high end of each place's estimated range, set against " + thText + ".",
       methods.length ? "Wave height methods:" : "Wave height methods: not reported."
     ],
-    methods: methods.map((m) => m.label),
+    methods: nomodel ? [] : methods.map((m) => m.label),
     official: "None of this is official.",
     label: UNOFFICIAL_LABEL,
     error: merr

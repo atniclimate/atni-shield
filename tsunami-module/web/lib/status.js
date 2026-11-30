@@ -105,10 +105,54 @@ export function tickerItems(state, region) {
   return items.map((s) => String(s).replace(/\s+/g, " ").trim()).filter(Boolean);
 }
 
+// state.model_status: "ok", "out_of_domain" (the earthquake is outside the
+// modelled grids, so no model ran) or "failed". A copy without it, or with a
+// word not listed here, reads as "ok": every reader then behaves as before.
+// The model status never changes a level, a colour or a headline (rule 1).
+export function modelStatus(state) {
+  const s = state && typeof state === "object" ? state.model_status : null;
+  return s === "out_of_domain" || s === "failed" ? s : "ok";
+}
+
+// Whether a newly read state must drop the model files (wave lines, source,
+// arrival windows) read for the earlier one: when it is about another
+// earthquake, or when it moves into a no-model status ("out_of_domain" or
+// "failed") for the same earthquake, so no earlier run stays under it while
+// the new files are being read (D03). Copies without model_status read as
+// "ok", so for them only a change of earthquake drops anything, as before.
+export function dropsModelFiles(prev, next) {
+  if (!prev || typeof prev !== "object") return false;
+  const eventOf = (s) => (s && s.event ? s.event.event_id : null);
+  if (eventOf(prev) !== eventOf(next)) return true;
+  const now = modelStatus(next);
+  return now !== "ok" && modelStatus(prev) !== now;
+}
+
+// The words for an earthquake outside the modelled area. `note` is the
+// sentence a note shows; `more` says what it does not mean.
+export const NO_MODEL_NOTE = "No model for this earthquake: it is outside the modelled area (160E-115W, 30N-66N).";
+export const NO_MODEL_MORE = "This says nothing about the hazard. The official status shown is what counts (tsunami.gov).";
+
+// Null unless the model did not run for this earthquake.
+export function noModelView(state) {
+  if (modelStatus(state) !== "out_of_domain") return null;
+  return { note: NO_MODEL_NOTE, more: NO_MODEL_MORE, text: NO_MODEL_NOTE + " " + NO_MODEL_MORE };
+}
+
 // state.model_error: the model run failed. Shown in the sources panel.
+// model_status "failed" with no reason given says so without one.
+// Out of the modelled area is not a failure: it has no error text (see
+// noModelView).
 export function modelErrorText(state) {
-  if (!state || !state.model_error) return null;
-  return "The model run failed: " + String(state.model_error) + ". Model arrival times and amplitudes may be missing or out of date.";
+  if (!state) return null;
+  if (modelStatus(state) === "out_of_domain") return null;
+  if (state.model_error) {
+    return "The model run failed: " + String(state.model_error) + ". Model arrival times and amplitudes may be missing or out of date.";
+  }
+  if (modelStatus(state) === "failed") {
+    return "The model run failed. Model arrival times and amplitudes may be missing or out of date.";
+  }
+  return null;
 }
 
 // The highest level the official payload names anywhere: its own max_level,

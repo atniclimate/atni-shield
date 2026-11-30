@@ -44,6 +44,22 @@ OPEN_GROUPS = {"alaska", "wa_outer_coast", "oregon_coast", "california", "britis
 
 DISPLAY_ZONE = sites_mod.STATE_ZONE
 
+OUTSIDE_GRID_NOTE = "rupture patch lies outside the grid"
+
+
+class ModelDomainError(RuntimeError):
+    """The earthquake lies outside the model grids: the travel-time model cannot be seeded.
+
+    Not a fault of the model. A subclass of RuntimeError, so a handler written for the
+    RuntimeError raised here before still catches it. `note` is the seeding note and
+    `grid_bbox` the basin grid's (lon0, lat0, lon1, lat1), longitudes on its 0..360 axis.
+    """
+
+    def __init__(self, message: str, *, note: str | None = None, grid_bbox=None):
+        super().__init__(message)
+        self.note = note
+        self.grid_bbox = grid_bbox
+
 
 def parse_utc(s: str | None) -> datetime | None:
     if not s:
@@ -135,9 +151,22 @@ def solve_event(event: dict, log=print) -> dict:
     """Solve Grid A from the rupture patch, then the Grid B nest from Grid A."""
     t0 = time.time()
     ga, gb = load_grid("A"), load_grid("B")
+    try:
+        lat, lon = float(event.get("latitude")), float(event.get("longitude"))
+    except (TypeError, ValueError):
+        lat = lon = float("nan")
+    if not (np.isfinite(lat) and np.isfinite(lon)):
+        # No position is not a position outside the grids: a plain failure, never "out_of_domain" (rule 3).
+        raise RuntimeError("cannot seed the travel-time model: epicentre position not reported")
+    if not ga.contains(lat, lon):
+        # Outside the stated modelled area: no arrival times, even when the padded patch would reach the grid (D01).
+        raise ModelDomainError(f"cannot seed the travel-time model: {OUTSIDE_GRID_NOTE}",
+                               note=OUTSIDE_GRID_NOTE, grid_bbox=ga.bbox())
     planes = rupture.candidate_planes(event)
     si, sj, note = rupture.patch_cells(ga, event, planes)
     if si.size == 0:
+        if note == OUTSIDE_GRID_NOTE:
+            raise ModelDomainError(f"cannot seed the travel-time model: {note}", note=note, grid_bbox=ga.bbox())
         raise RuntimeError(f"cannot seed the travel-time model: {note}")
     graph_a = tt.build_graph(ga)
     eta_a = tt.solve(graph_a, si, sj)

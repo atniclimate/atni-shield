@@ -24,6 +24,14 @@ GAUGE_POLL_S = 120
 EVENT_POLL_S = 300
 EMPTY_FC = {"type": "FeatureCollection", "features": []}
 
+# model_status (docs/CONTRACT.md section 7c). The wording matches web/lib/status.js.
+MODEL_OK = "ok"
+MODEL_OUT_OF_DOMAIN = "out_of_domain"
+MODEL_FAILED = "failed"
+OUT_OF_DOMAIN_REASON = "No model for this earthquake: it is outside the modelled area (160E-115W, 30N-66N)."
+ETA_NOTE_OUT_OF_DOMAIN = "no model for this earthquake: outside the modelled area"
+ETA_NOTE_FAILED = "no model for this earthquake: the model run failed"
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -53,6 +61,11 @@ class Hub:
         self.quake_by_code: dict = {}           # earthquake parameters last stated in each message series
         self.model_key: str | None = None
         self.model_error: str | None = None
+        # A failed run's full "Type: message". Never served or exported (the message can name a
+        # file path): only the log and the publish build summary carry it.
+        self.model_error_detail: str | None = None
+        # "ok", "out_of_domain" or "failed" for the open earthquake; None while no model has run.
+        self.model_status: str | None = None
         self.isochrones = EMPTY_FC
         self.source = EMPTY_FC
         self._stop = threading.Event()
@@ -90,12 +103,39 @@ class Hub:
             with self.lock:
                 self.eta, self.impact, self.isochrones, self.source = eta, impact, iso, src
                 self.model_key = key
+                self.model_status = MODEL_OK     # an impact-only failure stays "ok" with its model_error
+                self.model_error_detail = None
                 if impact is not None:
                     self.model_error = None
+        except eta_run.ModelDomainError as exc:
+            # Not a fault: the earthquake is outside the grids. Publish official status with no model
+            # (owner decision D01). Remember the key so the same record is not rerun every poll.
+            self.log(f"no model for this earthquake: outside the model grids ({exc})")
+            with self.lock:
+                self._clear_model()
+                self.model_key = key
+                self.model_status = MODEL_OUT_OF_DOMAIN
+                self.model_error = OUT_OF_DOMAIN_REASON
+                self.model_error_detail = None
         except Exception as exc:
+            # Unexpected failure (owner decision D03): publish marked "model run failed" and never
+            # reuse an earlier result. The traceback stays in the log. model_key is cleared (the Hub now
+            # holds no result that key could describe), so the next poll retries even for a reverted record.
             self.log("model run failed:\n" + traceback.format_exc())
             with self.lock:
-                self.model_error = f"model run failed: {exc}"
+                self._clear_model()
+                self.model_key = None
+                self.model_status = MODEL_FAILED
+                # Public: the exception type only; the page itself says "The model run failed".
+                self.model_error = type(exc).__name__
+                self.model_error_detail = f"{type(exc).__name__}: {exc}"
+
+    def _clear_model(self) -> None:
+        """Drop every model payload, so no earlier run or other earthquake can be served. Caller holds the lock."""
+        self.eta = None
+        self.impact = None
+        self.isochrones = EMPTY_FC
+        self.source = EMPTY_FC
 
     # ---- ingest ------------------------------------------------------------
 
@@ -254,16 +294,25 @@ class Hub:
     def sites_payload(self) -> dict:
         with self.lock:
             eta, official, impact, zones = self.eta, self.official, self.impact, dict(self.site_zones)
+            event, status = self.event, self.model_status
         if eta is not None:
             eta_fc = eta["sites_fc"]
-        else:   # no event yet: show the site layer with no ETA
+        else:   # no event yet, or no model for this one: show the site layer with no ETA
+            if event is None:
+                note = "no open event"
+            elif status == MODEL_OUT_OF_DOMAIN:
+                note = ETA_NOTE_OUT_OF_DOMAIN
+            elif status == MODEL_FAILED:
+                note = ETA_NOTE_FAILED
+            else:
+                note = "no open event"   # unchanged wording while the first run is pending
             base = assemble.read_json(paths.SITES_GEOJSON, EMPTY_FC)
             feats = []
             for f in base["features"]:
                 lon, lat = f["geometry"]["coordinates"]
                 p = {**f["properties"], "eta_minutes": None, "eta_uncertainty_minutes": None, "eta_utc": None,
                      "eta_earliest_utc": None, "eta_latest_utc": None, "eta_local": None,
-                     "eta_note": "no open event", "shore_lat": lat, "shore_lon": lon,
+                     "eta_note": note, "shore_lat": lat, "shore_lon": lon,
                      "label": precedence.UNOFFICIAL_LABEL}
                 feats.append({"type": "Feature", "id": p["site_id"], "properties": p, "geometry": f["geometry"]})
             eta_fc = {"type": "FeatureCollection", "metadata": {}, "features": feats}
@@ -277,6 +326,7 @@ class Hub:
                                       validation=(self.eta or {}).get("validation"), now=_now(),
                                       official_by_code=self._official_series())
             st["model_error"] = self.model_error
+            st["model_status"] = self.model_status   # export_static writes this same payload
             st["coastal_alerts"] = self.coastal
         return st
 
