@@ -148,7 +148,10 @@ def _source_row(sid, label, payload, record_time=None, now=None):
     return {"id": sid, "label": label, "status": payload.get("status", "unavailable") if payload else "unavailable",
             "record_time": rt, "retrieved_at": payload.get("retrieved_at"),
             "age_seconds": _age(rt, now), "stale_after_seconds": STALE_AFTER[sid],
-            "source_url": payload.get("source_url"), "error": payload.get("error")}
+            "source_url": payload.get("source_url"), "error": payload.get("error"),
+            # when a route last confirmed the record; a cached message file keeps its first fetch
+            # time in retrieved_at, so this is the right basis for "is the route still working"
+            "checked_at": payload.get("checked_at") or payload.get("retrieved_at")}
 
 
 def build_state(*, mode: str, event: dict | None, official: dict | None, observations: dict | None,
@@ -181,7 +184,7 @@ def build_state(*, mode: str, event: dict | None, official: dict | None, observa
         for s in sources:
             if s["status"] != "ok":
                 continue
-            basis = s["retrieved_at"] if s["id"] in ("usgs_event", "ntwc_bulletin") else s["record_time"]
+            basis = s["checked_at"] if s["id"] in ("usgs_event", "ntwc_bulletin") else s["record_time"]
             age = _age(basis, now)
             if age is not None and age > s["stale_after_seconds"]:
                 s["status"] = "stale"
