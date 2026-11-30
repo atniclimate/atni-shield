@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATNI-SHIELD | Severe Hazards Intelligence &amp; Emergency Logistics Dashboard</title>
+<meta name="description" content="ATNI-SHIELD brings official hazard alerts, observations and public reference data together for Tribal Nations and coastal communities in the Pacific Northwest.">
+<style>
+  :root {
+    --red: #B02821;
+    --red-on-dark: #F26B5E;
+    --ink: #010B13;
+    --grey: #3B3B3B;
+    --tint: #F4F7FB;
+    --rule: #D5DCE4;
+    --white: #FFFFFF;
+    --heading: "League Spartan", "Segoe UI", system-ui, sans-serif;
+    --body: "Noto Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--body); color: var(--grey); background: var(--tint); line-height: 1.6; }
+  a { color: var(--red); text-underline-offset: 2px; }
+  a:hover { color: var(--ink); }
+  a:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
+  .wrap { max-width: 62rem; margin: 0 auto; padding: 0 1.5rem; }
+  header { background: var(--ink); color: #E8ECF0; padding: 4rem 0 3.5rem; border-bottom: 6px solid var(--red); }
+  .eyebrow { font-family: var(--heading); font-weight: 600; letter-spacing: .12em; text-transform: uppercase; font-size: .85rem; color: var(--red-on-dark); margin: 0 0 .75rem; }
+  h1 { font-family: var(--heading); font-weight: 600; color: var(--white); font-size: clamp(2.4rem, 7vw, 4rem); line-height: 1; margin: 0 0 .75rem; }
+  .expansion { font-size: clamp(1.05rem, 2.4vw, 1.35rem); margin: 0 0 1.5rem; color: var(--white); }
+  .lede { max-width: 40rem; margin: 0; }
+  header a { color: var(--red-on-dark); }
+  header a:hover { color: var(--white); }
+  main { padding: 3rem 0 2rem; }
+  h2 { font-family: var(--heading); font-weight: 600; color: var(--ink); font-size: 1.6rem; margin: 0 0 1rem; }
+  h3 { font-family: var(--heading); font-weight: 600; color: var(--ink); font-size: 1.2rem; margin: 0 0 .5rem; }
+  section { margin-bottom: 3rem; }
+  .notice { background: var(--white); border-left: 6px solid var(--red); padding: 1.25rem 1.5rem; }
+  .notice p { margin: 0; }
+  .notice p + p { margin-top: .6rem; }
+  .modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; list-style: none; padding: 0; margin: 0; }
+  .card { background: var(--white); border: 1px solid var(--rule); padding: 1.25rem 1.5rem; }
+  .card.planned { background: transparent; border-style: dashed; }
+  .status { display: inline-block; font-size: .8rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--red); margin-bottom: .5rem; }
+  .card.planned .status { color: var(--grey); }
+  .card p { margin: 0; }
+  ul.principles { padding-left: 1.2rem; margin: 0; }
+  ul.principles li + li { margin-top: .5rem; }
+  strong { color: var(--ink); }
+  footer { border-top: 1px solid var(--rule); padding: 1.5rem 0 3rem; font-size: .9rem; }
+  footer p { margin: .25rem 0; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <p class="eyebrow">Affiliated Tribes of Northwest Indians</p>
+    <h1>ATNI-SHIELD</h1>
+    <p class="expansion">Severe Hazards Intelligence &amp; Emergency Logistics Dashboard</p>
+    <p class="lede">A hazards dashboard for Tribal Nations and coastal communities in the Pacific Northwest. SHIELD brings official alerts, instrument observations and public reference data together so that emergency managers can see what is happening and plan a response.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section aria-labelledby="official">
+    <h2 id="official">Not an official warning source</h2>
+    <div class="notice">
+      <p>SHIELD does not replace official warnings. For tsunami alerts, go to <a href="https://www.tsunami.gov">tsunami.gov</a> and follow your local emergency management agency.</p>
+      <p>If you feel strong shaking near the coast, or see the water pull back suddenly, move to high ground at once. Do not wait for an alert.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="modules">
+    <h2 id="modules">Modules</h2>
+    <ul class="modules">
+      <li class="card">
+        <span class="status">In development</span>
+        <h3>Tsunami</h3>
+        <p>A tsunami alert and tracking view that can be embedded in other pages and keeps working offline, built on public data.</p>
+      </li>
+      <li class="card planned">
+        <span class="status">Planned</span>
+        <h3>More hazards</h3>
+        <p>SHIELD is built one hazard at a time. Further modules will follow the Tsunami Module.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="principles">
+    <h2 id="principles">How the Tsunami Module handles information</h2>
+    <ul class="principles">
+      <li><strong>Official status wins.</strong> National Tsunami Warning Center and Pacific Tsunami Warning Center bulletins come first, then instrument observations, then the module's own estimates. It never shows an alert level lower than the official one, and it never issues, cancels or downgrades an alert.</li>
+      <li><strong>Estimates carry a range and a method.</strong> Every model number is shown as a range, labeled with the method that produced it, and marked as unofficial.</li>
+      <li><strong>Missing values stay missing.</strong> A time, height or status that has not been reported is shown as not reported.</li>
+      <li><strong>Nothing is sent automatically.</strong> The module produces maps, tables and files for a person to review and share.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Source: <a href="https://github.com/atniclimate/atni-shield">github.com/atniclimate/atni-shield</a></p>
+    <p>Copyright &copy; 2026 Affiliated Tribes of Northwest Indians (ATNI) and Patrick Freeland. Licensed under the <a href="https://polyformproject.org/licenses/noncommercial/1.0.0">PolyForm Noncommercial License 1.0.0</a>. Noncommercial use only, with attribution.</p>
+  </div>
+</footer>
+</body>
+</html>
