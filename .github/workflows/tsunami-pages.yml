@@ -36,7 +36,6 @@ run-name: "Tsunami page: ${{ inputs.reason || github.event_name }}"
 
 permissions:
   contents: read
-  actions: read
   pages: write
   id-token: write
 
@@ -51,6 +50,7 @@ env:
   INPUTS_SHA256: 39ea0bfe926ab4d19a49fc174ad94fb2e3f0b38bab40593f9cfa2c88242efd60
   INPUTS_URL: https://atni-shield-tsunami-watch.atniclimate.workers.dev/inputs
   INPUTS_AUDIENCE: atni-shield-tsunami-inputs
+  PUBLISHED_STATE: https://atniclimate.github.io/atni-shield/tsunami/data/state.json
 
 jobs:
   # The backup clock steps aside when the watcher (or a push) built recently.
@@ -60,19 +60,21 @@ jobs:
     outputs:
       skip: ${{ steps.recent.outputs.skip }}
     steps:
+      # Judged by what is actually published (the build time inside the live
+      # state.json), never by run history: a skipped run is not a build.
       - name: Recent build?
         id: recent
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           skip=false
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow tsunami-pages.yml --status success \
-              --limit 1 --json updatedAt --jq '.[0].updatedAt // empty' || true)
+            last=$(curl -fsS --max-time 20 "$PUBLISHED_STATE?t=$(date -u +%s)" \
+              | python3 -c "import json,sys; print(json.load(sys.stdin).get('server_time') or '')" || true)
             if [ -n "$last" ]; then
               age=$(( $(date -u +%s) - $(date -u -d "$last" +%s) ))
-              echo "last successful build finished $age s ago ($last)"
-              if [ "$age" -lt 480 ]; then skip=true; fi
+              echo "published copy was built $age s ago ($last)"
+              if [ "$age" -ge 0 ] && [ "$age" -lt 480 ]; then skip=true; fi
+            else
+              echo "could not read the published build time; building"
             fi
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
