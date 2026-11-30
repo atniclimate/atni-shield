@@ -160,7 +160,9 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
             f"<td>{'up to %.2f m' % hi if hi is not None else 'not estimated'}</td>"
             f"<td>{html.escape(rel_text.get(r.get('relation'), str(r.get('relation'))))}</td><td>{r.get('sites')}</td></tr>")
     add("</table><div class='note'>The official level always stands. A model band is shown beside it, "
-        "never in place of it. Model amplitudes are ranges with at least a factor of 3 either side.</div>")
+        "never in place of it, and a model band above the official level is not an alert. Model amplitudes are "
+        "ranges with at least a factor of 3 either side; the physical method has not been validated against past "
+        "events and its high end is deliberately wide.</div>")
 
     add("<h2>Maps</h2>")
     for path, alt in images:
@@ -244,6 +246,7 @@ def write_snapshot(*, mode: str = "replay", fixture: str = "2026-11-30_rat_islan
     if mode == "replay":
         hub.load_replay()
     else:
+        hub._seed_official_history()
         hub.poll_official()
         hub._load_site_zones()
         hub.poll_event()
