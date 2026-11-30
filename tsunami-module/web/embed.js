@@ -174,7 +174,7 @@ export function mount(element, options) {
     destroyed: false,
     // the arrival panel, the list and the place card
     listOpen: false, listScrolledToNow: false, listTouched: false, rawById: new Map(), sheetOrigin: null, legendSig: null, noMap: false,
-    moved: false, partialBuild: null,
+    moved: false, partialBuild: null, otherEvent: false,
     // the map: pointer, hover, read-out and camera (see the map section)
     pointer: null, wheelArmed: false, hover: null, hoverKey: null, hoverFrom: null, hoverState: null, readoutMuted: null,
     readoutText: "", cross: false, free: null, applied: null, domain: FALLBACK_DOMAIN, domainFor: null, constrained: false,
@@ -682,6 +682,22 @@ export function mount(element, options) {
     // A place never shows an official level below the one the official
     // message gives for its state or province.
     const official = d.state && d.state.official ? d.state.official : null;
+    // A place list, wave lines or a source that belong to another earthquake
+    // than the status on screen are not drawn under it. They count as not
+    // loaded, the page says why, and the next refresh asks for them again.
+    const eventId = d.state && d.state.event && d.state.event.event_id ? String(d.state.event.event_id) : null;
+    for (const name of ["sites", "isochrones", "source"]) {
+      const p = d[name];
+      if (!p) continue;
+      const other = p.metadata && p.metadata.event_id ? String(p.metadata.event_id) : null;
+      if (eventId && other && other !== eventId) {
+        d[name] = null;
+        S.loadErrors[name] = "the file is for another earthquake (" + other + ") than the official status shown";
+        S.otherEvent = true;
+      } else if (S.loadErrors[name] && S.loadErrors[name].indexOf("another earthquake") >= 0) {
+        delete S.loadErrors[name];
+      }
+    }
     let viewsChanged = false;
     if (made.sites !== d.sites || made.official !== official) {
       made.sites = d.sites;
@@ -763,7 +779,8 @@ export function mount(element, options) {
     if (["hazard_zones", "site_areas", "land", "source", "isochrones", "sites"].indexOf(name) >= 0) {
       return isObject && Array.isArray(value.features) ? null : "the file holds no list of features";
     }
-    if (name === "basemap" || name === "observations") return isObject ? null : "the file could not be used";
+    if (name === "basemap") return isObject && (value.land || value.bathymetry) ? null : "the file holds no basemap";
+    if (name === "observations") return isObject ? null : "the file could not be used";
     return null;
   }
 
@@ -816,8 +833,10 @@ export function mount(element, options) {
       const curMs = parseTime(cur.server_time);
       if (peekMs !== null && curMs !== null && peekMs < curMs) return;
       const newer = peek.value.server_time !== cur.server_time;
-      // The same build as on screen: nothing to do, unless part of it is still missing.
-      if (!newer && !S.partialBuild) return;
+      // The same build as on screen: nothing to do, unless part of it is still
+      // missing or was set aside because it belonged to another earthquake.
+      if (!newer && !S.partialBuild && !S.otherEvent) return;
+      S.otherEvent = false;
       if (newer) {
         // The official status of a newer build is shown now. It never waits
         // for another file of that build; places keep at least the level the

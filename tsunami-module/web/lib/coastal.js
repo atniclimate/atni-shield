@@ -175,7 +175,16 @@ export function coastalCountText(counts) {
 //   state "unknown"   no issuer answered
 //   state "absent"    this copy carries no coastal alert block at all
 export function coastalAbsenceView(state) {
-  const c = state && state.coastal_alerts ? state.coastal_alerts : null;
+  const sent = state ? state.coastal_alerts : null;
+  const c = sent && typeof sent === "object" && !Array.isArray(sent) ? sent : null;
+  if (sent !== null && sent !== undefined && !c) {
+    // The block is there but cannot be read: unknown, never "none in force".
+    return {
+      state: "unknown",
+      text: "Coastal flood, high surf and storm surge alerts could not be checked: the list in this copy could not be read. Check weather.gov and weather.gc.ca.",
+      missing: []
+    };
+  }
   if (!c) {
     return { state: "absent", text: "Coastal flood, high surf and storm surge alerts are not part of this copy. Check weather.gov and weather.gc.ca.", missing: [] };
   }

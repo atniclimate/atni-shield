@@ -386,7 +386,7 @@
 /* The slim status bar past the first screen (createStatus().pin). Sticky in
    the root, zero height, so showing it never moves the page. */
 .tsu-root .tsu-pin { position: sticky; top: 0; z-index: 45; height: 0; }
-.tsu-root .tsu-pin-btn { position: absolute; top: 0; left: 0; right: 0; display: block; width: 100%; text-align: left; background: var(--tsu-glass-panel-solid);
+.tsu-root .tsu-pin-btn { position: absolute; top: 0; left: 0; right: 0; display: block; width: 100%; text-align: left; background: var(--tsu-surface-base);
   border-bottom: 1px solid var(--tsu-line); box-shadow: 0 6px 18px rgba(1,11,19,0.6); }
 .tsu-root .tsu-pin-btn .tsu-band { min-height: 0; padding: 0.25rem 0.75rem; }
 .tsu-root .tsu-pin-btn .tsu-band-lead { padding: 0; }

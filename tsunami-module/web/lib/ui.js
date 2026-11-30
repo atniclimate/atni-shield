@@ -301,7 +301,10 @@ export function coastalKindPlural(kind) {
 }
 
 export function coastalView(state) {
-  const c = state && state.coastal_alerts ? state.coastal_alerts : null;
+  const sent = state ? state.coastal_alerts : null;
+  const c = sent && typeof sent === "object" && !Array.isArray(sent) ? sent : null;
+  // A block that is there but is not what it should be cannot be read at all.
+  const blockUnreadable = sent !== null && sent !== undefined && !c;
   // An issuer whose fetch did not work is said, never hidden.
   const problems = c && Array.isArray(c.sources)
     ? c.sources.filter((s) => s && s.status !== "ok").map((s) =>
@@ -310,7 +313,7 @@ export function coastalView(state) {
     : [];
   const attributions = c && Array.isArray(c.attributions) ? c.attributions.map(String) : [];
   // A list that is there but cannot be read is a problem to say, not "none".
-  const malformed = !!c && c.alerts !== undefined && c.alerts !== null && !Array.isArray(c.alerts);
+  const malformed = blockUnreadable || (!!c && c.alerts !== undefined && c.alerts !== null && !Array.isArray(c.alerts));
   if (malformed) problems.push("The list of coastal alerts could not be read.");
   const raw = c && Array.isArray(c.alerts) ? c.alerts.filter((a) => a && typeof a === "object" && !Array.isArray(a)) : [];
   if (c && Array.isArray(c.alerts) && raw.length < c.alerts.length) problems.push("Part of the list of coastal alerts could not be read.");
