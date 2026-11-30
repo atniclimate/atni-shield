@@ -240,12 +240,17 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
 
 
 def write_snapshot(*, mode: str = "replay", fixture: str = "2026-11-30_rat_islands",
-                   event_id: str | None = None, out_dir: Path = paths.OUT) -> list[Path]:
+                   event_id: str | None = None, out_dir: Path = paths.OUT, hub=None) -> list[Path]:
+    """Write the one-file snapshot. A caller that already holds a loaded hub passes it, so the
+    sources are not polled and the model is not run a second time."""
     from ..api import server
-    hub = server.Hub(mode=mode, fixture=fixture, event_id=event_id)
-    if mode == "replay":
+    if hub is not None:
+        pass
+    elif mode == "replay":
+        hub = server.Hub(mode=mode, fixture=fixture, event_id=event_id)
         hub.load_replay()
     else:
+        hub = server.Hub(mode=mode, fixture=fixture, event_id=event_id)
         hub._seed_official_history()
         hub.poll_official()
         hub._load_site_zones()
