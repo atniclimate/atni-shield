@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<!-- No favicon request: the browser would otherwise ask the site root for one. -->
+<link rel="icon" href="data:,">
+<title>Tsunami (embedded) - ATNI-SHIELD</title>
+<!--
+  Minimal page for an iframe. Same query parameters as index.html:
+    <iframe src="iframe.html?api=/api&region=WA" title="Tsunami"></iframe>
+-->
+<style>
+  html, body { margin: 0; padding: 0; background: #0A1628; color: #FFFFFF; }
+</style>
+</head>
+<body>
+<noscript><p style="padding:16px">This panel needs JavaScript. For official tsunami status go to tsunami.gov.</p></noscript>
+<div id="app"></div>
+<script type="module">
+  import { mount } from "./embed.js";
+  const q = new URLSearchParams(window.location.search);
+  mount(document.getElementById("app"), {
+    apiBase: q.get("api") || "/api",
+    static: q.get("static") === "1",
+    region: q.get("region") || "all"
+  });
+</script>
+</body>
+</html>

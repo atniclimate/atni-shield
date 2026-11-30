@@ -1,0 +1,68 @@
+// Where payloads come from (CONTRACT sections 7 and 8).
+// Three ways in: preloaded `data` (no request at all), static files
+// (<apiBase>/<name>.json, read once), or the live API (<apiBase>/<name>, polled).
+// There is no fallback from one to another: a failed request is reported.
+
+export const ENDPOINTS = [
+  "state", "sites", "isochrones", "source", "observations",
+  "site_areas", "land", "hazard_zones", "basemap"
+];
+
+// Fetched once (they change only when the event or its solution changes).
+export const ONCE = ["isochrones", "source", "site_areas", "land", "hazard_zones", "basemap"];
+
+// Polled in live mode.
+export const POLLED = ["state", "sites", "observations"];
+
+export function trimBase(apiBase) {
+  const s = String(apiBase === undefined || apiBase === null ? "/api" : apiBase);
+  return s.replace(/\/+$/, "");
+}
+
+export function endpointUrl(apiBase, name, isStatic) {
+  return trimBase(apiBase) + "/" + name + (isStatic ? ".json" : "");
+}
+
+// Resolve a path that a payload gives relative to apiBase (basemap images).
+export function relativeToBase(apiBase, path) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.charAt(0) === "/") return path;
+  return trimBase(apiBase) + "/" + path;
+}
+
+export function normalizeOptions(options) {
+  const o = options || {};
+  const poll = Number(o.pollSeconds);
+  return {
+    apiBase: o.apiBase === undefined || o.apiBase === null || o.apiBase === "" ? "/api" : String(o.apiBase),
+    isStatic: o.static === true || (o.data !== undefined && o.data !== null),
+    region: typeof o.region === "string" ? o.region : "all",
+    data: o.data === undefined ? null : o.data,
+    // Not faster than every 5 s: this is a status page, not a stream.
+    pollSeconds: Number.isFinite(poll) && poll > 0 ? Math.max(5, poll) : 60
+  };
+}
+
+// The solved wavefront and source belong to one event and one solution.
+// When either changes between polls, the lines must be read again.
+export function solutionKey(state, sites) {
+  const eventId = state && state.event ? state.event.event_id : null;
+  const meta = sites && sites.metadata ? sites.metadata : null;
+  return String(eventId) + "|" + String(meta ? meta.data_as_of : null) + "|" + String(meta ? meta.origin_time : null);
+}
+
+// Fetch one endpoint as JSON. Throws with a plain message on any failure.
+export async function fetchJson(fetchImpl, url, signal) {
+  let response;
+  try {
+    response = await fetchImpl(url, { cache: "no-store", credentials: "same-origin", signal });
+  } catch (err) {
+    if (err && err.name === "AbortError") throw err;
+    throw new Error("no response from " + url);
+  }
+  if (!response.ok) throw new Error("HTTP " + response.status + " from " + url);
+  try {
+    return await response.json();
+  } catch (err) {
+    throw new Error("unreadable JSON from " + url);
+  }
+}
