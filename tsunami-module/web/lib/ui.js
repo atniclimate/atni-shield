@@ -221,39 +221,65 @@ export function tapText(pick) {
   return "No Tribal location within " + r + " km of where you touched. Touch a dot, zoom in, or search.";
 }
 
-// ---- other official coastal hazards (NWS coastal flood, high surf, storm surge) ----
-// Shown beside the tsunami status, never merged into it: these alerts do not
-// raise, lower or replace a tsunami level, and they get their own colour.
+// ---- other official coastal hazards (coastal flood, high surf, storm surge) ----
+// From the US National Weather Service and Environment Canada. Shown beside
+// the tsunami status, never merged into it: these alerts do not raise, lower
+// or replace a tsunami level, and they get their own colour.
 
-export const COASTAL_NOTE = "Official NWS coastal alert. Separate from the tsunami status.";
+export const COASTAL_NOTE = "Official coastal alert. Separate from the tsunami status.";
 
 export function coastalView(state) {
   const c = state && state.coastal_alerts ? state.coastal_alerts : null;
-  const empty = { show: false, available: !!c, status: c ? c.status || null : null, items: [], chip: null, top: null, sourceUrl: c ? c.source_url || null : null };
+  // An issuer whose fetch did not work is said, never hidden.
+  const problems = c && Array.isArray(c.sources)
+    ? c.sources.filter((s) => s && s.status !== "ok").map((s) =>
+      String(s.label || s.id || "A source") + " alerts: " + String(s.status || "status not reported").toUpperCase() +
+      (s.error ? " (" + String(s.error) + ")" : "") + ".")
+    : [];
+  const attributions = c && Array.isArray(c.attributions) ? c.attributions.map(String) : [];
+  const empty = {
+    show: false, available: !!c, status: c ? c.status || null : null, items: [], chip: null, top: null,
+    problems, attributions, sourceUrl: c ? c.source_url || null : null
+  };
   if (!c || !Array.isArray(c.alerts) || !c.alerts.length) return empty;
   const items = c.alerts.map((a) => ({
     event: a.event ? String(a.event) : "Coastal alert (type not reported)",
     kind: a.kind ? String(a.kind) : "statement",
+    issuer: a.issuer ? String(a.issuer) : "issuer not reported",
+    region: a.region ? String(a.region) : null,
     area: a.area_text ? String(a.area_text) : "area not reported",
     headline: a.headline ? String(a.headline) : null,
     until: a.ends || a.expires ? "until " + fmtUtcShort(a.ends || a.expires) : "end time not reported",
     instruction: a.instruction ? String(a.instruction) : null,
     zones: Array.isArray(a.zones) ? a.zones.map(String) : [],
+    siteIds: Array.isArray(a.site_ids) ? a.site_ids.map(String) : [],
     url: a.source_url ? String(a.source_url) : null
   }));
-  // The payload is sorted most serious first.
+  // The payload is sorted most serious first. The chip names the most serious
+  // kind and every state or province it covers.
   const top = items[0];
-  const sameTop = items.filter((x) => x.event === top.event).length;
+  const same = items.filter((x) => x.kind === top.kind);
+  const label = same.every((x) => x.event === top.event) ? top.event : "Coastal " + top.kind + "s";
+  const regions = [];
+  for (const x of same) {
+    for (const r of (x.region || "").split(",")) {
+      const t = r.trim();
+      if (t && regions.indexOf(t) < 0) regions.push(t);
+    }
+  }
   return {
-    show: true, available: true, status: c.status || null, items, top,
-    chip: top.event + (sameTop > 1 ? " (" + sameTop + " areas)" : ": " + top.area.split(";")[0]) + (items.length > sameTop ? " +" + (items.length - sameTop) + " more" : ""),
+    show: true, available: true, status: c.status || null, items, top, problems, attributions,
+    chip: label + (regions.length ? ": " + regions.join(", ") : "") +
+      (items.length > same.length ? " +" + (items.length - same.length) + " more" : ""),
     sourceUrl: c.source_url || null
   };
 }
 
-// Coastal alerts whose NWS zones include this site's public forecast zone.
+// Coastal alerts that cover this site: its NWS public forecast zone is in the
+// alert's zones, or the alert lists the site (Environment Canada areas).
 export function coastalForSite(state, site) {
   const v = coastalView(state);
-  if (!v.show || !site || !site.nwsZone) return [];
-  return v.items.filter((x) => x.zones.indexOf(String(site.nwsZone)) >= 0);
+  if (!v.show || !site) return [];
+  return v.items.filter((x) => (site.nwsZone && x.zones.indexOf(String(site.nwsZone)) >= 0) ||
+    (site.id && x.siteIds.indexOf(String(site.id)) >= 0));
 }

@@ -392,6 +392,7 @@
 .tsu-root .tsu-coastal-item.tsu-coastal-warning { border-left-color: #FFFFFF; }
 .tsu-root .tsu-coastal-event { font-weight: 800; color: #FFFFFF; }
 .tsu-root .tsu-coastal-until { font-weight: 600; color: #CCFBF1; font-variant-numeric: tabular-nums; }
+.tsu-root .tsu-coastal-issuer { font-size: 0.75rem; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: #CCFBF1; }
 .tsu-root .tsu-coastal-area { font-size: 0.85rem; color: var(--tsu-ink); }
 .tsu-root .tsu-coastal-headline, .tsu-root .tsu-coastal-instr { font-size: 0.8rem; color: var(--tsu-ink-soft); }
 .tsu-root .tsu-sheet-coastal { color: #CCFBF1; }

@@ -135,8 +135,10 @@ def parse_coastal_alerts(text: str) -> dict:
             continue
         ugc = [z for z in ((props.get("geocode") or {}).get("UGC") or []) if isinstance(z, str)]
         kind = event.rsplit(" ", 1)[-1].lower()
+        regions = sorted({z[:2] for z in ugc if len(z) >= 2})
         alerts.append({
-            "event": event, "kind": kind,
+            "event": event, "kind": kind, "issuer": "NWS", "country": "US",
+            "region": ", ".join(regions) or None,
             "headline": props.get("headline") or None,
             "area_text": props.get("areaDesc") or None,
             "sent": iso_z(parse_iso(props.get("sent"))),
@@ -147,14 +149,14 @@ def parse_coastal_alerts(text: str) -> dict:
             "sender": props.get("senderName") or None,
             "description": props.get("description") or None,
             "instruction": props.get("instruction") or None,
-            "zones": ugc,
+            "zones": ugc, "site_ids": [],
             "source_url": props.get("@id") or feature.get("id") or None,
         })
     alerts.sort(key=lambda a: (_COASTAL_ORDER.get(a["kind"], 9), a["event"], a["area_text"] or ""))
     return {"alerts": alerts, "updated": iso_z(parse_iso(data.get("updated")))}
 
 
-def fetch_active_coastal_alerts(*, cache) -> dict:
+def fetch_nws_coastal_alerts(*, cache) -> dict:
     """Active NWS coastal flood, high surf and storm surge alerts for AK, WA, OR, CA. Never raises on network failure."""
     entry = cache.fetch(KEY_COASTAL, COASTAL_URL, history=True, validate=_is_json_object)
     blank = {"alerts": [], "status": "unavailable", "record_time": None, "retrieved_at": None,
@@ -178,8 +180,44 @@ def fetch_active_coastal_alerts(*, cache) -> dict:
             "error": entry.error, "label": COASTAL_LABEL}
 
 
-COASTAL_LABEL = ("Official NWS coastal alerts (coastal flood, high surf, storm surge). "
-                 "Separate from the tsunami status; they do not change it.")
+COASTAL_LABEL = ("Official coastal alerts from the US National Weather Service and Environment Canada "
+                 "(coastal flood, high surf, storm surge). Separate from the tsunami status; they do not change it.")
+
+
+def fetch_active_coastal_alerts(*, cache) -> dict:
+    """Official coastal alerts from every issuer: NWS (AK, WA, OR, CA) and Environment Canada (BC).
+
+    One list, most serious first, each alert naming its issuer. "sources" says
+    how each issuer's fetch went, so a missing one is stated and never hidden.
+    The overall status is "ok" when at least one issuer answered, "stale" when
+    only cached answers were available, "unavailable" when none answered.
+    """
+    from . import eccc
+
+    parts = [("nws", "US National Weather Service", fetch_nws_coastal_alerts(cache=cache))]
+    try:
+        parts.append(("eccc", "Environment Canada", eccc.fetch_coastal_alerts(cache=cache)))
+    except Exception as exc:  # one issuer must not take the other down
+        parts.append(("eccc", "Environment Canada", {
+            "alerts": [], "status": "unavailable", "record_time": None, "retrieved_at": None,
+            "source_url": eccc.ALERTS_URL, "error": "adapter error: %s: %s" % (type(exc).__name__, str(exc)[:200])}))
+    alerts = []
+    for _id, _label, got in parts:
+        alerts.extend(got.get("alerts") or [])
+    alerts.sort(key=lambda a: (_COASTAL_ORDER.get(a.get("kind"), 9), a.get("issuer") or "", a.get("event") or "",
+                               a.get("area_text") or ""))
+    statuses = [got.get("status") for _id, _label, got in parts]
+    status = "ok" if "ok" in statuses else "stale" if "stale" in statuses else "unavailable"
+    times = [got.get("record_time") for _id, _label, got in parts if got.get("record_time")]
+    fetched = [got.get("retrieved_at") for _id, _label, got in parts if got.get("retrieved_at")]
+    return {"alerts": alerts, "status": status,
+            "record_time": max(times) if times else None,
+            "retrieved_at": max(fetched) if fetched else None,
+            "source_url": COASTAL_URL, "error": None, "label": COASTAL_LABEL,
+            "sources": [{"id": _id, "label": _label, "status": got.get("status"), "error": got.get("error"),
+                         "retrieved_at": got.get("retrieved_at"), "source_url": got.get("source_url")}
+                        for _id, _label, got in parts],
+            "attributions": [eccc.ATTRIBUTION]}
 
 
 # ---------------------------------------------------------------------------
@@ -362,5 +400,6 @@ def site_zones(sites: list, *, cache, store_path=None, delay_s: float = POLITE_D
     return out
 
 
-__all__ = ["fetch_active_tsunami_alerts", "fetch_active_coastal_alerts", "parse_coastal_alerts",
+__all__ = ["fetch_active_tsunami_alerts", "fetch_active_coastal_alerts", "fetch_nws_coastal_alerts",
+           "parse_coastal_alerts",
            "site_zones", "parse_alerts", "zone_from_point", "point_key"]
