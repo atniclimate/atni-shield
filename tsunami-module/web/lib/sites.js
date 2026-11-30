@@ -196,9 +196,27 @@ export function siteView(props) {
   };
 }
 
-export function siteViews(collection) {
+// regionLevelOf(code) gives the level the official message states for a
+// state or province. A place never shows an official level below it: when the
+// status and the place list disagree (a newer status with an older list, or a
+// plain contradiction) the higher official level stands and the row says so.
+export function siteViews(collection, regionLevelOf) {
   const features = collection && Array.isArray(collection.features) ? collection.features : [];
-  return features.map((f) => siteView(f && f.properties ? f.properties : {}));
+  return features.map((f) => {
+    const p = f && f.properties ? f.properties : {};
+    const floor = typeof regionLevelOf === "function" ? regionLevelOf(p.state) : null;
+    if (levelRank(floor) === null) return siteView(p);
+    const own = p.official_level === undefined ? null : p.official_level;
+    const missing = own === null || own === "" || own === "not_reported";
+    if (!missing && (levelRank(own) === null || levelRank(own) >= levelRank(floor))) return siteView(p);
+    const raised = Object.assign({}, p, { official_level: floor, relation: undefined });
+    if (levelRank(p.display_level) === null || levelRank(p.display_level) < levelRank(floor)) raised.display_level = floor;
+    const view = siteView(raised);
+    view.regionFloor = true;
+    view.inconsistency = "The official message gives " + levelLong(floor) + " for " + regionLabel(p.state) +
+      ". The place list said " + (missing ? "nothing" : levelLong(own)) + ", so the level from the official message is shown.";
+    return view;
+  });
 }
 
 // Earliest modelled arrival first. Sites with no estimate go last, never

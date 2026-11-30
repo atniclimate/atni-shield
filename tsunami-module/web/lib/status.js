@@ -1,7 +1,7 @@
 // View models for the status bar, banners, comparison panel, sources panel,
 // gauges and footer. Everything here reads the state payload as given.
 
-import { UNOFFICIAL_LABEL, levelKey, levelLong, levelShort, modelBandLabel } from "./levels.js";
+import { UNOFFICIAL_LABEL, levelKey, levelLong, levelRank, levelShort, modelBandLabel } from "./levels.js";
 import { NOT_REPORTED, fmtNumber, fmtPercent, fmtSigned, fmtText, isNumber } from "./format.js";
 import { fmtAge, fmtDuration, fmtUtc } from "./time.js";
 import { REGIONS, normalizeRegion, regionLabel } from "./sites.js";
@@ -111,14 +111,54 @@ export function modelErrorText(state) {
   return "The model run failed: " + String(state.model_error) + ". Model arrival times and amplitudes may be missing or out of date.";
 }
 
+// The highest level the official payload names anywhere: its own max_level,
+// any region level, any alert area that is not a cancellation. The headline
+// level is never shown lower than this, even when the fields disagree.
+export function officialTopLevel(official) {
+  if (!official) return null;
+  let top = official.max_level === undefined ? null : official.max_level;
+  const consider = (level) => {
+    if (levelRank(level) === null) return;
+    if (levelRank(top) === null || levelRank(level) > levelRank(top)) top = level;
+  };
+  const levels = official.region_levels && typeof official.region_levels === "object" ? official.region_levels : {};
+  for (const k of Object.keys(levels)) consider(levels[k]);
+  for (const a of Array.isArray(official.areas) ? official.areas : []) {
+    if (a && (a.cancelled_level === undefined || a.cancelled_level === null || a.cancelled_level === "")) consider(a.level);
+  }
+  if (official.elsewhere) consider(official.elsewhere.level);
+  return top;
+}
+
+// A region's official level: what region_levels says, raised to the level of
+// any alert area that names the region.
+export function officialRegionLevel(official, region) {
+  if (!official) return null;
+  const levels = official.region_levels && typeof official.region_levels === "object" ? official.region_levels : {};
+  let top = Object.prototype.hasOwnProperty.call(levels, region) ? levels[region] : null;
+  for (const a of Array.isArray(official.areas) ? official.areas : []) {
+    if (!a || !Array.isArray(a.states) || a.states.indexOf(region) < 0) continue;
+    if (a.cancelled_level !== undefined && a.cancelled_level !== null && a.cancelled_level !== "") continue;
+    if (levelRank(a.level) !== null && (levelRank(top) === null || levelRank(a.level) > levelRank(top))) top = a.level;
+  }
+  return top;
+}
+
+// True when a payload can be used as the page's state: an object that
+// carries the official block (present even when no bulletin was received).
+export function usableState(state) {
+  return !!state && typeof state === "object" && !Array.isArray(state) &&
+    Object.prototype.hasOwnProperty.call(state, "official");
+}
+
 // The always-visible status bar for the selected region.
 export function statusBarView(state, region) {
   const r = normalizeRegion(region);
   const official = state && state.official ? state.official : null;
   const dataAsOf = fmtUtc(state ? state.data_as_of : null);
-  const regionLevels = official && official.region_levels ? official.region_levels : {};
   const chips = REGIONS.filter((x) => x.id !== "all").map((x) => {
-    const level = official ? (Object.prototype.hasOwnProperty.call(regionLevels, x.id) ? regionLevels[x.id] : "not_reported") : "not_reported";
+    const regionLevel = official ? officialRegionLevel(official, x.id) : null;
+    const level = regionLevel === null || regionLevel === undefined ? "not_reported" : regionLevel;
     return { region: x.id, label: x.label, levelKey: levelKey(level), short: levelShort(level), long: levelLong(level), selected: r === x.id };
   });
 
@@ -151,10 +191,12 @@ export function statusBarView(state, region) {
   let level;
   let scopeNote;
   if (r === "all") {
-    level = official.max_level === undefined || official.max_level === null ? "not_reported" : official.max_level;
+    const top = officialTopLevel(official);
+    level = top === undefined || top === null ? "not_reported" : top;
     scopeNote = "Highest level anywhere in the current bulletin. Choose a region for its own level.";
   } else {
-    level = Object.prototype.hasOwnProperty.call(regionLevels, r) ? regionLevels[r] : "not_reported";
+    const own = officialRegionLevel(official, r);
+    level = own === undefined || own === null ? "not_reported" : own;
     scopeNote = "Highest level of any alert area that names " + regionLabel(r) +
       ". It may apply to only part of the " + (r === "BC" ? "province" : "state") + ".";
   }

@@ -30,13 +30,13 @@ import {
 import { buildSearchIndex, searchEntries } from "./lib/search.js";
 import {
   ALERT_FILTERS, ATTRIBUTIONS, HAZARD_ZONE_CAVEAT, alertBannerView, alertItemsView,
-  bannerView, comparisonView, eventView, layerWord, missingLayersText, modelErrorText, officialContextView, sourceSummary, sourcesView,
-  stationViews, validationView
+  bannerView, comparisonView, eventView, layerWord, missingLayersText, modelErrorText, officialContextView, officialRegionLevel,
+  sourceSummary, sourcesView, stationViews, usableState, validationView
 } from "./lib/status.js";
 import { geoMessage, nearestSite, trackingView } from "./lib/tracking.js";
 import {
   VERIFY_TEXT, coastalForSite, coastalView, contextChipView, liveChipView, modelChipView, pillView, placeView, sheetReduce,
-  statusPanelView, swipeAction, tapPick, tapRadiusKm, tapText
+  statusPanelView, swipeAction, tapPick, tapRadiusKm, tapText, tsunamiNamedView
 } from "./lib/ui.js";
 import {
   COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalRowText, coastalSiteIndex, coastalStripView
@@ -339,6 +339,7 @@ export function mount(element, options) {
   // official status pill and small chips; on a phone it floats over the map.
   const elLocal = h("div", { class: "tsu-local", role: "alert", hidden: true });
   const elConn = h("div", { class: "tsu-conn", role: "alert", hidden: true });
+  const elNamed = h("div", { class: "tsu-conn tsu-named", role: "alert", hidden: true });
 
   const statusPanelId = uid("status-panel");
   const chipPanelId = uid("chip-panel");
@@ -369,7 +370,7 @@ export function mount(element, options) {
   const elHeader = h("header", { class: "dashboard-header" },
     h("div", { class: "header-title" }, h("h1", null, "Tsunami")),
     elAlert, coastalChip, elChips);
-  const elTop = h("div", { class: "tsu-top" }, elLocal, elConn, elHeader, elStatusPanel, elChipPanel);
+  const elTop = h("div", { class: "tsu-top" }, elLocal, elConn, elNamed, elHeader, elStatusPanel, elChipPanel);
 
   function panelHead(title, onClose, fk) {
     return h("div", { class: "tsu-panel-head" },
@@ -541,19 +542,44 @@ export function mount(element, options) {
   // the stack at the bottom of the map) are measured, not guessed.
   function measure() {
     const head = elHeader.offsetHeight;
-    const pre = elLocal.offsetHeight + elConn.offsetHeight;
+    const pre = elLocal.offsetHeight + elConn.offsetHeight + elNamed.offsetHeight;
     dash.style.setProperty("--tsu-head-h", head + "px");
     dash.style.setProperty("--tsu-pre-h", pre + "px");
     dash.style.setProperty("--tsu-foot-h", elMapFoot.offsetHeight + "px");
+    queuePastMap();
   }
-  const mapObserver = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver((entries) => {
+  // The header goes compact once the map has scrolled away, and comes back
+  // only when the map has returned by more than the header's own change in
+  // height. Without that gap the two states undo each other: a smaller
+  // header moves the page (or the browser moves the scroll position to
+  // compensate), which brought the map back into view, which grew the header
+  // again, about sixty times a second.
+  const mapObserver = null;
+  let pastQueued = false;
+  let pastMap = false;
+  const headH = { open: 0, compact: 0 };
+  function checkPastMap() {
+    pastQueued = false;
     if (S.destroyed) return;
-    const e = entries[entries.length - 1];
-    dash.classList.toggle("tsu-past-map", !e.isIntersecting);
-  }, { threshold: 0.15 }) : null;
-  if (mapObserver) mapObserver.observe(elMapContainer);
+    const m = elMapContainer.getBoundingClientRect();
+    if (!m.height) return;
+    headH[pastMap ? "compact" : "open"] = elTop.offsetHeight;
+    const change = headH.open && headH.compact ? Math.abs(headH.open - headH.compact) : 220;
+    const goCompact = m.height * 0.15 + 64;
+    const next = pastMap ? m.bottom < goCompact + change + 32 : m.bottom < goCompact;
+    if (next === pastMap) return;
+    pastMap = next;
+    dash.classList.toggle("tsu-past-map", pastMap);
+  }
+  function queuePastMap() {
+    if (pastQueued) return;
+    pastQueued = true;
+    win.requestAnimationFrame(checkPastMap);
+  }
+  doc.addEventListener("scroll", queuePastMap, { capture: true, passive: true, signal: abort.signal });
+  win.addEventListener("resize", queuePastMap, { passive: true, signal: abort.signal });
   const resizeObserver = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(() => { if (!S.destroyed) measure(); }) : null;
-  if (resizeObserver) for (const el of [elHeader, elLocal, elConn, elMapFoot]) resizeObserver.observe(el);
+  if (resizeObserver) for (const el of [elHeader, elLocal, elConn, elNamed, elMapFoot]) resizeObserver.observe(el);
   measure();
 
   // ---- panels: status, chip, search, key, sheet --------------------------------
@@ -675,7 +701,10 @@ export function mount(element, options) {
 
   function applyData() {
     const d = S.data;
-    S.views = sortByEta(siteViews(d.sites));
+    // A place never shows an official level below the one the official
+    // message gives for its state or province.
+    const official = d.state && d.state.official ? d.state.official : null;
+    S.views = sortByEta(siteViews(d.sites, (code) => officialRegionLevel(official, code)));
     S.viewById = new Map(S.views.map((v) => [v.id, v]));
     S.coastalIndex = coastalSiteIndex(d.state || null, S.views);
     if (!S.coastalIndex.size) S.coastalOnly = false;
@@ -739,19 +768,31 @@ export function mount(element, options) {
     S.refreshing = true;
     try {
       const peek = (await fetchEndpoints(["state"]))[0];
-      if (S.destroyed || !peek.ok || !peek.value || peek.value.server_time === cur.server_time) return;
+      if (S.destroyed || !peek.ok || !usableState(peek.value)) return;
+      // The same build as on screen: nothing to do, unless part of it is still missing.
+      if (peek.value.server_time === cur.server_time && !S.partialBuild) return;
       // Read the three polled payloads together so they belong to one build.
       const got = {};
       for (const r of await fetchEndpoints(POLLED)) if (r.ok && r.value) got[r.name] = r.value;
       if (S.destroyed) return;
-      if (POLLED.some((name) => !got[name])) {
-        // A newer build exists but one of its files did not arrive. Nothing
-        // is mixed; look again soon instead of waiting for the next round.
+      if (!usableState(got.state)) got.state = peek.value;
+      const missing = POLLED.filter((name) => !got[name]);
+      if (missing.length) {
+        // A newer build exists but one of its files did not arrive. The
+        // official status is never held back by another file: it is shown
+        // now, the page says that the rest is from the earlier build, and it
+        // looks again soon instead of waiting for the next round. Places keep
+        // at least the level the new status gives their state or province.
+        S.partialBuild = missing;
+        S.data.state = got.state;
+        setClock(got.state);
+        applyData();
         if (!S.refreshRetry) {
           S.refreshRetry = win.setTimeout(() => { S.refreshRetry = null; refreshStatic().catch(() => {}); }, REFRESH_RETRY_SECONDS * 1000);
         }
         return;
       }
+      S.partialBuild = null;
       Object.assign(S.data, got);
       setClock(got.state);
       const key = solutionKey(S.data.state, S.data.sites);
@@ -799,6 +840,11 @@ export function mount(element, options) {
     };
     const first = await take(["state"]);
     if (S.destroyed) return;
+    if (first.state && !usableState(first.state)) {
+      // Readable, but not a status: say so and show no event data.
+      first.state = null;
+      S.loadErrors.state = "the status file has no official status block";
+    }
     if (!first.state) {
       S.conn.error = S.loadErrors.state || "request failed";
       S.conn.lost = true;
@@ -818,9 +864,13 @@ export function mount(element, options) {
     S.data.state = first.state;
     setClock(first.state);
     applyData();
-    Object.assign(S.data, await take(["sites", "observations"]));
+    // Places as soon as they are read; a slow gauge file does not hold them.
+    Object.assign(S.data, await take(["sites"]));
     if (S.destroyed) return;
     S.solutionKey = solutionKey(S.data.state, S.data.sites);
+    applyData();
+    Object.assign(S.data, await take(["observations"]));
+    if (S.destroyed) return;
     applyData();
     Object.assign(S.data, await take(ONCE));
     if (S.destroyed) return;
@@ -833,6 +883,10 @@ export function mount(element, options) {
     const missing = ONCE.filter((name) => S.loadErrors[name]);
     const got = await loadEndpoints(POLLED.concat(missing));
     if (S.destroyed) return;
+    if (got.state && !usableState(got.state)) {
+      got.state = null;
+      S.loadErrors.state = "the status file has no official status block";
+    }
     if (!got.state) {
       // Keep the last data on screen and say that it is stale.
       S.conn.lost = true;
@@ -1031,9 +1085,25 @@ export function mount(element, options) {
           h("span", null, " Showing the last data received (data service time " + last + "). It may be out of date (" +
             S.conn.error + "). Check tsunami.gov for official status."),
           retryButton());
+      } else if (S.partialBuild && S.partialBuild.length) {
+        elConn.hidden = false;
+        setKids(elConn,
+          h("strong", null, "A newer official status has been read and is shown above."),
+          h("span", null, " The rest of that update could not be loaded yet (" + S.partialBuild.map(layerWord).join("; ") +
+            "), so those parts are from the earlier update. Trying again. Check tsunami.gov for official status."));
       } else {
         elConn.hidden = true;
         setKids(elConn);
+      }
+      // An official tsunami alert that another issuer lists: said first and
+      // plainly, never drawn as a coastal alert.
+      const named = tsunamiNamedView(state);
+      const namedText = named.show ? named.text : "";
+      if (namedText !== S.namedText) {
+        S.namedText = namedText;
+        elNamed.hidden = !namedText;
+        setKids(elNamed, namedText ? [h("strong", null, "Official tsunami alert listed elsewhere. "), namedText, " ",
+          link("https://www.tsunami.gov", "tsunami.gov")] : null);
       }
     });
     renderChips();
@@ -1730,7 +1800,7 @@ export function mount(element, options) {
   function renderAlerts() {
     const state = S.data.state || null;
     const a = alertItemsView(state, S.alertFilter);
-    alertsCard.badge.textContent = S.loading && !state ? "Loading..." : a.countText + (a.count === 1 ? " alert area" : a.count === null ? "" : " alert areas");
+    alertsCard.badge.textContent = S.loading && !state ? "Loading..." : a.countText + (a.count === 1 ? " tsunami alert area" : a.count === null ? "" : " tsunami alert areas");
     alertsCard.badge.hidden = false;
 
     keepFocus(elAlertFilters, () => {
@@ -2278,13 +2348,17 @@ export function mount(element, options) {
       S.mapReady = true;
       elMapLoading.classList.add("hidden");
       updateMapData();
-      if (!S.fitted) fitRegion(false);
+      if (!S.fitted && !S.loading) fitRegion(false);
     });
     map.on("click", onMapClick);
     map.on("dblclick", () => { if (S.waterTimer) { win.clearTimeout(S.waterTimer); S.waterTimer = null; } });
     // Once the reader has moved the map themselves, the page does not move
     // it again unless they ask.
-    map.on("movestart", (e) => { if (e && e.originalEvent) S.moved = true; });
+    map.on("movestart", (e) => {
+      if (!e || !e.originalEvent) return;
+      S.moved = true;
+      if (S.tapText) { S.tapText = null; renderFindMsg(); }
+    });
     map.on("mousemove", (e) => {
       const hit = hitTest(e.point);
       map.getCanvas().style.cursor = hit ? "pointer" : "";
@@ -2298,6 +2372,8 @@ export function mount(element, options) {
     dash.classList.add("tsu-no-map");
     for (const b of [zoomInBtn, zoomOutBtn, centerBtn, keyBtn]) b.hidden = true;
     if (S.legendOpen) setLegendOpen(false);
+    setPlaying(false);
+    elWavePanel.hidden = true;
     renderSheet();
     elMapLoading.classList.add("hidden");
     elMapMsg.hidden = false;

@@ -193,7 +193,7 @@ export function coastalAbsenceView(state) {
     };
   }
   const allFailed = (sources.length > 0 && failed.length === sources.length) || (sources.length === 0 && c.status && c.status !== "ok");
-  if (allFailed) {
+  if (allFailed || v.malformed) {
     return {
       state: "unknown",
       text: "Coastal flood, high surf and storm surge alerts could not be checked" +

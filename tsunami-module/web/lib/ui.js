@@ -303,12 +303,30 @@ export function coastalView(state) {
       (s.error ? " (" + String(s.error) + ")" : "") + ".")
     : [];
   const attributions = c && Array.isArray(c.attributions) ? c.attributions.map(String) : [];
+  // A list that is there but cannot be read is a problem to say, not "none".
+  const malformed = !!c && c.alerts !== undefined && c.alerts !== null && !Array.isArray(c.alerts);
+  if (malformed) problems.push("The list of coastal alerts could not be read.");
+  const raw = c && Array.isArray(c.alerts) ? c.alerts.filter((a) => a && typeof a === "object" && !Array.isArray(a)) : [];
+  if (c && Array.isArray(c.alerts) && raw.length < c.alerts.length) problems.push("Part of the list of coastal alerts could not be read.");
+  // An alert whose own name says tsunami is not a coastal flood alert. It is
+  // never drawn in the coastal colour or counted with the coastal alerts; it
+  // is reported apart, as an official tsunami alert named by another issuer.
+  const tsunamiNamed = raw.filter(isTsunamiNamed).map((a) => ({
+    event: String(a.event),
+    kind: a.kind ? String(a.kind) : "statement",
+    issuer: a.issuer ? String(a.issuer) : "issuer not reported",
+    region: a.region ? String(a.region) : null,
+    area: a.area_text ? String(a.area_text) : null,
+    until: a.ends || a.expires ? "until " + fmtUtcShort(a.ends || a.expires) : "end time not reported",
+    url: a.source_url ? String(a.source_url) : null
+  }));
+  const coastal = raw.filter((a) => !isTsunamiNamed(a));
   const empty = {
     show: false, available: !!c, status: c ? c.status || null : null, items: [], chip: null, top: null,
-    problems, attributions, sourceUrl: c ? c.source_url || null : null
+    problems, attributions, sourceUrl: c ? c.source_url || null : null, tsunamiNamed, malformed
   };
-  if (!c || !Array.isArray(c.alerts) || !c.alerts.length) return empty;
-  const items = c.alerts.map((a) => ({
+  if (!coastal.length) return empty;
+  const items = coastal.map((a) => ({
     event: a.event ? String(a.event) : "Coastal alert (type not reported)",
     kind: a.kind ? String(a.kind) : "statement",
     issuer: a.issuer ? String(a.issuer) : "issuer not reported",
@@ -337,7 +355,32 @@ export function coastalView(state) {
     show: true, available: true, status: c.status || null, items, top, problems, attributions,
     chip: label + (regions.length ? ": " + regions.join(", ") : "") +
       (items.length > same.length ? " +" + (items.length - same.length) + " more" : ""),
-    sourceUrl: c.source_url || null
+    sourceUrl: c.source_url || null, tsunamiNamed, malformed
+  };
+}
+
+// True for an alert in the coastal list whose event name says tsunami.
+export function isTsunamiNamed(alert) {
+  return !!alert && typeof alert.event === "string" && /tsunami/i.test(alert.event);
+}
+
+// Official tsunami alerts that another issuer lists (the US National Weather
+// Service relays them; Environment Canada may too). They are official, so
+// they are said plainly and first. The page's own level comes from the
+// tsunami bulletin and is not changed by them, so the reader is sent to
+// tsunami.gov to settle any difference.
+export function tsunamiNamedView(state) {
+  const items = coastalView(state).tsunamiNamed || [];
+  if (!items.length) return { show: false, items: [], text: null };
+  const names = [];
+  for (const a of items) {
+    const t = a.event + (a.region ? " for " + a.region : "") + " (" + a.issuer + ")";
+    if (names.indexOf(t) < 0) names.push(t);
+  }
+  return {
+    show: true,
+    items,
+    text: "Another official source lists: " + names.join("; ") + ". Check tsunami.gov now for the current tsunami status."
   };
 }
 
