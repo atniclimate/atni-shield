@@ -1202,3 +1202,101 @@
   .tsu-root .tsu-sheet-grip::before { background: CanvasText; }
   .tsu-root .tsu-now-tick { border-left-color: CanvasText; }
 }
+
+/* ---- other official coastal alerts, present on the first screen ----
+   One line under the tsunami status, in the coastal sea green (never a
+   tsunami level colour). The visible bar is 2rem tall; its hit area is
+   2.75rem. A warning has the heavier bar and white words; the kind is always
+   said in words. */
+.tsu-root .tsu-coastal-strip {
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  width: 100%;
+  min-height: 2rem;
+  margin: 0;
+  padding: 0.3125rem 2rem 0.3125rem 0.625rem;
+  background: rgba(4, 38, 42, 0.95);
+  border: 1px solid #2DD4BF;
+  border-left-width: 0.25rem;
+  border-radius: 0.25rem;
+  box-shadow: var(--tsu-shadow);
+  color: #CCFBF1;
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.tsu-root .tsu-coastal-strip[hidden] { display: none; }
+.tsu-root .tsu-coastal-strip::after { content: ""; position: absolute; left: 0; right: 0; top: -0.375rem; bottom: -0.375rem; }
+.tsu-root .tsu-coastal-strip:hover, .tsu-root .tsu-coastal-strip[aria-expanded="true"] { background: rgba(8, 62, 68, 0.97); }
+.tsu-root .tsu-coastal-strip.tsu-coastal-tone-warning { border-left-width: 0.4375rem; }
+.tsu-root .tsu-coastal-main { color: #FFFFFF; }
+.tsu-root .tsu-coastal-lead { font-weight: 800; }
+.tsu-root .tsu-coastal-where { font-weight: 700; }
+.tsu-root .tsu-coastal-rest { color: #CCFBF1; }
+.tsu-root .tsu-coastal-by { color: #CCFBF1; font-size: 0.75rem; }
+.tsu-root .tsu-coastal-problem { color: var(--tsu-amber-ink); font-size: 0.75rem; }
+.tsu-root .tsu-coastal-strip > .tsu-chev {
+  position: absolute; right: 0.5rem; top: 50%; width: 1.125rem; height: 1.125rem; margin-top: -0.5625rem;
+  color: #FFFFFF; transition: transform 0.15s ease;
+}
+.tsu-root .tsu-coastal-strip[aria-expanded="true"] > .tsu-chev { transform: rotate(180deg); }
+/* An issuer could not be reached and nothing is listed: the amber of the
+   page's other "not live" notes, not the coastal green. */
+.tsu-root .tsu-coastal-strip.tsu-coastal-tone-problem { background: rgba(44, 35, 4, 0.95); border-color: var(--tsu-amber-line); color: var(--tsu-amber-ink); }
+.tsu-root .tsu-coastal-strip.tsu-coastal-tone-problem .tsu-coastal-lead { color: var(--tsu-amber-ink); }
+/* Scrolled past the map: only the pill stays pinned. The alerts are in the
+   list rows and in "Active Warnings and Hazards" below. */
+.tsu-root .flood-dashboard.tsu-past-map .tsu-coastal-strip { display: none; }
+
+/* In the arrival list: one line on each place inside an alerted area. */
+.tsu-root .tsu-row-coastal {
+  margin-top: 0.125rem; padding-left: 0.4375rem; border-left: 0.1875rem solid #2DD4BF;
+  font-size: 0.75rem; line-height: 1.3; color: #CCFBF1; font-variant-numeric: tabular-nums;
+}
+.tsu-root .tsu-row-coastal.tsu-coastal-warning { color: #FFFFFF; font-weight: 650; }
+.tsu-root .tsu-list-coastal { color: #CCFBF1; }
+.tsu-root .tsu-list-coastal .wave-btn { margin-left: 0.25rem; }
+
+/* In "Active Warnings and Hazards": always stated, also when there are none. */
+.tsu-root .tsu-coastal-block {
+  display: flex; flex-direction: column; gap: 0.375rem;
+  margin-top: 0.875rem; padding-top: 0.75rem; border-top: 1px solid var(--tsu-rule-soft);
+}
+.tsu-root .tsu-coastal-block:empty { display: none; }
+.tsu-root .tsu-coastal-head { color: #CCFBF1; }
+.tsu-root .tsu-coastal-absence, .tsu-root .tsu-coastal-count, .tsu-root .tsu-coastal-links { font-size: 0.8125rem; color: var(--tsu-ink-soft); }
+.tsu-root .tsu-coastal-block .tsu-coastal-list { margin: 0.125rem 0; }
+
+/* Map key. */
+.tsu-root .legend-swatch.tsu-sw-coastal { border-radius: 50%; background: rgba(45, 212, 191, 0.42); }
+.tsu-root .legend-swatch.tsu-sw-coastal.tsu-sw-coastal-warning { border: 1.5px solid #2DD4BF; }
+
+@container tsu (min-width: 64rem) {
+  /* Wide: the statement is its own full row of the header, under the pill. */
+  .tsu-root .dashboard-header > .tsu-coastal-strip { grid-column: 1 / -1; grid-row: 2; box-shadow: none; gap: 0 0.75rem; }
+  .tsu-root .tsu-coastal-rest, .tsu-root .tsu-coastal-by, .tsu-root .tsu-coastal-problem { padding-left: 0.75rem; border-left: 1px solid rgba(204, 251, 241, 0.4); }
+  .tsu-root .dashboard-header > .tsu-chips { grid-column: 3; grid-row: 1; }
+  .tsu-root .flood-dashboard.tsu-past-map .tsu-coastal-strip { display: flex; }
+}
+
+@media (forced-colors: active) {
+  .tsu-root .tsu-coastal-strip { border: 2px solid CanvasText; border-left-width: 0.5rem; background: Canvas; color: CanvasText; }
+  .tsu-root .tsu-coastal-strip[aria-expanded="true"] { outline: 2px solid Highlight; }
+  .tsu-root .tsu-row-coastal { border-left-color: CanvasText; color: CanvasText; }
+}
+
+@media print {
+  .tsu-root .tsu-coastal-strip { background: #FFFFFF; color: #000000; border: 1px solid #000000; border-left-width: 0.375rem; box-shadow: none; }
+  .tsu-root .tsu-coastal-strip .tsu-coastal-lead, .tsu-root .tsu-coastal-strip .tsu-coastal-where,
+  .tsu-root .tsu-coastal-strip .tsu-coastal-rest, .tsu-root .tsu-coastal-strip .tsu-coastal-by { color: #000000; }
+  .tsu-root .tsu-coastal-strip > .tsu-chev { display: none; }
+  .tsu-root .tsu-row-coastal { color: #000000; border-left-color: #000000; }
+}
+
+.tsu-root .tsu-coastal-block a { color: var(--tsu-front); }

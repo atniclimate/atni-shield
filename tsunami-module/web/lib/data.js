@@ -29,6 +29,22 @@ export function relativeToBase(apiBase, path) {
   return trimBase(apiBase) + "/" + path;
 }
 
+// The data folder a standalone page may take from its own address bar
+// (?api=...). Only a path on the page's own host is accepted. A link that
+// names another host ("https://...", "//host", a backslash form) could make
+// this page show someone else's data under its own address, so anything of
+// that shape is ignored and the page's default is used.
+export function pageApiBase(value, fallback) {
+  if (typeof value !== "string") return fallback;
+  const v = value.trim();
+  if (!v) return fallback;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return fallback;
+  if (v.charAt(0) === "/" && v.charAt(1) === "/") return fallback;
+  if (v.indexOf("\\") >= 0) return fallback;
+  for (let i = 0; i < v.length; i++) if (v.charCodeAt(i) < 32) return fallback;
+  return v;
+}
+
 export function normalizeOptions(options) {
   const o = options || {};
   const poll = Number(o.pollSeconds);

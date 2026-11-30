@@ -89,11 +89,15 @@ export function siteView(props) {
   const displayIsModel = !officialRanked && hasBand && display === band;
 
   // Both shown side by side: model higher than official, or no ranked
-  // official level to compare with. Showing more is never the unsafe side.
+  // official level to compare with. The API states the relation (it treats
+  // "no threat" and "information" as the same step: neither reaches an alert
+  // level), and that statement is used as sent. The page compares the two
+  // levels itself only when no relation came with the place.
+  const rel = p.relation === undefined || p.relation === "" ? null : p.relation;
   const cmpBand = compareLevels(band, official);
-  const showBoth = hasBand && (p.relation === "model_higher" || p.relation === "no_official" ||
-    !officialRanked || (cmpBand !== null && cmpBand > 0));
-  const modelLower = hasBand && !showBoth && (p.relation === "model_lower" || (cmpBand !== null && cmpBand < 0));
+  const showBoth = hasBand && (rel === "model_higher" || rel === "no_official" ||
+    !officialRanked || (rel === null && cmpBand !== null && cmpBand > 0));
+  const modelLower = hasBand && !showBoth && (rel === "model_lower" || (rel === null && cmpBand !== null && cmpBand < 0));
 
   const amplitudeText = fmtAmplitudeRange(p.amplitude_low_m, p.amplitude_high_m);
   const hasAmplitude = amplitudeText !== NOT_ESTIMATED;
@@ -272,8 +276,11 @@ export function siteCountdown(view, nowMs) {
 }
 
 // GeoJSON for the map layer. `lvl` is the key the circle colour reads and
-// `ring` is the model band when both are shown side by side.
-export function sitesGeoJson(views) {
+// `ring` is the model band when both are shown side by side. `coastal` is the
+// kind of the most serious official coastal alert that covers the place
+// (from lib/coastal.js coastalSiteIndex), or "": it draws its own mark and
+// never touches `lvl`.
+export function sitesGeoJson(views, coastalIndex) {
   return {
     type: "FeatureCollection",
     features: views.filter((v) => v.lon !== null && v.lat !== null).map((v) => ({
@@ -282,6 +289,7 @@ export function sitesGeoJson(views) {
         site_id: v.id,
         lvl: v.displayKey,
         ring: v.showBoth ? v.modelKey : "",
+        coastal: coastalIndex && coastalIndex.has(v.id) ? String(coastalIndex.get(v.id).kind || "alert") : "",
         state: v.state || "",
         eta_minutes: v.etaMinutes === null ? 1e9 : v.etaMinutes
       },

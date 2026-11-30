@@ -74,6 +74,16 @@ export function clampMinutes(t, maxMinutes, step = 5) {
   return Math.min(Math.max(snapped, 0), maxMinutes);
 }
 
+// The slider value for "now": the last step at or before now, inside 0..max.
+// Rounded down, never to the nearest step, so the page does not draw the
+// front, or mark a place as passed, a few minutes before its modelled time.
+export function nowStep(nowMin, maxMinutes, step = 5) {
+  if (nowMin === null || nowMin === undefined || !Number.isFinite(nowMin)) return 0;
+  const s = Number.isFinite(step) && step > 0 ? step : 5;
+  const floored = Math.floor(nowMin / s) * s;
+  return Math.min(Math.max(floored, 0), Number.isFinite(maxMinutes) ? maxMinutes : 0);
+}
+
 // Longitude on a continuous 0..360 axis, so a set of points either side of
 // 180 has a sensible extent.
 export function lon360(lon) {

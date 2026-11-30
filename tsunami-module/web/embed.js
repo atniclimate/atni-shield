@@ -38,6 +38,9 @@ import {
   VERIFY_TEXT, coastalForSite, coastalView, contextChipView, liveChipView, modelChipView, pillView, placeView, sheetReduce,
   statusPanelView, swipeAction, tapPick, tapRadiusKm, tapText
 } from "./lib/ui.js";
+import {
+  COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalRowText, coastalSiteIndex, coastalStripView
+} from "./lib/coastal.js";
 import { EMERGENCY_LINE, SHAKING_LINE, resourcesView } from "./lib/resources.js";
 import {
   bounds360, clampMinutes, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, padBounds
@@ -67,7 +70,11 @@ const C = {
   // severity, so it is one solid colour, not a gradient.
   wave: "#FF3B30",
   source: "#FF6BD6",
-  gauge: "#14B8A6",
+  // Instruments are drawn in ink, not a hue: sea green belongs to coastal alerts.
+  gauge: "#E8ECF0",
+  // Other official coastal alerts (NWS, Environment Canada): their own sea
+  // green, never a tsunami level colour.
+  coastal: "#2DD4BF",
   hazard: "#FFD166",
   level: {
     warning: "#EF4444",
@@ -169,6 +176,8 @@ export function mount(element, options) {
     loadErrors: {},
     views: [],
     viewById: new Map(),
+    coastalIndex: new Map(),
+    coastalOnly: false,
     stations: [],
     isoIndex: isochroneIndex(null),
     clock: { kind: "none", referenceMs: null, now: () => null },
@@ -346,16 +355,18 @@ export function mount(element, options) {
     const head = compareCard.el.querySelector(".card-title");
     if (head) { head.tabIndex = -1; head.focus({ preventScroll: true }); }
   });
-  const coastalChip = h("button", { type: "button", class: "tsu-chip tsu-chip-coastal", "aria-expanded": "false", "aria-controls": chipPanelId, hidden: true, "data-fk": "chip-coastal" });
+  // Other official coastal alerts in force: one line under the tsunami status,
+  // on the first screen, in its own colour. It opens the full list.
+  const coastalChip = h("button", { type: "button", class: "tsu-coastal-strip", "aria-expanded": "false", "aria-controls": chipPanelId, hidden: true, "data-fk": "chip-coastal" });
   coastalChip.addEventListener("click", () => setChipOpen(!(S.chipOpen && S.chipKind === "coastal"), false, "coastal"));
   const verifyChip = link("https://www.tsunami.gov", VERIFY_TEXT, "tsu-chip tsu-chip-verify");
-  const elChips = h("div", { class: "tsu-chips" }, coastalChip, liveChip, ctxChip, modelChip, verifyChip);
+  const elChips = h("div", { class: "tsu-chips" }, liveChip, ctxChip, modelChip, verifyChip);
 
   const elStatusPanel = h("div", { class: "tsu-status-panel tsu-glass", id: statusPanelId, role: "region", "aria-label": "Official bulletin details", hidden: true });
   const elChipPanel = h("div", { class: "tsu-chip-panel tsu-glass", id: chipPanelId, role: "region", "aria-label": "About this copy", hidden: true });
   const elHeader = h("header", { class: "dashboard-header" },
     h("div", { class: "header-title" }, h("h1", null, "Tsunami")),
-    elAlert, elChips);
+    elAlert, coastalChip, elChips);
   const elTop = h("div", { class: "tsu-top" }, elLocal, elConn, elHeader, elStatusPanel, elChipPanel);
 
   function panelHead(title, onClose, fk) {
@@ -481,9 +492,12 @@ export function mount(element, options) {
   const alertsCard = card("Active Warnings and Hazards", { full: true, badge: "...", cls: "tsu-alerts-card" });
   const elAlertFilters = h("div", { class: "alert-filter-buttons", role: "group", "aria-label": "Filter alert areas by level" });
   const elAlertsList = h("div", { class: "active-alerts-list" });
+  // Coastal flood, high surf and storm surge alerts: always stated here, also
+  // when there are none or an issuer could not be reached.
+  const elCoastalBlock = h("div", { class: "tsu-coastal-block" });
   const elBulletin = h("div", { class: "tsu-bulletin" });
   append(alertsCard.body, [
-    elAlertFilters, elAlertsList, elBulletin,
+    elAlertFilters, elAlertsList, elCoastalBlock, elBulletin,
     link("https://www.tsunami.gov", "Official Status at tsunami.gov", "forecast-link-btn btn-yellow")
   ]);
 
@@ -500,6 +514,9 @@ export function mount(element, options) {
     alertsCard.el, compareCard.el, contactsCard.el, resourcesCard.el, gaugesCard.el, sourcesCard.el);
   append(dash, [elTop, elStage, elGrid, elFooter]);
   root.appendChild(dash);
+  // The host page may leave a "loading, or go to tsunami.gov" line in the
+  // mount point for the case where this script never arrives. It goes now.
+  for (const boot of Array.from(element.querySelectorAll("[data-tsu-boot]"))) boot.remove();
   element.appendChild(root);
 
   // Heights the layout needs (the floating header, the banners above it and
@@ -604,6 +621,8 @@ export function mount(element, options) {
     const d = S.data;
     S.views = sortByEta(siteViews(d.sites));
     S.viewById = new Map(S.views.map((v) => [v.id, v]));
+    S.coastalIndex = coastalSiteIndex(d.state || null, S.views);
+    if (!S.coastalIndex.size) S.coastalOnly = false;
     S.searchIndex = buildSearchIndex(S.views);
     S.stations = stationViews(d.observations);
     S.isoIndex = isochroneIndex(d.isochrones);
@@ -933,15 +952,25 @@ export function mount(element, options) {
     if (live.show) {
       setKids(liveChip, live.short);
       liveChip.setAttribute("aria-label", live.short + ". Show details about this copy.");
-    } else if (S.chipOpen) {
-      S.chipOpen = false;
     }
-    const coastal = coastalView(state);
-    coastalChip.hidden = !coastal.show;
-    coastalChip.classList.toggle("tsu-chip-coastal-warning", !!(coastal.top && coastal.top.kind === "warning"));
-    if (coastal.show) {
-      setKids(coastalChip, coastal.chip);
-      coastalChip.setAttribute("aria-label", coastal.chip + ". Official coastal alert, separate from the tsunami status. Show details.");
+    // The coastal statement. Its accessible name is its visible words, in
+    // order, with the joining words added for a screen reader.
+    const strip = coastalStripView(state);
+    coastalChip.hidden = !strip.show;
+    if (strip.show) {
+      const sr = (t) => h("span", { class: "tsu-sr-only" }, t);
+      coastalChip.className = "tsu-coastal-strip tsu-coastal-tone-" + strip.tone;
+      coastalChip.title = "Official coastal alerts. " + COASTAL_SEPARATE;
+      setKids(coastalChip,
+        strip.tone === "problem" ? null : sr("Official coastal alert in force: "),
+        h("span", { class: "tsu-coastal-main" },
+          h("span", { class: "tsu-coastal-lead" }, strip.lead + (strip.leadWhere ? ":" : "")),
+          strip.leadWhere ? [" ", h("span", { class: "tsu-coastal-where" }, strip.leadWhere)] : null),
+        strip.rest.map((t) => [sr("; "), h("span", { class: "tsu-coastal-rest" }, t)]),
+        strip.issuerText ? [sr(". Issued by "), h("span", { class: "tsu-coastal-by" }, strip.issuerText)] : null,
+        strip.problems.map((t) => [sr(". "), h("span", { class: "tsu-coastal-problem" }, t)]),
+        sr(". " + COASTAL_SEPARATE + " Show details."),
+        svgChevron());
     }
     const ctx = contextChipView(state);
     ctxChip.hidden = !ctx.show;
@@ -966,7 +995,15 @@ export function mount(element, options) {
     const live = liveView();
     const coastal = coastalView(state);
     const kind = S.chipKind === "coastal" ? "coastal" : "live";
-    const open = S.chipOpen && (kind === "coastal" ? coastal.show : live.show);
+    // The coastal panel also opens when no alert is listed but an issuer
+    // could not be reached: the statement is on screen then, and it says why.
+    const open = S.chipOpen && (kind === "coastal" ? coastalStripView(state).show : live.show);
+    if (!open && S.chipOpen) {
+      // What the panel was about is gone (an alert ended, the copy went live):
+      // close it and keep keyboard focus on the page.
+      S.chipOpen = false;
+      if (elChipPanel.contains(doc.activeElement)) pillBtn.focus({ preventScroll: true });
+    }
     liveChip.setAttribute("aria-expanded", open && kind === "live" ? "true" : "false");
     coastalChip.setAttribute("aria-expanded", open && kind === "coastal" ? "true" : "false");
     elChipPanel.hidden = !open;
@@ -974,18 +1011,16 @@ export function mount(element, options) {
     if (!open) { setKids(elChipPanel); return; }
     if (kind === "coastal") {
       const fetched = state && state.coastal_alerts && state.coastal_alerts.retrieved_at ? " Fetched " + fmtUtc(state.coastal_alerts.retrieved_at) + "." : "";
+      const absence = coastalAbsenceView(state);
+      const countText = coastalCountText(coastalCounts(S.coastalIndex));
       keepFocus(elChipPanel, () => setKids(elChipPanel,
         panelHead("Coastal alerts", () => setChipOpen(false, true), "chip-close"),
         h("p", { class: "tsu-coastal-note" }, "Official alerts from the US National Weather Service and Environment Canada for coastal flooding, high surf and storm surge. " +
           "They are separate from the tsunami status and do not change it."),
-        h("ul", { class: "tsu-coastal-list" }, coastal.items.map((a) => h("li", { class: "tsu-coastal-item tsu-coastal-" + a.kind },
-          h("p", { class: "tsu-coastal-event" }, a.event, " ", h("span", { class: "tsu-coastal-until" }, a.until)),
-          h("p", { class: "tsu-coastal-issuer" }, a.issuer + (a.region ? ", " + a.region : "")),
-          h("p", { class: "tsu-coastal-area" }, a.area),
-          a.headline ? h("p", { class: "tsu-coastal-headline" }, a.headline) : null,
-          a.instruction ? h("p", { class: "tsu-coastal-instr" }, a.instruction) : null,
-          a.url ? h("p", null, link(a.url, "Full alert text (" + a.issuer + ")")) : null))),
+        coastal.show ? coastalList(coastal, true) : null,
+        absence.text ? h("p", { class: "tsu-coastal-absence" }, absence.text) : null,
         coastal.problems.map((t) => h("p", { class: "tsu-card-err" }, t)),
+        countText ? h("p", { class: "tsu-coastal-count" }, countText + " They are marked on the map and in the arrival list.") : null,
         h("p", null, "Check ", link("https://www.weather.gov", "weather.gov"), " and ", link("https://weather.gc.ca/warnings/index_e.html?prov=bc", "weather.gc.ca"), " for the latest." + fetched)));
       return;
     }
@@ -993,6 +1028,18 @@ export function mount(element, options) {
       panelHead("About this copy", () => setChipOpen(false, true), "chip-close"),
       live.lines.map((l) => h("p", null, l)),
       h("p", null, "For current alerts go to ", link("https://www.tsunami.gov", "tsunami.gov"), ".")));
+  }
+
+  // The official coastal alerts as a list: event and end time, issuer and
+  // region, area; with the issuer's headline and instruction when asked.
+  function coastalList(coastal, withText) {
+    return h("ul", { class: "tsu-coastal-list" }, coastal.items.map((a) => h("li", { class: "tsu-coastal-item tsu-coastal-" + a.kind },
+      h("p", { class: "tsu-coastal-event" }, a.event, " ", h("span", { class: "tsu-coastal-until" }, a.until)),
+      h("p", { class: "tsu-coastal-issuer" }, a.issuer + (a.region ? ", " + a.region : "")),
+      h("p", { class: "tsu-coastal-area" }, a.area),
+      withText && a.headline ? h("p", { class: "tsu-coastal-headline" }, a.headline) : null,
+      withText && a.instruction ? h("p", { class: "tsu-coastal-instr" }, a.instruction) : null,
+      a.url ? h("p", null, link(a.url, "Full alert text (" + a.issuer + ")")) : null)));
   }
 
   // The official status pill: level word and colour plus the bulletin
@@ -1134,16 +1181,30 @@ export function mount(element, options) {
   // ---- render: list ----------------------------------------------------------
 
   function visibleViews() {
-    return filterSites(S.views, { region: S.region, text: S.filterText, area: S.area });
+    const views = filterSites(S.views, { region: S.region, text: S.filterText, area: S.area });
+    return S.coastalOnly ? views.filter((v) => S.coastalIndex.has(v.id)) : views;
   }
 
+  // Rebuilt only when its words change, so a control in it is not replaced
+  // under a finger every few seconds.
   function renderListInfo() {
     const shown = S.rows.size;
     const inRegion = filterSites(S.views, { region: S.region, text: "", area: S.area }).length;
     const where = S.area ? S.area.label : regionLabel(S.region);
-    setKids(elListInfo,
-      h("p", { class: "tsu-list-count" }, shown + " of " + inRegion + " in " + where + ", earliest first. " + clockNote(S.clock)),
-      h("p", { class: "tsu-list-label" }, "Times, ranges and dashed MODEL badges: ", unofficial()));
+    const countLine = shown + " of " + inRegion + " in " + where + ", earliest first. " +
+      (S.coastalOnly ? "Only places inside a coastal alert area are listed. " : "") + clockNote(S.clock);
+    const coastalLine = coastalCountText(coastalCounts(S.coastalIndex));
+    const sig = countLine + "|" + coastalLine + "|" + S.coastalOnly;
+    if (sig === S.listInfoSig) return;
+    S.listInfoSig = sig;
+    keepFocus(elListInfo, () => setKids(elListInfo,
+      h("p", { class: "tsu-list-count" }, countLine),
+      coastalLine ? h("p", { class: "tsu-list-coastal" }, coastalLine + " ",
+        h("button", {
+          type: "button", class: "wave-btn tsu-btn-inline" + (S.coastalOnly ? " active" : ""), "aria-pressed": S.coastalOnly ? "true" : "false",
+          "data-fk": "coastal-only", onclick: () => { S.coastalOnly = !S.coastalOnly; renderList(); }
+        }, "List only these")) : null,
+      h("p", { class: "tsu-list-label" }, "Times, ranges and dashed MODEL badges: ", unofficial())));
   }
 
   // The model band as a badge that can never be read as an official level:
@@ -1167,8 +1228,10 @@ export function mount(element, options) {
       const cd = siteCountdown(v, nowMs);
       const cdEl = h("span", { class: "tsu-row-cd tsu-cd-" + cd.state, title: cd.text }, cd.short);
       const selected = v.id === S.selectedId;
+      const coastal = S.coastalIndex.get(v.id) || null;
       // Two lines: name with both badges, then UTC and local arrival with the
-      // countdown. Everything else is in the sheet when the row is selected.
+      // countdown; a third when the place is inside an official coastal alert
+      // area. Everything else is in the sheet when the row is selected.
       const row = h("div", {
         class: "tsu-row" + (selected ? " tsu-row-on" : "") + (v.showBoth ? " tsu-row-both" : ""),
         role: "option", id: elList.id + "-" + cssId(v.id), "data-site": v.id,
@@ -1183,6 +1246,7 @@ export function mount(element, options) {
         h("div", { class: "tsu-row-eta" },
           h("span", { class: "tsu-row-times" }, v.etaRow, v.etaLocalRow ? h("span", { class: "tsu-row-local" }, " | " + v.etaLocalRow) : null),
           cdEl),
+        coastal ? h("div", { class: "tsu-row-coastal tsu-coastal-" + coastal.kind }, coastalRowText(coastal)) : null,
         v.inconsistency ? h("div", { class: "tsu-row-warn" }, v.inconsistency) : null);
       S.rows.set(v.id, { el: row, cd: cdEl });
       nodes.push(row);
@@ -1566,6 +1630,20 @@ export function mount(element, options) {
       ]);
     }
 
+    keepFocus(elCoastalBlock, () => {
+      if (!state) { setKids(elCoastalBlock); return; }
+      const coastal = coastalView(state);
+      const absence = coastalAbsenceView(state);
+      const countText = coastalCountText(coastalCounts(S.coastalIndex));
+      setKids(elCoastalBlock,
+        h("h3", { class: "tsu-kicker tsu-coastal-head" }, "Other official coastal alerts (not tsunami)"),
+        coastal.show ? coastalList(coastal, false) : null,
+        absence.text ? h("p", { class: "tsu-coastal-absence" }, absence.text) : null,
+        countText ? h("p", { class: "tsu-coastal-count" }, countText + " They are marked on the map and in the arrival list.") : null,
+        h("p", { class: "tsu-coastal-links" }, "Issuers: ", link("https://www.weather.gov", "US National Weather Service"), " and ",
+          link("https://weather.gc.ca/warnings/index_e.html?prov=bc", "Environment Canada"), ". " + COASTAL_SEPARATE));
+    });
+
     keepFocus(elBulletin, () => {
       const official = state && state.official ? state.official : null;
       if (!official) { setKids(elBulletin); return; }
@@ -1931,7 +2009,13 @@ export function mount(element, options) {
     keyBtn.setAttribute("aria-expanded", S.legendOpen ? "true" : "false");
     keyBtn.classList.toggle("active", S.legendOpen);
     elLegend.hidden = !S.legendOpen;
-    setKids(elLegendItems, wave, levels,
+    // Coastal alert marks are in the key only while such an alert is in force.
+    const cc = coastalCounts(S.coastalIndex);
+    const coastalKey = [
+      cc.warning ? item("tsu-sw-coastal tsu-sw-coastal-warning", "Inside an official coastal warning area (halo with a ring)") : null,
+      cc.total - cc.warning > 0 ? item("tsu-sw-coastal", "Inside an official coastal advisory, watch or statement area (halo)") : null
+    ];
+    setKids(elLegendItems, wave, levels, coastalKey,
       item("tsu-sw-gauge", "Gauge or buoy"),
       item("tsu-sw-area", "Tribal lands"),
       S.layers.hazard ? item("tsu-sw-hazard", "Official hazard zone") : null,
@@ -2106,7 +2190,7 @@ export function mount(element, options) {
     map.addLayer({
       id: "gauges", type: "circle", source: "gauges",
       paint: {
-        "circle-radius": 5, "circle-color": C.base, "circle-stroke-width": 2.5,
+        "circle-radius": 4.5, "circle-color": C.base, "circle-stroke-width": 2,
         "circle-stroke-color": ["match", ["get", "status"], "ok", C.gauge, C.inkFaint]
       }
     });
@@ -2114,6 +2198,20 @@ export function mount(element, options) {
     const radius = levelMatch({ warning: 8, advisory: 7, watch: 6.5, information: 6, under_evaluation: 6 }, 5);
     const zoomed = (extra) => ["interpolate", ["linear"], ["zoom"],
       2, ["+", ["*", 0.62, radius], extra], 6, ["+", radius, extra], 10, ["+", ["*", 1.35, radius], extra]];
+    // Places inside an official coastal alert area: a sea-green halo under
+    // the dot. A warning also has a crisp ring, so the two kinds are not told
+    // apart by strength of colour alone. The words are in the list, the sheet
+    // and the key.
+    map.addLayer({
+      id: "sites-coastal", type: "circle", source: "sites", filter: ["!=", ["get", "coastal"], ""],
+      paint: {
+        "circle-radius": zoomed(5),
+        "circle-color": C.coastal,
+        "circle-opacity": ["match", ["get", "coastal"], "warning", 0.4, 0.28],
+        "circle-stroke-color": C.coastal,
+        "circle-stroke-width": ["match", ["get", "coastal"], "warning", 1.5, 0]
+      }
+    });
     map.addLayer({
       id: "sites-ring", type: "circle", source: "sites", filter: ["!=", ["get", "ring"], ""],
       paint: {
@@ -2132,9 +2230,15 @@ export function mount(element, options) {
         "circle-stroke-color": strokeExpr()
       }
     });
+    // The selected place: a white ring over a dark casing. White, not a hue:
+    // sea green belongs to coastal alerts and the level colours to levels.
+    map.addLayer({
+      id: "site-selected-case", type: "circle", source: "sites", filter: ["==", ["get", "site_id"], ""],
+      paint: { "circle-radius": zoomed(7), "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 6, "circle-stroke-color": C.base, "circle-stroke-opacity": 0.85 }
+    });
     map.addLayer({
       id: "site-selected", type: "circle", source: "sites", filter: ["==", ["get", "site_id"], ""],
-      paint: { "circle-radius": zoomed(7), "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 3, "circle-stroke-color": C.front }
+      paint: { "circle-radius": zoomed(7), "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 3, "circle-stroke-color": C.white }
     });
     // The reader's own position, drawn only after they ask for it.
     map.addLayer({ id: "me-halo", type: "circle", source: "me", paint: { "circle-radius": 13, "circle-color": "rgba(255,255,255,0.18)", "circle-stroke-color": C.white, "circle-stroke-width": 1.5 } });
@@ -2158,7 +2262,7 @@ export function mount(element, options) {
     set("areas", d.site_areas);
     set("iso", d.isochrones);
     set("quake", d.source);
-    set("sites", sitesGeoJson(S.views));
+    set("sites", sitesGeoJson(S.views, S.coastalIndex));
     set("gauges", {
       type: "FeatureCollection",
       features: S.stations.filter((s) => s.lon !== null && s.lat !== null).map((s) => ({
@@ -2249,6 +2353,7 @@ export function mount(element, options) {
     if (!S.mapReady) return;
     const map = S.map;
     map.setFilter("site-selected", ["==", ["get", "site_id"], S.selectedId || ""]);
+    map.setFilter("site-selected-case", ["==", ["get", "site_id"], S.selectedId || ""]);
     const v = S.selectedId ? S.viewById.get(S.selectedId) : null;
     if (!v || v.lon === null) return;
     if (how === "fly") moveTo([v.lon, v.lat], Math.max(map.getZoom(), 6.5));

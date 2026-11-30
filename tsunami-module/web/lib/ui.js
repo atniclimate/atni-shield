@@ -25,13 +25,43 @@ export function tidyHeadline(text) {
   return t || null;
 }
 
+// What the bulletin says about one region, for that region's pill. The
+// bulletin headline can be about another coast ("... ADVISORY IS IN EFFECT
+// FOR THE ALEUTIAN ISLANDS" beside British Columbia's own "no threat"), so a
+// region shows its own words: the alert areas that name it at its level, else
+// a cancelled area that names it, else the bulletin's statement for all other
+// coasts when that is the region's level, else the level itself.
+export function regionHeadline(v) {
+  const areas = Array.isArray(v.areas) ? v.areas : [];
+  const named = areas.filter((a) => Array.isArray(a.states) && a.states.indexOf(v.region) >= 0);
+  const active = named.filter((a) => !a.cancelled && a.levelKey === v.levelKey);
+  if (active.length) return v.levelLong + ": " + active.map((a) => a.text).join("; ");
+  const cancelled = named.filter((a) => a.cancelled);
+  if (cancelled.length) return cancelled.map((a) => a.text).join("; ");
+  if (v.elsewhere && v.elsewhere.levelKey === v.levelKey && v.elsewhere.text) return v.elsewhere.text;
+  return v.levelLong;
+}
+
 // The official status pill: level word and colour, the headline, and flags.
 export function pillView(state, region, { loading = false, connLost = false } = {}) {
   const v = alertBannerView(state, region);
   const regionCode = v.region === "all" ? null : v.region;
-  const headline = tidyHeadline(v.headline) || v.levelLong;
+  // While the first payload is on its way the pill says so. "Not reported"
+  // would read as a statement about the bulletin.
+  const waiting = !state && loading;
+  if (waiting) {
+    const text = "Loading the official tsunami status";
+    return {
+      levelKey: "not_reported", levelShort: "LOADING", levelLong: text, statusClass: "status-unknown",
+      regionCode, regionLabel: v.regionLabel, headline: text, text, flags: [],
+      ariaLabel: "LOADING " + text + ". If it does not appear, go to tsunami.gov."
+    };
+  }
+  const headline = regionCode && state && state.official
+    ? regionHeadline(v)
+    : tidyHeadline(v.headline) || v.levelLong;
   const flags = [];
-  if (!state) flags.push({ key: "unknown", text: loading ? "LOADING" : "NO DATA RECEIVED", title: "" });
+  if (!state) flags.push({ key: "unknown", text: "NO DATA RECEIVED", title: "" });
   if (connLost && state) flags.push({ key: "stale", text: "STALE - CONNECTION LOST", title: "Showing the last data received." });
   if (state && v.bulletinStatusKey !== "ok") {
     flags.push({
@@ -257,6 +287,13 @@ export function tapText(pick) {
 
 export const COASTAL_NOTE = "Official coastal alert. Separate from the tsunami status.";
 
+const COASTAL_PLURAL = { warning: "warnings", watch: "watches", advisory: "advisories", statement: "statements" };
+
+// "Coastal warnings", "Coastal advisories". An unknown kind is said as sent.
+export function coastalKindPlural(kind) {
+  return "Coastal " + (COASTAL_PLURAL[kind] || String(kind || "alert") + "s");
+}
+
 export function coastalView(state) {
   const c = state && state.coastal_alerts ? state.coastal_alerts : null;
   // An issuer whose fetch did not work is said, never hidden.
@@ -288,7 +325,7 @@ export function coastalView(state) {
   // kind and every state or province it covers.
   const top = items[0];
   const same = items.filter((x) => x.kind === top.kind);
-  const label = same.every((x) => x.event === top.event) ? top.event : "Coastal " + top.kind + "s";
+  const label = same.every((x) => x.event === top.event) ? top.event : coastalKindPlural(top.kind);
   const regions = [];
   for (const x of same) {
     for (const r of (x.region || "").split(",")) {

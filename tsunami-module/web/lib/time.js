@@ -131,8 +131,23 @@ export function makeClock({ mode, isStatic, serverTime, receivedAtMonotonicMs, m
     if (server === null) return { kind: "none", referenceMs: null, now: () => null };
     return { kind: "recorded", referenceMs: server, now: () => server };
   }
-  return { kind: "device", referenceMs: server, now: () => wallNow() };
+  // A device clock that reads earlier than the time the copy was made is
+  // provably wrong (the copy cannot come from the future). Countdowns are then
+  // measured from the copy's own time, and the page says so. A clock that
+  // reads later cannot be told from an old copy, and the page already says
+  // when a copy may be out of date.
+  const behind = () => server !== null && wallNow() < server - DEVICE_CLOCK_SLACK_MS;
+  return {
+    kind: "device",
+    referenceMs: server,
+    behind,
+    now: () => (behind() ? server : wallNow())
+  };
 }
+
+// How far behind the copy's own time a device clock may read before it is
+// called wrong (clocks drift by seconds, not minutes).
+export const DEVICE_CLOCK_SLACK_MS = 90 * 1000;
 
 // One sentence that tells the reader what the countdowns are measured from.
 export function clockNote(clock) {
@@ -145,6 +160,10 @@ export function clockNote(clock) {
   }
   if (clock.kind === "device") {
     const taken = clock.referenceMs === null ? "at a time that was not reported" : "at " + fmtUtc(clock.referenceMs);
+    if (typeof clock.behind === "function" && clock.behind()) {
+      return "This copy was made " + taken + ". This device's clock reads earlier than that, so it is wrong: " +
+        "countdowns are measured from the time the copy was made.";
+    }
     return "This copy was made " + taken + ". Countdowns use this device's clock (" + fmtUtc(clock.now()) + ").";
   }
   return "No reference time was reported, so there is no now marker and no countdown.";

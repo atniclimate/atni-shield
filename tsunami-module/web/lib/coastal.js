@@ -1,0 +1,219 @@
+// Other official coastal alerts (coastal flood, high surf, storm surge), made
+// present across the page: the statement on the first screen, the mark on each
+// place, the line in the arrival list, and the words used when there are none
+// or an issuer could not be reached. Pure functions, no DOM.
+//
+// These alerts come from the US National Weather Service and Environment
+// Canada. They are never a tsunami level and never change one. The page shows
+// what the payload lists, in the payload's order (most serious first). It does
+// not rank, merge or drop an alert, and it does not use the device clock to
+// decide that an alert has ended.
+
+import { coastalKindPlural, coastalView } from "./ui.js";
+import { fmtUtc, parseTime } from "./time.js";
+
+export const COASTAL_SEPARATE = "Separate from the tsunami status.";
+
+// Which regions each issuer answers for. Used only to say what is not covered
+// when one of them could not be reached.
+const ISSUER_COVERS = {
+  nws: "Alaska, Washington, Oregon and California",
+  eccc: "British Columbia"
+};
+
+function splitRegions(text) {
+  const out = [];
+  for (const r of String(text || "").split(",")) {
+    const t = r.trim();
+    if (t && out.indexOf(t) < 0) out.push(t);
+  }
+  return out;
+}
+
+function joinWords(list) {
+  if (list.length <= 1) return list.join("");
+  return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+}
+
+// One label for the alerts of a kind. A single event name is kept as the
+// issuer wrote it. Names that differ only in the issuer's wording share their
+// hazard word ("Coastal Flood Warning" and "Coastal Flooding Warning" are
+// "Coastal flood warnings"). Otherwise up to three names are listed, and only
+// a longer mix falls back to "Coastal warnings". A name that says "tsunami"
+// is never folded into a general label.
+const HAZARD_WORDS = [[/flood/i, "Coastal flood"], [/surf/i, "High surf"], [/surge/i, "Storm surge"]];
+
+export function coastalGroupLabel(kind, events) {
+  const names = (events || []).filter(Boolean);
+  if (names.length === 1) return names[0];
+  const plural = coastalKindPlural(kind);
+  if (!names.length) return plural;
+  for (const [re, word] of HAZARD_WORDS) {
+    if (names.every((e) => re.test(e))) return word + plural.slice("Coastal".length);
+  }
+  if (names.length <= 3 || names.some((e) => /tsunami/i.test(e))) return names.join(", ");
+  return plural;
+}
+
+// Alerts of one kind, in the order the payload gave them, with every region
+// and issuer they name.
+export function coastalGroups(state) {
+  const v = coastalView(state);
+  const groups = [];
+  for (const it of v.items) {
+    let g = groups.find((x) => x.kind === it.kind);
+    if (!g) { g = { kind: it.kind, events: [], regions: [], issuers: [], count: 0 }; groups.push(g); }
+    g.count += 1;
+    if (g.events.indexOf(it.event) < 0) g.events.push(it.event);
+    for (const r of splitRegions(it.region)) if (g.regions.indexOf(r) < 0) g.regions.push(r);
+    if (g.issuers.indexOf(it.issuer) < 0) g.issuers.push(it.issuer);
+  }
+  return groups.map((g) => ({
+    kind: g.kind,
+    label: coastalGroupLabel(g.kind, g.events),
+    regions: g.regions,
+    regionText: g.regions.length ? g.regions.join(", ") : "area not reported",
+    issuers: g.issuers,
+    count: g.count
+  }));
+}
+
+// The first-screen statement. It shows whenever an alert is in force, and
+// also when an issuer could not be reached (so silence is never read as "none").
+//   tone "warning" | "watch" | "advisory" | "statement": the most serious kind in force
+//   tone "problem": nothing listed, but at least one issuer did not answer
+export function coastalStripView(state) {
+  const v = coastalView(state);
+  const groups = coastalGroups(state);
+  const issuers = [];
+  for (const g of groups) for (const i of g.issuers) if (issuers.indexOf(i) < 0) issuers.push(i);
+  if (!groups.length) {
+    if (!v.problems.length) return { show: false, tone: null, lead: null, rest: [], issuers: [], problems: [], ariaLabel: null };
+    const lead = "Coastal alerts could not be checked";
+    return {
+      show: true, tone: "problem", lead, leadWhere: null, rest: [], issuers: [], issuerText: null, problems: v.problems,
+      ariaLabel: lead + ". " + v.problems.join(" ") + " " + COASTAL_SEPARATE + " Show details."
+    };
+  }
+  const first = groups[0];
+  const rest = groups.slice(1).map((g) => g.label + ": " + g.regionText);
+  const issuerText = issuers.join(", ");
+  return {
+    show: true,
+    tone: first.kind,
+    lead: first.label,
+    leadWhere: first.regionText,
+    rest,
+    issuers,
+    issuerText,
+    problems: v.problems,
+    ariaLabel: "Official coastal alerts in force. " + groups.map((g) => g.label + " for " + g.regionText).join("; ") + ". " +
+      "Issued by " + joinWords(issuers) + ". " + (v.problems.length ? v.problems.join(" ") + " " : "") +
+      COASTAL_SEPARATE + " Show details."
+  };
+}
+
+function covers(item, site) {
+  return (site.nwsZone && item.zones.indexOf(String(site.nwsZone)) >= 0) ||
+    (site.id && item.siteIds.indexOf(String(site.id)) >= 0);
+}
+
+// For each place inside an alerted area: the alerts that cover it. A United
+// States place is matched by its NWS public forecast zone, a British Columbia
+// place by the alert's own list of places. `kind`, `event`, `issuer` and
+// `until` are those of the first (most serious) alert that covers it.
+export function coastalSiteIndex(state, views) {
+  const out = new Map();
+  const v = coastalView(state);
+  if (!v.show) return out;
+  for (const site of views || []) {
+    if (!site) continue;
+    const hits = v.items.filter((x) => covers(x, site));
+    if (!hits.length) continue;
+    const top = hits[0];
+    out.set(site.id, { kind: top.kind, event: top.event, issuer: top.issuer, until: top.until, count: hits.length, items: hits });
+  }
+  return out;
+}
+
+// One line for a list row or a map read-out:
+// "Coastal Flood Warning (NWS), until Nov 30 21:00 UTC" and "+1 more" when
+// more than one alert covers the place.
+export function coastalRowText(entry) {
+  if (!entry) return null;
+  return entry.event + " (" + entry.issuer + "), " + entry.until + (entry.count > 1 ? ", +" + (entry.count - 1) + " more" : "");
+}
+
+// How many listed places are inside an alerted area, by the kind of the most
+// serious alert that covers each.
+export function coastalCounts(index) {
+  const c = { total: 0, warning: 0, watch: 0, advisory: 0, statement: 0, other: 0 };
+  if (!index) return c;
+  for (const e of index.values()) {
+    c.total += 1;
+    if (Object.prototype.hasOwnProperty.call(c, e.kind) && e.kind !== "total" && e.kind !== "other") c[e.kind] += 1;
+    else c.other += 1;
+  }
+  return c;
+}
+
+// "31 places are inside an official coastal alert area (29 warning, 2 advisory)."
+export function coastalCountText(counts) {
+  if (!counts || !counts.total) return null;
+  const parts = [];
+  for (const k of ["warning", "watch", "advisory", "statement", "other"]) if (counts[k]) parts.push(counts[k] + " " + k);
+  return counts.total + (counts.total === 1 ? " listed place is" : " listed places are") +
+    " inside an official coastal alert area (" + parts.join(", ") + ").";
+}
+
+// What to say where a reader looks for coastal alerts and there are none, or
+// they could not be checked. Never a guess: an issuer that did not answer is
+// named, with the coast that is therefore not covered.
+//   state "in_force"  alerts are listed (the lists carry them)
+//   state "none"      every issuer answered and none is in force
+//   state "partial"   none listed, but an issuer did not answer
+//   state "unknown"   no issuer answered
+//   state "absent"    this copy carries no coastal alert block at all
+export function coastalAbsenceView(state) {
+  const c = state && state.coastal_alerts ? state.coastal_alerts : null;
+  if (!c) {
+    return { state: "absent", text: "Coastal flood, high surf and storm surge alerts are not part of this copy. Check weather.gov and weather.gc.ca.", missing: [] };
+  }
+  const v = coastalView(state);
+  const sources = Array.isArray(c.sources) ? c.sources.filter(Boolean) : [];
+  const failed = sources.filter((s) => s.status !== "ok");
+  const missing = failed.map((s) => String(s.label || s.id || "an issuer") +
+    (ISSUER_COVERS[s.id] ? " (" + ISSUER_COVERS[s.id] + ")" : ""));
+  const checked = parseTime(c.retrieved_at) !== null ? " Checked " + fmtUtc(c.retrieved_at) + "." : "";
+  if (v.show) {
+    return {
+      state: "in_force",
+      text: missing.length ? "Not checked: " + missing.join("; ") + ". An alert may be in force there." : null,
+      missing
+    };
+  }
+  const allFailed = (sources.length > 0 && failed.length === sources.length) || (sources.length === 0 && c.status && c.status !== "ok");
+  if (allFailed) {
+    return {
+      state: "unknown",
+      text: "Coastal flood, high surf and storm surge alerts could not be checked" +
+        (missing.length ? ": " + missing.join("; ") : "") + ". Check weather.gov and weather.gc.ca.",
+      missing
+    };
+  }
+  if (failed.length) {
+    const ok = sources.filter((s) => s.status === "ok").map((s) => String(s.label || s.id));
+    return {
+      state: "partial",
+      text: "No coastal alerts received from " + joinWords(ok) + "." + checked + " Not checked: " + missing.join("; ") +
+        ". An alert may be in force there.",
+      missing
+    };
+  }
+  return {
+    state: "none",
+    text: "No coastal flood, high surf or storm surge alerts are in force for Alaska, British Columbia, Washington, Oregon or California " +
+      "(US National Weather Service and Environment Canada)." + checked,
+    missing: []
+  };
+}
