@@ -30,7 +30,7 @@ import {
 } from "./lib/status.js";
 import { geoMessage, haversineKm, nearestSite } from "./lib/tracking.js";
 import { sheetReduce, swipeAction, tapRadiusKm, tapText, tsunamiNamedView } from "./lib/ui.js";
-import { coastalSiteIndex, coastalZoneFeatures, ringIndex } from "./lib/coastal.js";
+import { coastalKeyRows, coastalSiteIndex, coastalZoneFeatures, ringIndex } from "./lib/coastal.js";
 import {
   bounds360, clampMinutes, collectionPoints, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, nowStep
 } from "./lib/wavefront.js";
@@ -1649,9 +1649,9 @@ export function mount(element, options) {
 
   // A key swatch drawn the way the map draws the mark (lib/marks.js).
   function keySwatch(key) {
-    const css = { front: "tsu-sw-wave", hour: "tsu-sw-iso", epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal",
-      czone: "tsu-sw-czone", "czone-warning": "tsu-sw-czone-warning" };
+    const css = { front: "tsu-sw-wave", hour: "tsu-sw-iso", epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal" };
     if (css[key]) return h("span", { class: "legend-swatch " + css[key], "aria-hidden": "true" });
+    if (key.slice(0, 3) === "cz:") return h("span", { class: "legend-swatch tsu-sw-cz", "data-cz": key.slice(3), "aria-hidden": "true" });
     const ns = "http://www.w3.org/2000/svg";
     const svg = doc.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 28 18");
@@ -1682,7 +1682,7 @@ export function mount(element, options) {
     const rows = keyRows(markCounts(markFeatures(S.views, S.ringIndex).features), {
       gauges: S.stations.filter((s) => s.lon !== null && s.lat !== null).length,
       unchecked: uncheckedRegions(S.data.state || null),
-      zones: S.czones.counts
+      coastal: coastalKeyRows(S.czones, S.ringIndex)
     });
     const extras = [
       S.layers.areas ? ["tsu-sw-area", "Outline: Tribal lands"] : null,
@@ -1892,12 +1892,13 @@ export function mount(element, options) {
     // level colour; the scenario label stays on the map while they are shown.
     map.addLayer({ id: "hazard-fill", type: "fill", source: "hazard", layout: { visibility: "none" }, paint: { "fill-color": C.hazard, "fill-opacity": 0.12 } });
     map.addLayer({ id: "hazard-line", type: "line", source: "hazard", layout: { visibility: "none" }, paint: { "line-color": C.hazard, "line-width": 1.2, "line-dasharray": [3, 2] } });
-    // NWS coastal alert zones, as the official zone outlines: sea green, never a
-    // tsunami level colour. A warning zone is filled brighter and outlined thicker.
+    // NWS coastal alert zones, as the official zone outlines, each in its NWS
+    // hazard map colour (lib/ui.js NWS_COASTAL). A warning zone is outlined thicker.
     const czWarn = ["==", ["get", "kind"], "warning"];
-    map.addLayer({ id: "czone-fill", type: "fill", source: "czones", paint: { "fill-color": C.coastal, "fill-opacity": ["case", czWarn, 0.26, 0.1] } });
+    const czColour = ["coalesce", ["get", "color"], C.coastal];
+    map.addLayer({ id: "czone-fill", type: "fill", source: "czones", paint: { "fill-color": czColour, "fill-opacity": ["case", czWarn, 0.28, 0.2] } });
     map.addLayer({ id: "czone-line", type: "line", source: "czones", layout: { "line-join": "round" },
-      paint: { "line-color": C.coastal, "line-width": ["case", czWarn, 2, 1.25], "line-opacity": ["case", czWarn, 1, 0.85] } });
+      paint: { "line-color": czColour, "line-width": ["case", czWarn, 2, 1.5] } });
     // Tribal lands from the coast band; below it they are specks beside the marks.
     const isArea = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false];
     map.addLayer({ id: "areas-fill", type: "fill", source: "areas", minzoom: 6, filter: isArea, paint: { "fill-color": C.ink, "fill-opacity": 0.05 } });
@@ -2422,7 +2423,7 @@ export function mount(element, options) {
       setKids(elReadout,
         h("div", { class: "tsu-ro-name" }, ro.title, ro.sub ? h("small", null, ro.sub) : null),
         ro.lines.map((l) => h("div", { class: "tsu-ro-line tsu-ro-" + l.kind + (l.tone ? " tsu-ro-" + l.tone : "") },
-          h("span", { class: "tsu-ro-sw", "data-sw": l.swatch || null }),
+          h("span", { class: "tsu-ro-sw", "data-sw": l.swatch || null, "data-cz": l.cz || null }),
           h("span", null, l.lead ? h("span", { class: "tsu-ro-lead" }, l.lead) : null, h("span", { class: "tsu-ro-text" }, l.text)))),
         ro.label ? h("div", { class: "tsu-ro-label" }, ro.label) : null,
         h("div", { class: "tsu-ro-act" }, ro.action));

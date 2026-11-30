@@ -199,11 +199,9 @@
   width: 0.75rem;
   height: 0.75rem;
   margin-top: 0.25em;
-  border-radius: 50%;
-  background: var(--tsu-coastal);
+  background: var(--tsu-cz, var(--tsu-coastal));
   border: 1px solid var(--tsu-keyline);
 }
-.tsu-root .tsu-pc-disc.is-warning { margin-left: 3px; margin-right: 3px; box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
 .tsu-root .tsu-pc-small { min-width: 5.5rem; }
 .tsu-root :is(.tsu-pc-gauge, .tsu-pc-hazard) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--tsu-glass-hairline); }
 .tsu-root :is(.tsu-pc-gtext, .tsu-pc-haztext) { flex: 1 1 14rem; min-width: 0; font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }

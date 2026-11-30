@@ -252,13 +252,13 @@ export function createPlace(ctx) {
       put("modmiss", modMissing, v.modelMissing);
     }
 
-    const csig = v.coastal.map((x) => x.kind + "|" + x.text).join("~");
+    const csig = v.coastal.map((x) => x.kind + "|" + (x.product || "") + "|" + x.text).join("~");
     if (S.cache.coastal !== csig) {
       S.cache.coastal = csig;
       keepFocus(coastalUl, () => {
         clear(coastalUl);
         v.coastal.forEach((x, i) => coastalUl.appendChild(h("li", { class: "tsu-pc-citem" },
-          h("span", { class: "tsu-pc-disc" + (x.kind === "warning" ? " is-warning" : ""), "aria-hidden": "true" }),
+          h("span", { class: "tsu-pc-disc", "data-cz": x.product || null, "aria-hidden": "true" }),
           h("span", { class: "tsu-pc-ctext" }, x.text),
           h("button", { type: "button", class: "tsu-pc-btn tsu-pc-small", "data-fk": "sheet-coastal-" + i,
             "aria-label": "Details: " + x.text, onclick: () => call("onCoastalDetails") }, "Details"))));

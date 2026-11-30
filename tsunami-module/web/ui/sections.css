@@ -121,10 +121,9 @@
   background: linear-gradient(to top right, transparent calc(50% - 0.75px), currentColor calc(50% - 0.75px), currentColor calc(50% + 0.75px), transparent calc(50% + 0.75px));
 }
 .tsu-root .tsu-pg-swatch {
-  flex: none; display: inline-block; width: 0.75rem; height: 0.75rem; margin-top: 0.3em; border-radius: 50%;
-  background: var(--tsu-coastal); border: 1px solid var(--tsu-keyline);
+  flex: none; display: inline-block; width: 0.75rem; height: 0.75rem; margin-top: 0.3em;
+  background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline);
 }
-.tsu-root .tsu-pg-swatch[data-kind="warning"] { box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
 
 /* ---- notes (a glyph, then a sentence) -------------------------------------------- */
 

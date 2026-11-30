@@ -18,7 +18,7 @@
 // Rule 3: a missing time or level reads "not reported", never a stand-in.
 
 import { UNOFFICIAL_LABEL, compareLevels, levelKey, levelLong, levelRank, levelShort } from "./levels.js";
-import { coastalRowText } from "./coastal.js";
+import { NWS_COASTAL, coastalRowText } from "./coastal.js";
 import { fmtUtcClock } from "./time.js";
 import { WINDOW_LEAD, arrivalWindow, clockCheck, modelWords, windowOn, windowStatus } from "./arrivals.js";
 
@@ -117,6 +117,8 @@ export function markProps(view, coastalEntry) {
     hollow,
     model: modelHigher(v) ? 1 : 0,
     coastal: coastalEntry ? String(coastalEntry.kind || "alert") : "",
+    // The NWS hazard map colour of the place's most serious coastal alert.
+    cz: coastalEntry && NWS_COASTAL[coastalEntry.product] ? NWS_COASTAL[coastalEntry.product].colour : "",
     rank: r === null ? (lvl === "under_evaluation" ? 2.5 : -1) : r
   };
 }
@@ -195,7 +197,7 @@ function standInForm(lvl) {
 // vocabulary is there before it is needed; rare marks appear only when used.
 //   counts: markCounts(); opts: { gauges: number, unchecked: ["BC"] }
 // Row: { key, group, swatch, text, count (number | null), countText }
-export function keyRows(counts, { gauges = null, unchecked = [], zones = null } = {}) {
+export function keyRows(counts, { gauges = null, unchecked = [], coastal = null } = {}) {
   const c = Object.assign(markCounts([]), counts || {});
   const row = (key, group, text, count) => ({
     key, group, swatch: key, text,
@@ -226,11 +228,15 @@ export function keyRows(counts, { gauges = null, unchecked = [], zones = null } 
   }
   if (c.evaluating) rows.push(row("evaluating", PLACES, "Purple ring: official level under evaluation", c.evaluating));
   if (c.unreported) rows.push(row("unreported", PLACES, "Hollow grey dot: official level not reported", c.unreported));
-  // NWS zone outlines (lib/coastal.js coastalZoneFeatures): counted in zones, not places.
-  if (zones && zones.warning) rows.push(row("czone-warning", COAST, "Sea-green area, bright outline: NWS coastal warning zone", zones.warning));
-  if (zones && zones.other) rows.push(row("czone", COAST, "Sea-green outline: NWS coastal advisory, watch or statement zone", zones.other));
-  if (c.coastalWarning) rows.push(row("coastal-warning", COAST, "Sea-green ring, two when zoomed in: inside a coastal warning area (NWS or Environment Canada)", c.coastalWarning));
-  if (c.coastalOther) rows.push(row("coastal", COAST, "One sea-green ring: inside a coastal advisory, watch or statement area", c.coastalOther));
+  // One row per NWS product on the map, in its NWS hazard map colour.
+  if (Array.isArray(coastal)) {
+    for (const k of coastal) {
+      rows.push(Object.assign(row("cz:" + k.product, COAST, k.text), { cz: k.product, countText: k.countText || null }));
+    }
+  } else {
+    if (c.coastalWarning) rows.push(row("coastal-warning", COAST, "Ring, two when zoomed in: inside a coastal warning area (NWS or Environment Canada)", c.coastalWarning));
+    if (c.coastalOther) rows.push(row("coastal", COAST, "One ring: inside a coastal advisory, watch or statement area", c.coastalOther));
+  }
   if (Array.isArray(unchecked) && unchecked.length) {
     rows.push(row("coastal-unchecked", COAST, "Coastal alerts not checked for " + unchecked.join(", ") + ": an alert may be in force there"));
   }
@@ -330,13 +336,15 @@ export function markLayers(opts = {}) {
   const role = (r) => ({ "tsu:role": r });
   const clear = "rgba(0,0,0,0)";
   const coastalR = (extra) => byZoom((z, rings) => ["+", outer(R(z), rings), coastalGap(rings), extra]);
+  // Each ring wears its alert's NWS colour (markProps cz); sea green only if none is known.
+  const czInk = ["case", ["!=", ["get", "cz"], ""], ["get", "cz"], C.coastal];
   const under = [
-    // Official coastal alerts: a sea-green ring per place, a second for a
-    // warning. Under the front, so the wave stays the figure.
+    // Official coastal alerts: a ring per place in its NWS colour, a second
+    // for a warning. Under the front, so the wave stays the figure.
     { id: "mk-coastal-2", type: "circle", source: "sites", minzoom: MARK_ZOOM.rings, metadata: role("coastal"), filter: COASTAL_WARNING,
-      paint: { "circle-radius": coastalR(COASTAL_STEP), "circle-color": clear, "circle-stroke-color": C.coastal, "circle-stroke-width": 1.25 } },
+      paint: { "circle-radius": coastalR(COASTAL_STEP), "circle-color": clear, "circle-stroke-color": czInk, "circle-stroke-width": 1.25 } },
     { id: "mk-coastal-1", type: "circle", source: "sites", metadata: role("coastal"), filter: HAS_COASTAL,
-      paint: { "circle-radius": coastalR(0), "circle-color": clear, "circle-stroke-color": C.coastal,
+      paint: { "circle-radius": coastalR(0), "circle-color": clear, "circle-stroke-color": czInk,
         "circle-stroke-width": ["step", ["zoom"], 1, MARK_ZOOM.rings, ["case", COASTAL_WARNING, 1.5, 1.25]] } }
   ];
   const gaugeR = ["interpolate", ["linear"], ["zoom"], 5, 3.5, 9, 4.5, 12, 5.5];
@@ -728,7 +736,7 @@ export function readoutView(subject, ctx = {}) {
       lines.push({ kind: "window", lead: null, text: "Modelled arrival: not estimated", swatch: null, tone: null });
     }
     if (ctx.coastalEntry) {
-      lines.push({ kind: "coastal", swatch: ctx.coastalEntry.kind === "warning" ? "coastal-warning" : "coastal",
+      lines.push({ kind: "coastal", swatch: "coastal", cz: ctx.coastalEntry.product || null,
         text: coastalRowText(ctx.coastalEntry) + ". Not a tsunami level", lead: null, tone: "coastal" });
     }
     if (win.has || model) label = UNOFFICIAL_LABEL;

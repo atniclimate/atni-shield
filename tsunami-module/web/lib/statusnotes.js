@@ -11,8 +11,8 @@
 // used only to tell how old the copy is (liveChipView), never as a record time.
 
 import { UNOFFICIAL_LABEL, compareLevels, levelRank, levelShort } from "./levels.js";
-import { VERIFY_TEXT, contextChipView, coastalView, liveChipView, modelChipView, pillView, statusPanelView } from "./ui.js";
-import { COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalStripView } from "./coastal.js";
+import { VERIFY_TEXT, contextChipView, coastalView, liveChipView, modelChipView, pillView, statusPanelView, tsunamiNamedView } from "./ui.js";
+import { COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalStatusRows, coastalStripView } from "./coastal.js";
 import {
   comparisonView, eventView, layerWord, missingLayersText, modelErrorText, officialContextView, officialTopLevel, statusBarView, statusKey
 } from "./status.js";
@@ -409,6 +409,38 @@ export function coastalLine(state) {
   };
 }
 
+// ---- 4b. The tsunami box ----------------------------------------------------------
+// At a level that asks no action (information, no threat) the top of the
+// stack is a box in tsunami.gov's own words. It says "No Tsunami Warning,
+// Advisory, Watch, or Threat" only when that is confirmed for this copy: the
+// official feed was read at the last update, this copy is current, the page
+// reached its data, and no other official source lists a tsunami alert.
+// Otherwise it says the status is not confirmed and why, and points to
+// tsunami.gov. Never a guess.
+export const QUIET_LEVELS = ["information", "no_threat"];
+export const NO_ALERT_TEXT = "No Tsunami Warning, Advisory, Watch, or Threat";
+export const AREA_TEXT = "AK, BC, WA, OR and CA";
+const CENTERS = { NTWC: "NTWC", PTWC: "PTWC" };
+
+export function tsunamiBoxView(state, levelKey, { stale = false, connLost = false } = {}) {
+  if (QUIET_LEVELS.indexOf(levelKey) < 0 || !state) return { show: false, confirmed: false, title: null, sub: null };
+  const off = state.official && typeof state.official === "object" ? state.official : null;
+  const zones = off && off.zones && typeof off.zones === "object" ? Object.values(off.zones) : [];
+  const zoneAlert = zones.some((z) => { const r = levelRank(z); return r !== null && r >= levelRank("watch"); });
+  let reason = null;
+  if (connLost) reason = "The page could not reach its data at the last try.";
+  else if (stale) reason = "This copy may be out of date.";
+  else if (!off || off.status !== "ok") reason = "The official feed could not be read at the last update.";
+  else if (tsunamiNamedView(state).show || zoneAlert) reason = "Another official source lists a tsunami alert.";
+  if (reason) return { show: true, confirmed: false, title: "Tsunami status not confirmed", sub: reason + " Check tsunami.gov." };
+  const center = CENTERS[String(off.center || "").toUpperCase()] || (off.center ? String(off.center) : "the warning center");
+  const when = parseTime(off.issued) === null ? "message time not reported" : "message " + fmtUtcShort(off.issued);
+  return {
+    show: true, confirmed: true, title: NO_ALERT_TEXT,
+    sub: "For " + AREA_TEXT + ". tsunami.gov, " + center + " " + when + "."
+  };
+}
+
 // ---- 5. The stack ---------------------------------------------------------------
 // Everything the stack draws, from the model update() receives.
 export function stackView(m) {
@@ -427,6 +459,7 @@ export function stackView(m) {
   // No map (the library or the style failed): there is no red line to explain.
   const wave = !model.noMap && typeof model.waveText === "string" && model.waveText.trim() ? model.waveText.trim() : null;
   const fresh = freshLine(state, { isStatic: !!model.isStatic, nowMs: deviceNow, loading: !!model.loading });
+  const box = tsunamiBoxView(state, p.levelKey, { stale: !!fresh.stale, connLost: !!model.connLost });
   return {
     band: { levelKey: p.levelKey, levelShort: p.levelShort, levelLong: p.levelLong, flags, ink: ink.ink },
     headline: p.text,
@@ -438,6 +471,9 @@ export function stackView(m) {
     // the headline; otherwise the line sits under the notes.
     freshLead: !!fresh.stale,
     coastal: coastalLine(state),
+    // The tsunami box (quiet levels) and one row per coastal product in force.
+    box,
+    coastalRows: coastalStatusRows(state),
     wave: { show: !!wave, text: wave },
     verify: { text: VERIFY_TEXT, short: "tsunami.gov", href: VERIFY_URL }
   };
@@ -530,6 +566,7 @@ export function detailsView(m) {
       "These are not tsunami alerts and do not change the tsunami status.",
     items: cv.items.map((a) => ({
       kind: a.kind,
+      product: a.product,
       title: a.event + ", " + a.until,
       issuer: a.issuer + (a.region ? ", " + a.region : ""),
       area: a.area,

@@ -113,8 +113,8 @@ export function createSections(ctx) {
     return h("span", { class: "tsu-pg-glyph", "data-glyph": kind, "data-tone": tone || "ink", "aria-hidden": "true" });
   }
 
-  function swatch(kind) {
-    return h("span", { class: "tsu-pg-swatch", "data-kind": kind === "warning" ? "warning" : "other", "aria-hidden": "true" });
+  function swatch(kind, product) {
+    return h("span", { class: "tsu-pg-swatch", "data-kind": kind === "warning" ? "warning" : "other", "data-cz": product || null, "aria-hidden": "true" });
   }
 
   function meta(text, cls) {
@@ -488,7 +488,7 @@ export function createSections(ctx) {
   function coastalItem(it, key, name) {
     const parts = areaParts(it.area);
     const where = regionWords(it.region);
-    return h("li", { class: "tsu-pg-ci" }, swatch(it.kind),
+    return h("li", { class: "tsu-pg-ci" }, swatch(it.kind, it.product),
       h("div", { class: "tsu-pg-ci-body" },
         h("p", { class: "tsu-pg-ci-title" }, it.event + ", " + it.until),
         meta(it.issuer + (where ? ", " + where : "")),

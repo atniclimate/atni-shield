@@ -125,7 +125,7 @@ export function createArrivals(ctx) {
       const b = h("button", { type: "button", class: "tsu-arr-filter tsu-arr-filter-" + id, "data-fk": "arr-filter-" + id, "aria-pressed": "false",
         onclick: () => setFilter(S.filter === id ? null : id, true) },
         glyph, h("span", { class: "tsu-arr-f1" }, word, " ", count), sr);
-      filterBtns[id] = { b, count, sr, word };
+      filterBtns[id] = { b, count, sr, word, glyph };
       return b;
     }));
 
@@ -187,7 +187,7 @@ export function createArrivals(ctx) {
   function extraNode(n) {
     if (n.kind === "badge") return h("span", { class: "tsu-arr-lvl tsu-arr-lvl-" + n.key }, n.text);
     const glyph = n.kind === "model" ? h("span", { class: "tsu-arr-g tsu-arr-g-dashed", "aria-hidden": "true" })
-      : n.kind === "coastal" ? h("span", { class: "tsu-arr-disc" + (n.sub === "warning" ? " is-warning" : ""), "aria-hidden": "true" })
+      : n.kind === "coastal" ? h("span", { class: "tsu-arr-disc", "data-cz": n.cz || null, "aria-hidden": "true" })
         : n.kind === "warn" ? h("span", { class: "tsu-arr-g tsu-arr-g-struck", "aria-hidden": "true" })
           : h("span", { class: "tsu-arr-g", "aria-hidden": "true" });
     return h("span", { class: "tsu-arr-x tsu-arr-x-" + n.kind }, glyph, n.text);
@@ -205,7 +205,7 @@ export function createArrivals(ctx) {
     const items = [];
     if (b.badge) items.push({ kind: "badge", key: b.badge.key, text: b.badge.short });
     for (const n of b.notes) items.push(n);
-    const sig = items.map((n) => n.kind + "/" + (n.key || n.sub || "") + "/" + n.text).join("|");
+    const sig = items.map((n) => n.kind + "/" + (n.key || n.sub || "") + "/" + (n.cz || "") + "/" + n.text).join("|");
     if (r.c.extras !== sig) {
       r.c.extras = sig;
       for (const e of r.extras) e.remove();
@@ -483,6 +483,13 @@ export function createArrivals(ctx) {
       const pressed = S.filter === id ? "true" : "false";
       if (f.b.getAttribute("aria-pressed") !== pressed) f.b.setAttribute("aria-pressed", pressed);
       putText("fn-" + id, f.count, known ? String(cell.count) : "");
+      if (id === "coastal") {
+        const cz = known && cell.product ? cell.product : null;
+        if ((f.glyph.getAttribute("data-cz") || null) !== cz) {
+          if (cz) f.glyph.setAttribute("data-cz", cz);
+          else f.glyph.removeAttribute("data-cz");
+        }
+      }
       putText("fs-" + id, f.sr, known ? cell.sr : filterUnknownText(m.sitesError));
     }
     for (const id of ["local", "utc"]) {

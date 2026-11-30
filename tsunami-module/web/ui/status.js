@@ -31,10 +31,10 @@
 // from the page's existing view builders. No markup from strings, no storage,
 // no request, no timer.
 
-import { DETAIL_PARTS, PIN_RATIO, detailsView, pinWanted, stackView, statusChange } from "../lib/statusnotes.js";
+import { DETAIL_PARTS, PIN_RATIO, QUIET_LEVELS as QUIET_LIST, detailsView, pinWanted, stackView, statusChange } from "../lib/statusnotes.js";
 
 // Official levels shown as a floating button instead of a full-width band.
-const QUIET_LEVELS = new Set(["information", "no_threat"]);
+const QUIET_LEVELS = new Set(QUIET_LIST);
 
 const ICON = {
   chevron: "M6 9l6 6 6-6",
@@ -124,7 +124,11 @@ export function createStatus(ctx) {
   const band = h("div", { class: "tsu-band tsu-lvl-not_reported tsu-band-ink-light" },
     h("span", { class: "tsu-band-lead" }, levelEl, flagsEl), verifyEl, doorBtn);
 
-  const headEl = h("p", { class: "tsu-status-head" });
+  // The headline, or at a quiet level the tsunami box: its words in
+  // tsunami.gov's own terms and, under them, where they come from.
+  const headMain = h("span", { class: "tsu-head-main" });
+  const headSub = h("span", { class: "tsu-head-sub", hidden: true });
+  const headEl = h("p", { class: "tsu-status-head" }, headMain, headSub);
   const notesEl = h("ul", { class: "tsu-status-notes" });
   const noteEls = new Map();
 
@@ -149,8 +153,7 @@ export function createStatus(ctx) {
   const freshText = h("span", { class: "tsu-fresh-text" });
   const freshEl = h("p", { class: "tsu-status-fresh" }, freshGlyph, freshText);
 
-  const coastalSwatch = h("span", { class: "tsu-swatch-coastal", "aria-hidden": "true" });
-  const coastalProblem = h("span", { class: "tsu-glyph tsu-glyph-struck tsu-tone-amber", "aria-hidden": "true", hidden: true });
+
   // A first line whose last word carries the chevron, so the chevron never
   // sits alone on a line of its own.
   const lineWithChevron = () => {
@@ -166,13 +169,47 @@ export function createStatus(ctx) {
       }
     };
   };
-  const coastalL1 = lineWithChevron();
-  const coastalL2 = h("span", { class: "tsu-seg-l2" });
-  const coastalSr = sr("");
-  const coastalBtn = h("button", {
-    type: "button", class: "tsu-status-seg tsu-status-coastal", "aria-expanded": "false", "aria-controls": panelId,
-    "data-fk": "status-coastal", hidden: true, onclick: () => openAt("coastal", coastalBtn)
-  }, coastalSwatch, coastalProblem, h("span", { class: "tsu-seg-text" }, coastalL1.el, coastalL2), coastalSr);
+  // The coastal statuses under the box: one row per NWS product in force
+  // (lib/coastal.js coastalStatusRows), most serious first, each a button
+  // that opens Details at the coastal alerts. Rows are kept by product and
+  // patched in place.
+  const coastalWrap = h("div", { class: "tsu-status-coastals" });
+  const coastalRows = new Map();
+  function coastalRow(key) {
+    let r = coastalRows.get(key);
+    if (r) return r;
+    const swatch = h("span", { class: "tsu-swatch-coastal", "aria-hidden": "true" });
+    const problem = h("span", { class: "tsu-glyph tsu-glyph-struck tsu-tone-amber", "aria-hidden": "true", hidden: true });
+    const l1 = lineWithChevron();
+    const l2 = h("span", { class: "tsu-seg-l2" });
+    const say = sr("");
+    const btn = h("button", {
+      type: "button", class: "tsu-status-seg tsu-status-coastal", "aria-expanded": open ? "true" : "false", "aria-controls": panelId,
+      "data-fk": "status-coastal-" + key, onclick: () => openAt("coastal", btn)
+    }, swatch, problem, h("span", { class: "tsu-seg-text" }, l1.el, l2), say);
+    r = { btn, swatch, problem, l1, l2, say };
+    coastalRows.set(key, r);
+    return r;
+  }
+  function patchCoastal(rows) {
+    let changed = false;
+    const keep = new Set(rows.map((x) => x.key));
+    for (const [key, r] of coastalRows) {
+      if (!keep.has(key)) { r.btn.remove(); coastalRows.delete(key); changed = true; }
+    }
+    rows.forEach((x, i) => {
+      const r = coastalRow(x.key);
+      changed = setClass(r.btn, "tsu-status-seg tsu-status-coastal" + (x.problem ? " tsu-coastal-tone-problem" : "")) || changed;
+      if (x.product) { if (r.swatch.getAttribute("data-cz") !== x.product) { r.swatch.setAttribute("data-cz", x.product); changed = true; } }
+      changed = setHidden(r.swatch, !!x.problem) || changed;
+      changed = setHidden(r.problem, !x.problem) || changed;
+      changed = !!r.l1.set(x.line1) || changed;
+      changed = setText(r.l2, x.line2) || changed;
+      changed = setText(r.say, " " + x.sr) || changed;
+      if (coastalWrap.children[i] !== r.btn) { coastalWrap.insertBefore(r.btn, coastalWrap.children[i] || null); changed = true; }
+    });
+    return changed;
+  }
 
   // The visible stack is not a live region: its links, buttons and the
   // freshness line would be read again on every rebuild and every region
@@ -181,7 +218,7 @@ export function createStatus(ctx) {
   // headline change, and once when the copy turns "May be out of date";
   // `sayAlert` only when the official level rises. The first update sets the
   // baseline and says nothing.
-  const live = h("div", { class: "tsu-status-live" }, band, headEl, notesEl, moreBtn, freshEl, coastalBtn);
+  const live = h("div", { class: "tsu-status-live" }, band, headEl, notesEl, moreBtn, freshEl, coastalWrap);
   const sayPolite = h("p", { class: "tsu-sr-only", role: "status", "aria-atomic": "true" });
   const sayAlert = h("p", { class: "tsu-sr-only", role: "alert", "aria-atomic": "true" });
 
@@ -328,7 +365,7 @@ export function createStatus(ctx) {
   // of date, and back under the notes when it is current (stack and pin).
   function placeFresh(lead) {
     let changed = false;
-    const at = lead ? headEl : coastalBtn;
+    const at = lead ? headEl : coastalWrap;
     if (freshEl.nextSibling !== at) { live.insertBefore(freshEl, at); changed = true; }
     const pinAt = lead ? pinHead : pinSr;
     if (pinFresh.nextSibling !== pinAt) pinBtn.insertBefore(pinFresh, pinAt);
@@ -346,24 +383,18 @@ export function createStatus(ctx) {
     changed = setClass(band, bandCls) || changed;
     changed = setText(levelEl, v.band.levelShort) || changed;
     changed = patchFlags(flagsEl, v.band.flags) || changed;
-    changed = setText(headEl, v.headline) || changed;
+    const box = quiet && v.box && v.box.show ? v.box : null;
+    changed = setClass(headEl, "tsu-status-head" + (box ? " tsu-status-box" + (box.confirmed ? " is-confirmed" : " is-unconfirmed") : "")) || changed;
+    changed = setText(headMain, box ? box.title : v.headline) || changed;
+    changed = setText(headSub, box ? box.sub : "") || changed;
+    changed = setHidden(headSub, !box) || changed;
     changed = patchNotes(v.notes, v.more, v.moreRow) || changed;
     changed = setClass(freshEl, "tsu-status-fresh tsu-tone-" + v.fresh.tone + (v.freshLead ? " is-lead" : "")) || changed;
     changed = setClass(freshGlyph, "tsu-glyph tsu-glyph-" + v.fresh.glyph + " tsu-tone-" + v.fresh.tone) || changed;
     changed = setText(freshText, v.fresh.text) || changed;
     changed = placeFresh(v.freshLead) || changed;
 
-    const co = v.coastal;
-    changed = setHidden(coastalBtn, !co.show) || changed;
-    if (co.show) {
-      changed = setClass(coastalBtn, "tsu-status-seg tsu-status-coastal tsu-coastal-tone-" + co.tone) || changed;
-      changed = setClass(coastalSwatch, "tsu-swatch-coastal" + (co.tone === "warning" ? " is-warning" : "")) || changed;
-      changed = setHidden(coastalSwatch, co.tone === "problem") || changed;
-      changed = setHidden(coastalProblem, co.tone !== "problem") || changed;
-      changed = !!coastalL1.set(co.line1) || changed;
-      changed = setText(coastalL2, co.line2) || changed;
-      changed = setText(coastalSr, " " + co.sr + " Show details.") || changed;
-    }
+    changed = patchCoastal(v.coastalRows || []) || changed;
 
     changed = setHidden(waveBtn, !v.wave.show) || changed;
     if (v.wave.show) changed = !!waveLine.set(v.wave.text) || changed;
@@ -371,7 +402,7 @@ export function createStatus(ctx) {
     setClass(pinBand, "tsu-band tsu-lvl-" + v.band.levelKey + " tsu-band-ink-" + v.band.ink);
     setText(pinLevel, v.band.levelShort);
     patchFlags(pinFlags, v.band.flags);
-    setText(pinHead, v.headline);
+    setText(pinHead, box ? box.title : v.headline);
     setClass(pinFresh, "tsu-pin-fresh tsu-tone-" + v.fresh.tone + (v.freshLead ? " is-lead" : ""));
     setClass(pinFreshGlyph, "tsu-glyph tsu-glyph-" + v.fresh.glyph + " tsu-tone-" + v.fresh.tone);
     setText(pinFreshText, v.fresh.text);
@@ -459,7 +490,7 @@ export function createStatus(ctx) {
     const out = [h("p", { class: "tsu-meta" }, v.intro)];
     if (v.items.length) {
       out.push(h("ul", { class: "tsu-coastal-list" }, v.items.map((a, i) => h("li", { class: "tsu-coastal-item" },
-        h("span", { class: "tsu-swatch-coastal" + (a.kind === "warning" ? " is-warning" : ""), "aria-hidden": "true" }),
+        h("span", { class: "tsu-swatch-coastal", "data-cz": a.product || null, "aria-hidden": "true" }),
         h("div", { class: "tsu-coastal-words" },
           h("p", { class: "tsu-coastal-title" }, a.title),
           h("p", { class: "tsu-meta" }, a.issuer),
@@ -560,7 +591,7 @@ export function createStatus(ctx) {
     if (open && detailsDirty) patchDetails();
     panel.hidden = !open;
     setAttr(doorBtn, "aria-expanded", open ? "true" : "false");
-    setAttr(coastalBtn, "aria-expanded", open ? "true" : "false");
+    for (const r of coastalRows.values()) setAttr(r.btn, "aria-expanded", open ? "true" : "false");
     setAttr(moreBtn, "aria-expanded", open ? "true" : "false");
     if (open && !from) opener = doorBtn;
     if (typeof c.onOpenChange === "function") c.onOpenChange(open);

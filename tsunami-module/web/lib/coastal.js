@@ -9,7 +9,9 @@
 // not rank, merge or drop an alert, and it does not use the device clock to
 // decide that an alert has ended.
 
-import { coastalKindPlural, coastalView } from "./ui.js";
+import { NWS_COASTAL, coastalKindPlural, coastalProduct, coastalView } from "./ui.js";
+
+export { NWS_COASTAL, coastalProduct };
 import { fmtUtc, parseTime } from "./time.js";
 
 export const COASTAL_SEPARATE = "Separate from the tsunami status.";
@@ -131,7 +133,8 @@ export function coastalSiteIndex(state, views) {
     const hits = v.items.filter((x) => covers(x, site));
     if (!hits.length) continue;
     const top = hits[0];
-    out.set(site.id, { kind: top.kind, event: top.event, issuer: top.issuer, until: top.until, count: hits.length, items: hits });
+    out.set(site.id, { kind: top.kind, event: top.event, issuer: top.issuer, until: top.until, count: hits.length, items: hits,
+      product: top.product || coastalProduct(top.event, top.kind) });
   }
   return out;
 }
@@ -249,10 +252,11 @@ export function coastalZoneFeatures(state, zonesPayload) {
     for (const z of it.zones) {
       const prev = byZone.get(z);
       const rank = (k) => (Object.prototype.hasOwnProperty.call(KIND_RANK, k) ? KIND_RANK[k] : 9);
-      if (!prev) byZone.set(z, { kind: it.kind, events: [it.event], issuer: it.issuer, until: it.until });
+      const product = it.product || coastalProduct(it.event, it.kind);
+      if (!prev) byZone.set(z, { kind: it.kind, events: [it.event], issuer: it.issuer, until: it.until, product });
       else {
         if (prev.events.indexOf(it.event) < 0) prev.events.push(it.event);
-        if (rank(it.kind) < rank(prev.kind)) Object.assign(prev, { kind: it.kind, issuer: it.issuer, until: it.until });
+        if (rank(it.kind) < rank(prev.kind)) Object.assign(prev, { kind: it.kind, issuer: it.issuer, until: it.until, product });
       }
     }
   }
@@ -269,7 +273,8 @@ export function coastalZoneFeatures(state, zonesPayload) {
     else counts.other += 1;
     out.push({
       type: "Feature",
-      properties: { zone, name: p.name ? String(p.name) : zone, kind: a.kind, events: a.events.join(", "), issuer: a.issuer, until: a.until },
+      properties: { zone, name: p.name ? String(p.name) : zone, kind: a.kind, events: a.events.join(", "), issuer: a.issuer, until: a.until,
+        product: a.product, color: NWS_COASTAL[a.product].colour },
       geometry: g
     });
   }
@@ -290,4 +295,66 @@ export function ringIndex(index, views, drawn) {
     out.set(id, e);
   }
   return out;
+}
+
+// ---- the coastal statuses under the tsunami box ------------------------------------
+// One row per NWS product in force (Coastal Flood Warning, Coastal Flood
+// Advisory, ...), most serious first, each in its NWS hazard map colour. A
+// row names the issuer's own event name when every alert of the product uses
+// it, the states or provinces it covers, and the issuers. An issuer that
+// could not be checked is said in a row of its own ("problem"), so silence
+// is never read as "none in force".
+export function coastalStatusRows(state) {
+  const v = coastalView(state);
+  const rows = [];
+  for (const it of v.items) {
+    const product = it.product || coastalProduct(it.event, it.kind);
+    let r = rows.find((x) => x.product === product);
+    if (!r) { r = { key: product, product, kind: it.kind, events: [], regions: [], issuers: [], count: 0 }; rows.push(r); }
+    r.count += 1;
+    if (r.events.indexOf(it.event) < 0) r.events.push(it.event);
+    for (const g of splitRegions(it.region)) if (r.regions.indexOf(g) < 0) r.regions.push(g);
+    if (r.issuers.indexOf(it.issuer) < 0) r.issuers.push(it.issuer);
+  }
+  const out = rows.map((r) => {
+    const label = r.events.length === 1 ? r.events[0] : NWS_COASTAL[r.product].name;
+    const where = r.regions.length ? r.regions.join(", ") : "area not reported";
+    return {
+      key: r.key, product: r.product, kind: r.kind, problem: false,
+      line1: label + ": " + where,
+      line2: joinWords(r.issuers) + (r.count > 1 ? ", " + r.count + " alerts" : ""),
+      sr: label + " for " + where + ", issued by " + joinWords(r.issuers) + ". " + COASTAL_SEPARATE + " Show details."
+    };
+  });
+  const missing = coastalAbsenceView(state).missing;
+  if (v.problems.length) {
+    const lead = out.length ? "Not checked: " + (missing.length ? missing.join("; ") : "part of the list") : "Coastal alerts could not be checked";
+    out.push({
+      key: "problem", product: null, kind: null, problem: true,
+      line1: lead + ".", line2: v.problems.join(" "),
+      sr: lead + ". " + v.problems.join(" ") + " " + COASTAL_SEPARATE + " Show details."
+    });
+  }
+  return out;
+}
+
+// The map key's coastal rows: one per NWS product drawn, with how many zone
+// outlines and how many place rings wear its colour.
+//   czones: coastalZoneFeatures(); rings: ringIndex()
+export function coastalKeyRows(czones, rings) {
+  const by = new Map();
+  const add = (product, what) => {
+    if (!product || !NWS_COASTAL[product]) return;
+    if (!by.has(product)) by.set(product, { product, zones: 0, places: 0 });
+    by.get(product)[what] += 1;
+  };
+  for (const f of (czones && czones.fc && czones.fc.features) || []) add(f.properties && f.properties.product, "zones");
+  if (rings && typeof rings.values === "function") for (const e of rings.values()) add(e && e.product, "places");
+  const order = Object.keys(NWS_COASTAL);
+  return [...by.values()].sort((a, b) => order.indexOf(a.product) - order.indexOf(b.product)).map((r) => {
+    const how = [r.zones ? "NWS zone filled and outlined" : null, r.places ? "ring around the place" : null].filter(Boolean).join("; ");
+    const counts = [r.zones ? r.zones + (r.zones === 1 ? " zone" : " zones") : null,
+      r.places ? r.places + (r.places === 1 ? " place" : " places") : null].filter(Boolean).join(", ");
+    return { product: r.product, name: NWS_COASTAL[r.product].name, colour: NWS_COASTAL[r.product].colour, text: NWS_COASTAL[r.product].name + ": " + how, countText: counts };
+  });
 }

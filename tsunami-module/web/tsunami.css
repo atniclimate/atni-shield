@@ -142,8 +142,19 @@
 .tsu-root .tsu-tone-ink { color: var(--tsu-ink-soft); }
 
 /* Data swatches */
-.tsu-root .tsu-swatch-coastal { flex: none; display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--tsu-coastal); border: 1px solid var(--tsu-keyline); margin-top: 0.22em; }
-.tsu-root .tsu-swatch-coastal.is-warning { box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
+/* Other official coastal alerts wear the NWS hazard map colour of their
+   product (https://www.weather.gov/help-map; lib/ui.js NWS_COASTAL holds the
+   same table for the map, and a test keeps the two equal). Every element that
+   shows one carries data-cz with the product key. Never a tsunami level colour. */
+.tsu-root [data-cz="cf-warning"] { --tsu-cz: #228B22; }
+.tsu-root [data-cz="cf-watch"] { --tsu-cz: #66CDAA; }
+.tsu-root [data-cz="cf-advisory"] { --tsu-cz: #7CFC00; }
+.tsu-root [data-cz="cf-statement"] { --tsu-cz: #6B8E23; }
+.tsu-root [data-cz="hs-warning"] { --tsu-cz: #228B22; }
+.tsu-root [data-cz="hs-advisory"] { --tsu-cz: #BA55D3; }
+.tsu-root [data-cz="ss-warning"] { --tsu-cz: #B524F7; }
+.tsu-root [data-cz="ss-watch"] { --tsu-cz: #DB7FF7; }
+.tsu-root .tsu-swatch-coastal { flex: none; display: inline-block; width: 0.75rem; height: 0.75rem; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); margin-top: 0.22em; }
 .tsu-root .tsu-swatch-wave { flex: none; display: inline-block; width: 1.125rem; height: 3px; background: var(--tsu-wave); box-shadow: 0 0 0 1.5px var(--tsu-surface-base); margin-top: 0.6em; }
 
 /* Level faces. Every .tsu-lvl-<level> sets --tsu-face, so a swatch or ring can
@@ -466,27 +477,34 @@
 .tsu-root .tsu-band, .tsu-root .tsu-status-head, .tsu-root .tsu-status-notes { cursor: pointer; }
 
 /* A level that asks no action (information, no threat): the band becomes a
-   small button floating at the top right of the stack, the level word and a
-   "?" that opens Details. The headline wraps beside it, so the stack gives a
-   44 px row back to the map. tsunami.gov stays in Details (Verify at
-   tsunami.gov) and in the notes. The word "Details" is kept for screen
-   readers. */
+   rectangular button at the top right of the stack, the level word and a
+   "?" that opens Details. The tsunami box sits beside it at the top left
+   (.tsu-status-box), so the stack gives a 44 px row back to the map.
+   tsunami.gov stays in Details (Verify at tsunami.gov) and in the box. The
+   word "Details" is kept for screen readers. No round shapes. */
 .tsu-root .tsu-band-q { display: none; }
 .tsu-root .tsu-band.tsu-band-quiet { float: right; position: relative; z-index: 1; flex-wrap: nowrap; align-items: center; column-gap: 0.375rem;
-  min-height: var(--tsu-touch); margin: 0.375rem 0.625rem 0.25rem 0.5rem; padding: 0 0.25rem 0 0.75rem; border-radius: calc(var(--tsu-touch) / 2);
-  box-shadow: 0 2px 10px rgba(1, 11, 19, 0.55); }
+  min-height: var(--tsu-touch); margin: 0.5rem 0.75rem 0.25rem 0; padding: 0 0.25rem 0 0.75rem; border-radius: 0; }
 .tsu-root .tsu-band-quiet .tsu-band-lead { flex: none; padding: 0; }
 .tsu-root .tsu-band-quiet .tsu-band-level { font-size: var(--tsu-fs-14); letter-spacing: 0.04em; }
 .tsu-root .tsu-band-quiet .tsu-band-verify,
 .tsu-root .tsu-band-quiet .tsu-band-chev { display: none; }
 .tsu-root .tsu-band-quiet .tsu-band-door-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.tsu-root .tsu-band-quiet .tsu-band-door { align-self: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; margin: 0; padding: 0; border-radius: 50%; }
-.tsu-root .tsu-band-quiet .tsu-band-door::after { inset: -0.25rem; border-radius: 50%; }
-.tsu-root .tsu-band-quiet .tsu-band-q { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border: 2px solid currentColor; border-radius: 50%;
+.tsu-root .tsu-band-quiet .tsu-band-door { align-self: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; margin: 0; padding: 0; border-radius: 0; }
+.tsu-root .tsu-band-quiet .tsu-band-door::after { inset: -0.25rem; }
+.tsu-root .tsu-band-quiet .tsu-band-q { display: inline-flex; align-items: center; justify-content: center; width: 1.625rem; height: 1.625rem; border: 2px solid currentColor; border-radius: 0;
   font: 700 var(--tsu-fs-16)/1 var(--tsu-font-display); }
 .tsu-root .tsu-band-quiet .tsu-band-door[aria-expanded="true"] { background: transparent; color: inherit; }
 .tsu-root .tsu-band-quiet .tsu-band-door[aria-expanded="true"] .tsu-band-q { background: var(--tsu-face-selected); color: var(--tsu-ink-on-selected); border-color: var(--tsu-face-selected); }
-.tsu-root .tsu-band-quiet ~ .tsu-status-head { padding-top: 0.75rem; }
+/* The tsunami box: top left, beside the button (a new block formatting
+   context, so it keeps its own edge next to the float). Its words are
+   tsunami.gov's; the second line says where they come from. A status that is
+   not confirmed is ruled in amber and says why. */
+.tsu-root .tsu-status-head.tsu-status-box { display: flow-root; margin: 0.5rem 0.75rem 0.25rem; padding: 0.5rem 0.625rem; border: 1px solid var(--tsu-rule-strong); }
+.tsu-root .tsu-status-box .tsu-head-main { display: block; font: 700 var(--tsu-fs-15)/1.2 var(--tsu-font-display); color: var(--tsu-ink-strong); }
+.tsu-root .tsu-status-box .tsu-head-sub { display: block; margin-top: 0.25rem; font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
+.tsu-root .tsu-status-box.is-unconfirmed { border-color: var(--tsu-amber); }
+.tsu-root .tsu-status-box.is-unconfirmed .tsu-head-main { color: var(--tsu-amber); }
 .tsu-root .tsu-status-live::after { content: ""; display: block; clear: both; }
 
 /* The official headline, whole: never clamped, never cut. */
@@ -705,9 +723,8 @@
 .tsu-root .tsu-sw-standin::before { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--tsu-face, var(--tsu-ink)); }
 .tsu-root .tsu-sw-coastal::before { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--tsu-coastal); }
 .tsu-root .tsu-sw-coastal-warning::before { width: 10px; height: 10px; box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
-/* NWS coastal alert zones: the area the map draws (map paint in embed.js addLayers). */
-.tsu-root .tsu-sw-czone::before { width: 16px; height: 12px; background: rgba(45, 212, 191, 0.10); border: 1.25px solid var(--tsu-coastal); }
-.tsu-root .tsu-sw-czone-warning::before { width: 16px; height: 12px; background: rgba(45, 212, 191, 0.28); border: 2px solid var(--tsu-coastal); }
+/* An NWS coastal product: a square in its colour (zone fill and outline, ring). */
+.tsu-root .tsu-sw-cz::before { width: 14px; height: 12px; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); }
 .tsu-root .tsu-sw-wave::before, .tsu-root .tsu-sw-front::before { width: 18px; height: 3px; background: var(--tsu-wave); box-shadow: 0 0 0 1.5px #010B13; }
 .tsu-root .tsu-sw-line::before { width: 18px; height: 2px; background: var(--tsu-ink); }
 .tsu-root .tsu-sw-now::before { width: 18px; height: 0; background: none; border-top: 2px dashed var(--tsu-ink); }
@@ -1151,8 +1168,7 @@
 .tsu-root .tsu-ro-sw[data-sw="stand-in-advisory"] { border: 2px solid var(--tsu-lvl-advisory); }
 .tsu-root .tsu-ro-sw[data-sw="stand-in-watch"] { border: 2px solid var(--tsu-lvl-watch); }
 .tsu-root .tsu-ro-sw[data-sw="stand-in-information"], .tsu-root .tsu-ro-sw[data-sw="stand-in-no_threat"] { border: 1px solid var(--tsu-ink-soft); }
-.tsu-root .tsu-ro-sw[data-sw="coastal"] { border: 1.5px solid var(--tsu-coastal); }
-.tsu-root .tsu-ro-sw[data-sw="coastal-warning"] { border: 1.5px solid var(--tsu-coastal); box-shadow: 0 0 0 1.5px var(--tsu-surface-base), 0 0 0 3px var(--tsu-coastal); }
+.tsu-root .tsu-ro-sw[data-sw="coastal"] { border-radius: 0; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); }
 .tsu-root .tsu-ro-sw[data-sw="gauge"] { border: 1.5px solid var(--tsu-ink); background: radial-gradient(circle, var(--tsu-ink) 1.4px, transparent 1.6px); }
 .tsu-root .tsu-ro-lead { display: block; color: var(--tsu-ink-soft); }
 .tsu-root .tsu-ro-level .tsu-ro-text, .tsu-root .tsu-ro-window .tsu-ro-text { font-weight: 700; color: var(--tsu-ink-strong); font-variant-numeric: tabular-nums; }

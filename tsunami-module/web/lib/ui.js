@@ -300,6 +300,33 @@ export function coastalKindPlural(kind) {
   return "Coastal " + (COASTAL_PLURAL[kind] || String(kind || "alert") + "s");
 }
 
+// The NWS hazard map colour of each coastal product
+// (https://www.weather.gov/help-map, "Hazard map colors"), keyed by product.
+// An alert is matched by its hazard word and its kind, so Environment
+// Canada's "Coastal Flooding Warning" wears the Coastal Flood Warning colour.
+// A hazard and kind the table does not list wears the coastal flood colour of
+// its kind. The same values are in tsunami.css ([data-cz]); a test keeps the
+// two tables equal.
+export const NWS_COASTAL = {
+  "cf-warning": { name: "Coastal Flood Warning", colour: "#228B22" },
+  "cf-watch": { name: "Coastal Flood Watch", colour: "#66CDAA" },
+  "cf-advisory": { name: "Coastal Flood Advisory", colour: "#7CFC00" },
+  "cf-statement": { name: "Coastal Flood Statement", colour: "#6B8E23" },
+  "hs-warning": { name: "High Surf Warning", colour: "#228B22" },
+  "hs-advisory": { name: "High Surf Advisory", colour: "#BA55D3" },
+  "ss-warning": { name: "Storm Surge Warning", colour: "#B524F7" },
+  "ss-watch": { name: "Storm Surge Watch", colour: "#DB7FF7" }
+};
+const CZ_KINDS = ["warning", "watch", "advisory", "statement"];
+
+export function coastalProduct(event, kind) {
+  const e = String(event || "").toLowerCase();
+  const hazard = /surf/.test(e) ? "hs" : /surge/.test(e) ? "ss" : "cf";
+  const k = CZ_KINDS.indexOf(String(kind)) >= 0 ? String(kind) : "statement";
+  const key = hazard + "-" + k;
+  return Object.prototype.hasOwnProperty.call(NWS_COASTAL, key) ? key : "cf-" + k;
+}
+
 export function coastalView(state) {
   const sent = state ? state.coastal_alerts : null;
   const c = sent && typeof sent === "object" && !Array.isArray(sent) ? sent : null;
@@ -346,7 +373,8 @@ export function coastalView(state) {
     instruction: a.instruction ? String(a.instruction) : null,
     zones: Array.isArray(a.zones) ? a.zones.map(String) : [],
     siteIds: Array.isArray(a.site_ids) ? a.site_ids.map(String) : [],
-    url: a.source_url ? String(a.source_url) : null
+    url: a.source_url ? String(a.source_url) : null,
+    product: coastalProduct(a.event, a.kind ? String(a.kind) : "statement")
   }));
   // The payload is sorted most serious first. The chip names the most serious
   // kind and every state or province it covers.

@@ -344,12 +344,16 @@ function joinWords(list) {
 export function filterCells(scope, coastalIndex) {
   let model = 0;
   let coastal = 0;
+  let top = null;
   const issuers = [];
+  const RANK = { warning: 0, watch: 1, advisory: 2, statement: 3 };
+  const rank = (e) => (e && Object.prototype.hasOwnProperty.call(RANK, e.kind) ? RANK[e.kind] : 9);
   for (const v of scope || []) {
     if (isModelHigher(v)) model += 1;
     const e = coastalIndex ? coastalIndex.get(v.id) : null;
     if (e) {
       coastal += 1;
+      if (!top || rank(e) < rank(top)) top = e;
       for (const it of e.items || [e]) if (it && it.issuer && issuers.indexOf(it.issuer) < 0) issuers.push(it.issuer);
     }
   }
@@ -357,7 +361,7 @@ export function filterCells(scope, coastalIndex) {
   return {
     model: { id: "model", word: "Model higher", count: model,
       sr: places(model) + " where the model band is higher than official, unofficial" },
-    coastal: { id: "coastal", word: "Coastal alert", count: coastal,
+    coastal: { id: "coastal", word: "Coastal alert", count: coastal, product: top && top.product ? top.product : null,
       sr: places(coastal) + " in an official coastal alert area" + (issuers.length ? ", issued by " + joinWords(issuers) : ", none listed here") }
   };
 }
@@ -481,7 +485,7 @@ export function rowBase(view, props, ctx) {
   if (model) notes.push({ kind: "model", key: view.modelKey, text: model, more: "Higher than official " + String(view.officialShort) });
   const coastal = coastalWords(c.coastalEntry || null);
   if (coastal) {
-    notes.push({ kind: "coastal", sub: String(c.coastalEntry.kind || "alert"), text: coastal,
+    notes.push({ kind: "coastal", sub: String(c.coastalEntry.kind || "alert"), cz: c.coastalEntry.product || null, text: coastal,
       more: (c.coastalEntry.until ? String(c.coastalEntry.until) + ". " : "") + "Separate from the tsunami status" });
   }
   if (view.inconsistency) notes.push({ kind: "warn", text: "Inconsistent data: official level shown", more: String(view.inconsistency) });
@@ -820,6 +824,7 @@ export function placeCardView(site, props, ctx) {
   }
   const coastal = (c.coastalItems || []).map((a) => ({
     kind: String(a.kind || "alert"),
+    product: a.product || null,
     text: String(a.event || "Coastal alert (type not reported)") + " (" + String(a.issuer || "issuer not reported") + ") for this area, " +
       String(a.until || "end time not reported") + "."
   }));
