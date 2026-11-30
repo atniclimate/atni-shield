@@ -1,0 +1,257 @@
+// View models for the map-first layout: the official status pill, the small
+// chips under it, the status panel, the place sheet and picking a site by
+// touching the map. Pure functions, no DOM.
+//
+// Levels come only from the payload (through status.js); nothing here
+// computes, raises or lowers a level. Every model number is a range with its
+// method and the unofficial label. Missing values are said in words.
+
+import { UNOFFICIAL_LABEL } from "./levels.js";
+import { isNumber } from "./format.js";
+import { countdown, fmtUtcShort } from "./time.js";
+import {
+  HAZARD_ZONE_CAVEAT, alertBannerView, bannerView, comparisonView, eventView, officialContextView,
+  statusWord, tickerItems
+} from "./status.js";
+import { NOT_LOADED, haversineKm } from "./tracking.js";
+
+export const VERIFY_TEXT = "Verify at tsunami.gov";
+
+// "...THE TSUNAMI ADVISORY IS CANCELLED..." -> "THE TSUNAMI ADVISORY IS CANCELLED".
+// The words are kept as the bulletin sent them; only the dots and extra space go.
+export function tidyHeadline(text) {
+  if (text === null || text === undefined) return null;
+  const t = String(text).replace(/\s+/g, " ").replace(/^[\s.]+|[\s.]+$/g, "").trim();
+  return t || null;
+}
+
+// The official status pill: level word and colour, the headline, and flags.
+export function pillView(state, region, { loading = false, connLost = false } = {}) {
+  const v = alertBannerView(state, region);
+  const regionCode = v.region === "all" ? null : v.region;
+  const headline = tidyHeadline(v.headline) || v.levelLong;
+  const flags = [];
+  if (!state) flags.push({ key: "unknown", text: loading ? "LOADING" : "NO DATA RECEIVED", title: "" });
+  if (connLost && state) flags.push({ key: "stale", text: "STALE - CONNECTION LOST", title: "Showing the last data received." });
+  if (state && v.bulletinStatusKey !== "ok") {
+    flags.push({
+      key: v.bulletinStatusKey,
+      text: "BULLETIN SOURCE " + statusWord(state.official ? state.official.status : null),
+      title: v.bulletinStatusText
+    });
+  }
+  for (const f of v.flags || []) flags.push({ key: "flag", text: f, title: "" });
+  const ariaLabel = "Official tsunami status" + (regionCode ? " for " + v.regionLabel : "") + ": " + v.levelLong + ". " +
+    headline + "." + flags.map((f) => " " + f.text + ".").join("") + " Show bulletin details.";
+  return {
+    levelKey: v.levelKey,
+    levelShort: v.levelShort,
+    levelLong: v.levelLong,
+    statusClass: v.statusClass,
+    regionCode,
+    regionLabel: v.regionLabel,
+    headline,
+    text: (regionCode ? regionCode + ": " : "") + headline,
+    flags,
+    ariaLabel
+  };
+}
+
+// "Not live" chip for a replay or a static copy. The data-as-of time comes
+// from the data, never from the clock.
+export function liveChipView(state, { isStatic = false } = {}) {
+  const b = bannerView(state, { isStatic });
+  if (!state || !b.replay) return { show: false, short: null, lines: [] };
+  return {
+    show: true,
+    short: "Not live - data as of " + fmtUtcShort(state.data_as_of, "not reported"),
+    lines: [b.replayText + ".", b.replayDetail, b.staticNote].filter(Boolean)
+  };
+}
+
+// Regions where the model band is higher than the official level.
+export function modelChipView(state) {
+  const c = comparisonView(state, "all");
+  const regions = c.rows.filter((r) => r.higher === true).map((r) => r.region);
+  return {
+    show: regions.length > 0,
+    regions,
+    text: "Model higher than official: " + regions.join(", "),
+    title: UNOFFICIAL_LABEL
+  };
+}
+
+// The newest official message concerns a different earthquake than the one modelled.
+export function contextChipView(state) {
+  const ctx = officialContextView(state);
+  if (ctx.eventMatch === false) return { show: true, text: "Official message is for another earthquake" };
+  return { show: false, text: null };
+}
+
+// Everything the pill opens to: the bulletin context, as a static list.
+export function statusPanelView(state, region) {
+  const v = alertBannerView(state, region);
+  return {
+    title: "Official status" + (v.region !== "all" ? " - " + v.regionLabel : ""),
+    levelKey: v.levelKey,
+    levelShort: v.levelShort,
+    levelLong: v.levelLong,
+    scopeNote: v.scopeNote,
+    headline: tidyHeadline(v.headline),
+    flags: v.flags,
+    center: v.center,
+    message: v.message,
+    issued: v.issued,
+    issuedText: v.issuedText,
+    dataAsOf: v.dataAsOf,
+    bulletinStatusText: v.bulletinStatusText,
+    items: tickerItems(state, region),
+    sourceUrl: v.sourceUrl,
+    event: eventView(state)
+  };
+}
+
+// ---- place sheet --------------------------------------------------------------
+
+export const SHEET_MODES = ["hint", "peek", "full"];
+
+export function sheetReduce(mode, action) {
+  const m = SHEET_MODES.indexOf(mode) >= 0 ? mode : "hint";
+  switch (action) {
+    case "select": return m === "full" ? "full" : "peek";
+    case "clear": return "hint";
+    case "toggle": return m === "hint" ? "hint" : m === "full" ? "peek" : "full";
+    case "expand": return m === "hint" ? "hint" : "full";
+    case "collapse": return m === "full" ? "peek" : m;
+    default: return m;
+  }
+}
+
+export function swipeAction(dy, threshold = 32) {
+  if (!isNumber(dy)) return null;
+  if (dy < -threshold) return "expand";
+  if (dy > threshold) return "collapse";
+  return null;
+}
+
+export function placeView(site, { nowMs = null, hazardCount = 0 } = {}) {
+  if (!site) return null;
+  let model = null;
+  if (site.modelBand !== null && site.modelBand !== undefined) {
+    const higher = !!(site.showBoth || site.displayIsModel);
+    const lower = site.modelLower === true;
+    model = {
+      key: site.modelKey,
+      short: "MODEL " + String(site.modelBand).toUpperCase(),
+      band: site.modelBandText,
+      range: site.hasAmplitude ? site.amplitudeText + " (" + site.amplitudeMethodText + ")" : "range not estimated",
+      higher,
+      lower,
+      note: higher ? "Higher than the official level. Both are shown; the official level stands."
+        : lower ? "Lower than the official level. The official level stands." : null,
+      label: UNOFFICIAL_LABEL
+    };
+  }
+  const eta = site.etaMs === null || site.etaMs === undefined
+    ? { has: false, text: "Arrival time: not estimated", label: UNOFFICIAL_LABEL }
+    : {
+      has: true,
+      local: site.etaLocalRow || "local time not reported",
+      utc: site.etaRow,
+      window: site.etaWindowText,
+      countdown: countdown(site.etaUtc, nowMs),
+      method: "Method: " + site.methodText,
+      label: UNOFFICIAL_LABEL
+    };
+  const hazard = (site.lowLying === true ? "Flagged low-lying. " : site.lowLying === false ? "Not flagged low-lying. " : "") +
+    (hazardCount > 0
+      ? "Official hazard zones can be shown from the map key; they are published planning zones, " + HAZARD_ZONE_CAVEAT + "."
+      : "Official hazard zone: " + NOT_LOADED + ".");
+  const where = [site.state, site.adminArea].filter(Boolean).join(", ");
+  return {
+    id: site.id,
+    title: site.name,
+    where: where || null,
+    official: { key: site.officialKey, short: site.officialShort, long: site.officialLong },
+    model,
+    modelMissing: model === null ? "Model band: not estimated" : null,
+    eta,
+    hazard,
+    inconsistency: site.inconsistency || null
+  };
+}
+
+// ---- picking a site by touching the map ------------------------------------------
+
+// Ground distance of `px` screen pixels at a latitude and MapLibre zoom (512 px tiles).
+export function tapRadiusKm(lat, zoom, px = 56) {
+  if (!isNumber(lat) || !isNumber(zoom) || !isNumber(px)) return 50;
+  const mpp = 40075016.686 * Math.cos(lat * Math.PI / 180) / (512 * Math.pow(2, zoom));
+  const km = Math.abs(mpp) * px / 1000;
+  return Math.min(300, Math.max(2, km));
+}
+
+export function tapPick(views, lat, lon, maxKm) {
+  let best = null;
+  if (isNumber(lat) && isNumber(lon)) {
+    for (const v of views || []) {
+      if (!v || !isNumber(v.lat) || !isNumber(v.lon)) continue;
+      const km = haversineKm(lat, lon, v.lat, v.lon);
+      if (!best || km < best.km) best = { site: v, km };
+    }
+  }
+  if (!best) return { site: null, km: null, maxKm };
+  if (best.km > maxKm) return { site: null, km: best.km, maxKm };
+  return { site: best.site, km: best.km, maxKm };
+}
+
+function kmWords(km) {
+  if (km < 1) return "under 1 km";
+  if (km < 10) return km.toFixed(1) + " km";
+  return Math.round(km) + " km";
+}
+
+export function tapText(pick) {
+  if (pick && pick.site) {
+    return "Nearest Tribal location to where you touched: " + pick.site.name + ", " + kmWords(pick.km) + " away.";
+  }
+  const r = pick && isNumber(pick.maxKm) ? Math.round(pick.maxKm) : 0;
+  return "No Tribal location within " + r + " km of where you touched. Touch a dot, zoom in, or search.";
+}
+
+// ---- other official coastal hazards (NWS coastal flood, high surf, storm surge) ----
+// Shown beside the tsunami status, never merged into it: these alerts do not
+// raise, lower or replace a tsunami level, and they get their own colour.
+
+export const COASTAL_NOTE = "Official NWS coastal alert. Separate from the tsunami status.";
+
+export function coastalView(state) {
+  const c = state && state.coastal_alerts ? state.coastal_alerts : null;
+  const empty = { show: false, available: !!c, status: c ? c.status || null : null, items: [], chip: null, top: null, sourceUrl: c ? c.source_url || null : null };
+  if (!c || !Array.isArray(c.alerts) || !c.alerts.length) return empty;
+  const items = c.alerts.map((a) => ({
+    event: a.event ? String(a.event) : "Coastal alert (type not reported)",
+    kind: a.kind ? String(a.kind) : "statement",
+    area: a.area_text ? String(a.area_text) : "area not reported",
+    headline: a.headline ? String(a.headline) : null,
+    until: a.ends || a.expires ? "until " + fmtUtcShort(a.ends || a.expires) : "end time not reported",
+    instruction: a.instruction ? String(a.instruction) : null,
+    zones: Array.isArray(a.zones) ? a.zones.map(String) : [],
+    url: a.source_url ? String(a.source_url) : null
+  }));
+  // The payload is sorted most serious first.
+  const top = items[0];
+  const sameTop = items.filter((x) => x.event === top.event).length;
+  return {
+    show: true, available: true, status: c.status || null, items, top,
+    chip: top.event + (sameTop > 1 ? " (" + sameTop + " areas)" : ": " + top.area.split(";")[0]) + (items.length > sameTop ? " +" + (items.length - sameTop) + " more" : ""),
+    sourceUrl: c.source_url || null
+  };
+}
+
+// Coastal alerts whose NWS zones include this site's public forecast zone.
+export function coastalForSite(state, site) {
+  const v = coastalView(state);
+  if (!v.show || !site || !site.nwsZone) return [];
+  return v.items.filter((x) => x.zones.indexOf(String(site.nwsZone)) >= 0);
+}
