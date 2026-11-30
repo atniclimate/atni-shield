@@ -4,13 +4,16 @@
 //   const handle = mount(element, { apiBase, static, region, data, pollSeconds });
 //   handle.destroy();
 //
-// Layout, section order and class names follow the operator's reference
-// dashboard (docs/reference/tribal-tsunami-dashboard.html): header with the
-// main alert, location selector and region buttons, "Tsunami Map and Earliest
-// Arrival Times", "Active Warnings and Hazards", "Local Tsunami Hazard
-// Tracking", "Quick Resources", "Emergency Contacts", footer. The reference
-// used Leaflet with online tiles; this port draws the same map with the
-// vendored MapLibre GL JS and offline layers.
+// Map first. On a phone the map fills the first screen: the official status
+// is a pill floating over its top (tap for the bulletin), a "not live" chip
+// stands for a static or replayed copy, map controls sit in one column on the
+// right, the wave timeline is a slim bar at the bottom, and touching a place
+// opens a bottom sheet with its arrival time and levels. Everything else
+// (active warnings, the official-versus-model table, gauges, sources,
+// resources, contacts) sits below the map. Class names still follow the
+// operator's reference dashboard (docs/reference/tribal-tsunami-dashboard.html)
+// where its styles are reused. The map is drawn with the vendored MapLibre GL
+// JS and offline layers.
 //
 // Requests go only to `apiBase` and to the files beside this one (the style
 // sheets and the vendored MapLibre GL JS). With `data` given there is no data
@@ -28,9 +31,13 @@ import { buildSearchIndex, searchEntries } from "./lib/search.js";
 import {
   ALERT_FILTERS, ATTRIBUTIONS, HAZARD_ZONE_CAVEAT, alertBannerView, alertItemsView,
   bannerView, comparisonView, eventView, modelErrorText, officialContextView, sourceSummary, sourcesView,
-  stationViews, statusWord, tickerItems, validationView
+  stationViews, validationView
 } from "./lib/status.js";
 import { geoMessage, nearestSite, trackingView } from "./lib/tracking.js";
+import {
+  VERIFY_TEXT, contextChipView, liveChipView, modelChipView, pillView, placeView, sheetReduce,
+  statusPanelView, swipeAction, tapPick, tapRadiusKm, tapText
+} from "./lib/ui.js";
 import { EMERGENCY_LINE, SHAKING_LINE, resourcesView } from "./lib/resources.js";
 import {
   bounds360, clampMinutes, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, padBounds
@@ -146,6 +153,12 @@ export function mount(element, options) {
     closed: new Set(),
     geoText: null,
     geoOk: true,
+    tapText: null,
+    sheet: "hint",
+    statusOpen: false,
+    chipOpen: false,
+    searchOpen: false,
+    legendOpen: false,
     data: {},
     loadErrors: {},
     views: [],
@@ -159,7 +172,7 @@ export function mount(element, options) {
     conn: { everLoaded: false, lost: false, error: null },
     solutionKey: null,
     open: new Set(),
-    layers: { areas: true, gauges: true, wavefront: true, hazard: false },
+    layers: { wavefront: true, areas: true, gauges: true, hazard: false },
     map: null,
     lib: null,
     mapReady: false,
@@ -288,77 +301,115 @@ export function mount(element, options) {
     return { el, body, footer, badge: badgeEl };
   }
 
-  // ---- skeleton: reference section order -------------------------------------
+  // ---- skeleton: map first, everything else below it ---------------------------
+
+  const ICON = {
+    chevron: "M6 9l6 6 6-6",
+    close: "M6 6l12 12M18 6L6 18",
+    search: "M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4.3-4.3",
+    me: "M12 2v3m0 14v3M2 12h3m14 0h3M12 8a4 4 0 100 8 4 4 0 000-8z",
+    plus: "M12 5v14M5 12h14",
+    minus: "M5 12h14",
+    key: "M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10",
+    reset: "M3 12a9 9 0 109-9M3 4v5h5"
+  };
 
   const root = h("div", { class: "tsu-root", lang: "en" });
   const dash = h("div", { class: "flood-dashboard", role: "region", "aria-label": "Tsunami" });
 
-  // Header with the main alert. The local-source message, the replay banner
-  // and the connection notice sit above it; the whole block stays on screen.
+  // Top block, sticky. The local-earthquake message and the connection notice
+  // are full width and never compacted. The header under them holds the
+  // official status pill and small chips; on a phone it floats over the map.
   const elLocal = h("div", { class: "tsu-local", role: "alert", hidden: true });
-  const elReplay = h("div", { class: "tsu-replay", hidden: true });
   const elConn = h("div", { class: "tsu-conn", role: "alert", hidden: true });
-  const elAlertDyn = h("div", { class: "alert-content" });
-  const elAlert = h("div", { class: "alert-banner status-unknown", role: "status", "aria-live": "polite", "aria-label": "Official tsunami status" },
-    elAlertDyn);
-  // One line of secondary official context that scrolls inside the header.
-  // The moving copy is hidden from assistive technology; the same text is in
-  // a visually hidden paragraph, so it is read once and in full.
-  const elTickerTrack = h("div", { class: "tsu-ticker-track", "aria-hidden": "true" });
-  const elTickerText = h("p", { class: "tsu-sr-only" });
-  const elTicker = h("div", {
-    class: "tsu-ticker", tabindex: "0", role: "group", hidden: true,
-    "aria-label": "More official information. Focus or hover pauses the scrolling line."
-  }, elTickerTrack, elTickerText);
+
+  const statusPanelId = uid("status-panel");
+  const chipPanelId = uid("chip-panel");
+  const pillBtn = h("button", { type: "button", class: "tsu-pill-btn", "aria-expanded": "false", "aria-controls": statusPanelId, "data-fk": "pill" });
+  const elAlert = h("div", { class: "alert-banner tsu-pill status-unknown", role: "status", "aria-live": "polite", "aria-label": "Official tsunami status" }, pillBtn);
+  pillBtn.addEventListener("click", () => setStatusOpen(!S.statusOpen));
+
+  const liveChip = h("button", { type: "button", class: "tsu-chip tsu-chip-live", "aria-expanded": "false", "aria-controls": chipPanelId, hidden: true, "data-fk": "chip-live" });
+  liveChip.addEventListener("click", () => setChipOpen(!S.chipOpen));
+  const ctxChip = h("button", { type: "button", class: "tsu-chip tsu-chip-ctx", "aria-controls": statusPanelId, hidden: true, "data-fk": "chip-ctx" });
+  ctxChip.addEventListener("click", () => setStatusOpen(true));
+  const modelChip = h("button", { type: "button", class: "tsu-chip tsu-chip-model", hidden: true, "data-fk": "chip-model" });
+  modelChip.addEventListener("click", () => {
+    if (compareCard.el.hidden) return;
+    compareCard.el.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
+    const head = compareCard.el.querySelector(".card-title");
+    if (head) { head.tabIndex = -1; head.focus({ preventScroll: true }); }
+  });
+  const verifyChip = link("https://www.tsunami.gov", VERIFY_TEXT, "tsu-chip tsu-chip-verify");
+  const elChips = h("div", { class: "tsu-chips" }, liveChip, ctxChip, modelChip, verifyChip);
+
+  const elStatusPanel = h("div", { class: "tsu-status-panel tsu-glass", id: statusPanelId, role: "region", "aria-label": "Official bulletin details", hidden: true });
+  const elChipPanel = h("div", { class: "tsu-chip-panel tsu-glass", id: chipPanelId, role: "region", "aria-label": "About this copy", hidden: true });
   const elHeader = h("header", { class: "dashboard-header" },
     h("div", { class: "header-title" }, h("h1", null, "Tsunami")),
-    elAlert, elTicker);
-  const elTop = h("div", { class: "tsu-top" }, elLocal, elReplay, elConn, elHeader);
+    elAlert, elChips);
+  const elTop = h("div", { class: "tsu-top" }, elLocal, elConn, elHeader, elStatusPanel, elChipPanel);
 
-  // Selector section: location search (combobox), "My location", region buttons.
+  function panelHead(title, onClose, fk) {
+    return h("div", { class: "tsu-panel-head" },
+      h("h2", { class: "tsu-panel-title" }, title),
+      h("button", { type: "button", class: "tsu-panel-close", "aria-label": "Close " + title, "data-fk": fk, onclick: onClose }, svgIcon(ICON.close)));
+  }
+
+  // Find a location: search (combobox) and region buttons. On a phone the row
+  // is hidden and the search opens from the map's search button.
   const comboListId = uid("combo-list");
   const comboInput = h("input", {
     type: "text", id: uid("combo"), class: "tribe-select tsu-combo-input", role: "combobox", autocomplete: "off", spellcheck: "false",
     "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": comboListId, "aria-haspopup": "listbox",
-    placeholder: "Search Tribal location, state or province, county or region"
+    placeholder: "Search a Tribal location, state, county or region"
   });
   const comboList = h("ul", { class: "tsu-combo-list tsu-glass", role: "listbox", id: comboListId, "aria-label": "Matching locations and areas", hidden: true });
-  const meBtn = h("button", {
-    type: "button", class: "state-btn tsu-me-btn", "aria-label": "My location",
-    title: "Centre the map on my location. The position stays in this browser."
-  }, svgIcon("M12 2v3m0 14v3M2 12h3m14 0h3M12 8a4 4 0 100 8 4 4 0 000-8z"), h("span", { class: "tsu-wide-only" }, "My location"));
+  const searchClose = h("button", { type: "button", class: "tsu-search-close", "aria-label": "Close search" }, svgIcon(ICON.close));
+  searchClose.addEventListener("click", () => setSearchOpen(false, true));
   const elRegionButtons = h("div", { class: "state-buttons", role: "group", "aria-label": "Filter by state or province" });
-  const elFindMsg = h("div", { class: "tsu-find-msg", role: "status", "aria-live": "polite", hidden: true });
   const elSelector = h("section", { class: "selector-section", "aria-label": "Find a location" },
     h("div", { class: "tsu-find" },
       h("label", { class: "tsu-sr-only", for: comboInput.id }, "Find a location: Tribal location, state or province, county or region"),
       h("div", { class: "tsu-combo" }, comboInput, comboList),
-      meBtn, elRegionButtons),
-    elFindMsg);
+      searchClose, elRegionButtons));
 
-  // Official vs model, shown only when they differ.
-  const compareCard = card("Official Status and Model Estimate Differ", { cls: "tsu-compare-card", badge: "Compare" });
-  compareCard.el.hidden = true;
+  // Map controls: one column of buttons on the right of the map.
+  const ctlBtn = (cls, label, pathD, extra) => h("button", Object.assign({ type: "button", class: "tsu-ctl-btn " + cls, "aria-label": label, title: label }, extra || {}), svgIcon(pathD));
+  const searchBtn = ctlBtn("tsu-ctl-search", "Search for a place", ICON.search, { "aria-expanded": "false" });
+  searchBtn.addEventListener("click", () => setSearchOpen(!S.searchOpen, true));
+  const meBtn = ctlBtn("tsu-me-btn", "My location", ICON.me);
+  meBtn.title = "Centre the map on my location. The position stays in this browser.";
+  const zoomInBtn = ctlBtn("tsu-ctl-zoom-in", "Zoom in", ICON.plus);
+  const zoomOutBtn = ctlBtn("tsu-ctl-zoom-out", "Zoom out", ICON.minus);
+  zoomInBtn.addEventListener("click", () => { if (S.mapReady) S.map.zoomIn({ duration: reducedMotion ? 0 : 250 }); });
+  zoomOutBtn.addEventListener("click", () => { if (S.mapReady) S.map.zoomOut({ duration: reducedMotion ? 0 : 250 }); });
+  const legendId = uid("legend");
+  const keyBtn = ctlBtn("tsu-ctl-key", "Map key and layers", ICON.key, { "aria-expanded": "false", "aria-controls": legendId });
+  keyBtn.addEventListener("click", () => setLegendOpen(!S.legendOpen));
+  const centerBtn = ctlBtn("tsu-ctl-reset", "Reset map view", ICON.reset);
+  centerBtn.addEventListener("click", () => { closePopup(); fitRegion(true); });
+  const elCtl = h("div", { class: "tsu-ctl", role: "group", "aria-label": "Map controls" },
+    searchBtn, meBtn, zoomInBtn, zoomOutBtn, keyBtn, centerBtn);
 
-  // Map card.
-  const mapCard = card("Tsunami Map and Earliest Arrival Times", { full: true, badge: "..." });
-  const elEventStrip = h("div", { class: "event-strip", "aria-live": "polite" });
   const elMap = h("div", { class: "tribal-map" });
   const elMapMsg = h("div", { class: "tsu-map-msg", hidden: true });
   const elMapLoading = h("div", { class: "map-loading" }, h("div", { class: "loading-spinner" }), h("span", null, "Loading map..."));
 
+  // Wave timeline: a slim bar at the bottom of the map.
   const elWaveClock = h("div", { class: "wave-clock" }, "--");
-  const elWaveSub = h("div", { class: "wave-sub" }, "--");
-  const playBtn = h("button", { type: "button", class: "wave-btn", "aria-pressed": "false", "aria-label": "Play the wave timeline" }, "Play");
-  const nowBtn = h("button", { type: "button", class: "wave-btn active", "aria-pressed": "true", title: "Follow the current time" }, "Now");
+  const elWaveSub = h("p", { class: "wave-sub" }, "--");
+  const playBtn = h("button", { type: "button", class: "wave-btn tsu-play", "aria-pressed": "false", "aria-label": "Play the wave timeline" }, "Play");
+  const nowBtn = h("button", { type: "button", class: "wave-btn tsu-now active", "aria-pressed": "true", title: "Follow the current time" }, "Now");
   const slider = h("input", {
     type: "range", id: uid("slider"), class: "tsu-slider", min: "0", max: "0", step: "5", value: "0",
     "aria-label": "Time after the earthquake, in minutes"
   });
   const nowTick = h("div", { class: "tsu-now-tick", hidden: true, "aria-hidden": "true" });
-  const elWavePanel = h("div", { class: "wave-time-panel tsu-glass", role: "group", "aria-label": "Wave timeline" },
-    elWaveClock, elWaveSub,
-    h("div", { class: "wave-controls" }, playBtn, h("div", { class: "tsu-slider-wrap" }, slider, nowTick), nowBtn));
+  const elWavePanel = h("div", { class: "wave-time-panel tsu-glass", role: "group", "aria-label": "Wave timeline, modelled and unofficial" },
+    playBtn,
+    h("div", { class: "tsu-wave-mid" }, elWaveClock, h("div", { class: "tsu-slider-wrap" }, slider, nowTick)),
+    nowBtn, elWaveSub);
   playBtn.addEventListener("click", () => setPlaying(!S.playing));
   nowBtn.addEventListener("click", () => { setPlaying(false); S.followNow = true; goToNow(); });
   slider.addEventListener("input", () => {
@@ -367,27 +418,25 @@ export function mount(element, options) {
     setTime(Number(slider.value));
   });
 
-  const viewBtn = (view, label, title, pathD) => {
-    const b = h("button", { type: "button", class: "map-view-btn tsu-glass", "data-view": view, "aria-pressed": "false", title }, svgIcon(pathD), h("span", null, label));
-    b.addEventListener("click", () => setView(view));
-    return b;
-  };
-  const viewButtons = [
-    viewBtn("wave", "Wave ETA", "Modelled wave travel time from the epicentre",
-      "M3 12c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2M3 18c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2M3 6c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2"),
-    viewBtn("alerts", "Alerts", "Official alert level at each Tribal location, without the wave lines",
-      "M12 9v4m0 4h.01M10.3 3.9L2.5 17.5A2 2 0 004.2 20.5h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z")
-  ];
-  const elViewControls = h("div", { class: "map-view-controls", role: "group", "aria-label": "Switch map view" }, viewButtons);
-  const centerBtn = h("button", { type: "button", class: "map-center-btn tsu-glass", title: "Reset View", "aria-label": "Reset map view" },
-    svgIcon("M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"));
-  centerBtn.addEventListener("click", () => { closePopup(); fitRegion(true); });
+  // Map key and layers, behind the key button (open by default on a wide screen).
   const elLegendItems = h("div", { class: "tsu-legend-items" });
   const elMapCaption = h("div", { class: "tsu-map-caption" });
   const elLayers = h("div", { class: "tsu-layers", role: "group", "aria-label": "Map layers" });
-  const elLegend = h("div", { class: "map-legend tsu-glass" }, elLegendItems, elLayers, elMapCaption);
+  const elLegend = h("div", { class: "map-legend tsu-glass", id: legendId, role: "region", "aria-label": "Map key and layers", hidden: true },
+    h("div", { class: "tsu-legend-head" }, h("span", { class: "tsu-kicker" }, "Map key"),
+      h("button", { type: "button", class: "tsu-panel-close", "aria-label": "Close the map key", "data-fk": "legend-close", onclick: () => setLegendOpen(false, true) }, svgIcon(ICON.close))),
+    elLegendItems, elLayers, elMapCaption);
+
+  // The selected place: a bottom sheet over the map.
+  const elFindMsg = h("div", { class: "tsu-find-msg", role: "status", "aria-live": "polite", hidden: true });
+  const elSheetBody = h("div", { class: "tsu-sheet-body" });
+  const elSheetGrip = h("div", { class: "tsu-sheet-grip", "aria-hidden": "true" });
+  const elSheet = h("section", { class: "tsu-sheet tsu-glass", "data-mode": "hint", "aria-label": "Selected place" }, elSheetGrip, elFindMsg, elSheetBody);
+  const elHazardNote = h("p", { class: "tsu-hazard-cap tsu-glass", hidden: true });
+  const elMapFoot = h("div", { class: "tsu-mapfoot" }, elHazardNote, elWavePanel, elSheet);
+
   const elMapContainer = h("div", { class: "tribal-map-container" },
-    elMap, elWavePanel, elViewControls, centerBtn, elLegend, elMapLoading, elMapMsg);
+    elMap, elCtl, elLegend, elMapFoot, elMapLoading, elMapMsg);
   const elMapNote = h("p", { class: "tsu-map-note" });
 
   const filterInput = h("input", {
@@ -405,16 +454,20 @@ export function mount(element, options) {
     const row = ev.target.closest ? ev.target.closest(".tsu-row") : null;
     if (row && elList.contains(row)) selectSite(row.getAttribute("data-site"), "list");
   });
+  const elSideHead = h("h2", { class: "tsu-h", tabindex: "-1" }, "Earliest arrival by location");
   const elSide = h("aside", { class: "tsu-side tsu-glass", "aria-label": "Tribal locations by arrival time" },
     h("div", { class: "tsu-side-head" },
-      h("h3", { class: "tsu-h" }, "Earliest arrival by location"),
+      elSideHead,
       h("div", { class: "tsu-filter" }, h("label", { class: "tsu-sr-only", for: filterInput.id }, "Filter the list by name"), filterInput),
       elListInfo),
     elList);
-  append(mapCard.body, [
-    elEventStrip,
-    h("div", { class: "tsu-main" }, h("div", { class: "tsu-mapcol" }, elMapContainer, elMapNote), elSide)
-  ]);
+  const elStage = h("section", { class: "tsu-stage", "aria-label": "Tsunami map and arrival times" },
+    elSelector,
+    h("div", { class: "tsu-main" }, h("div", { class: "tsu-mapcol" }, elMapContainer, elMapNote), elSide));
+
+  // Official vs model, shown only when they differ.
+  const compareCard = card("Official Status and Model Estimate Differ", { cls: "tsu-compare-card", badge: "Unofficial model" });
+  compareCard.el.hidden = true;
 
   // Active Warnings and Hazards.
   const alertsCard = card("Active Warnings and Hazards", { full: true, badge: "...", cls: "tsu-alerts-card" });
@@ -426,26 +479,105 @@ export function mount(element, options) {
     link("https://www.tsunami.gov", "Official Status at tsunami.gov", "forecast-link-btn btn-yellow")
   ]);
 
-  // Local Tsunami Hazard Tracking.
-  const trackCard = card("Local Tsunami Hazard Tracking", { full: true, badge: "Local", cls: "tsu-track-card" });
-  const elTrackName = h("span", { class: "forecast-location-name" }, "Select a Tribe above");
-  const elTrackContent = h("div", { class: "tsu-track-content", "aria-live": "polite" });
-  append(trackCard.body, [h("div", { class: "forecast-location" }, elTrackName), elTrackContent]);
-
   // Quick Resources and Emergency Contacts, both filled from resources.json.
   const resourcesCard = card("Quick Resources");
   const contactsCard = card("Emergency Contacts");
 
-  // Two panels the reference did not have: instruments and source status.
+  // Instruments and source status.
   const gaugesCard = card("Tide Gauges and DART Buoys", { full: true, badge: "Observed" });
   const sourcesCard = card("Data Sources", { full: true, badge: "Status" });
 
   const elFooter = h("footer", { class: "dashboard-footer" });
   const elGrid = h("div", { class: "dashboard-grid" },
-    mapCard.el, alertsCard.el, compareCard.el, trackCard.el, resourcesCard.el, contactsCard.el, gaugesCard.el, sourcesCard.el);
-  append(dash, [elTop, elSelector, elGrid, elFooter]);
+    alertsCard.el, compareCard.el, contactsCard.el, resourcesCard.el, gaugesCard.el, sourcesCard.el);
+  append(dash, [elTop, elStage, elGrid, elFooter]);
   root.appendChild(dash);
   element.appendChild(root);
+
+  // Heights the layout needs (the floating header, the banners above it and
+  // the stack at the bottom of the map) are measured, not guessed.
+  function measure() {
+    const head = elHeader.offsetHeight;
+    const pre = elLocal.offsetHeight + elConn.offsetHeight;
+    dash.style.setProperty("--tsu-head-h", head + "px");
+    dash.style.setProperty("--tsu-pre-h", pre + "px");
+    dash.style.setProperty("--tsu-foot-h", elMapFoot.offsetHeight + "px");
+  }
+  const resizeObserver = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(() => { if (!S.destroyed) measure(); }) : null;
+  if (resizeObserver) for (const el of [elHeader, elLocal, elConn, elMapFoot]) resizeObserver.observe(el);
+  measure();
+
+  // ---- panels: status, chip, search, key, sheet --------------------------------
+
+  function setStatusOpen(open, focusBack) {
+    S.statusOpen = !!open;
+    if (S.statusOpen) S.chipOpen = false;
+    renderStatusPanel();
+    renderChipPanel();
+    if (S.statusOpen) {
+      const close = elStatusPanel.querySelector(".tsu-panel-close");
+      if (close) close.focus({ preventScroll: true });
+    } else if (focusBack) {
+      pillBtn.focus({ preventScroll: true });
+    }
+  }
+
+  function setChipOpen(open, focusBack) {
+    S.chipOpen = !!open;
+    if (S.chipOpen) S.statusOpen = false;
+    renderChipPanel();
+    renderStatusPanel();
+    if (!S.chipOpen && focusBack) liveChip.focus({ preventScroll: true });
+  }
+
+  function setSearchOpen(open, focus) {
+    S.searchOpen = !!open;
+    dash.classList.toggle("tsu-search-open", S.searchOpen);
+    searchBtn.setAttribute("aria-expanded", S.searchOpen ? "true" : "false");
+    searchBtn.classList.toggle("active", S.searchOpen);
+    if (!focus) return;
+    if (S.searchOpen) { comboInput.focus(); openCombo(); } else { closeCombo(); searchBtn.focus({ preventScroll: true }); }
+  }
+
+  function setLegendOpen(open, focusBack) {
+    S.legendOpen = !!open;
+    elLegend.hidden = !S.legendOpen;
+    keyBtn.setAttribute("aria-expanded", S.legendOpen ? "true" : "false");
+    keyBtn.classList.toggle("active", S.legendOpen);
+    if (!S.legendOpen && focusBack) keyBtn.focus({ preventScroll: true });
+  }
+
+  function setSheet(action) {
+    const next = sheetReduce(S.sheet, action);
+    if (next === S.sheet) return;
+    S.sheet = next;
+    renderSheet();
+  }
+
+  // Escape closes the innermost open panel.
+  root.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || ev.defaultPrevented) return;
+    if (S.statusOpen) { ev.preventDefault(); setStatusOpen(false, true); }
+    else if (S.chipOpen) { ev.preventDefault(); setChipOpen(false, true); }
+    else if (S.legendOpen && elLegend.contains(doc.activeElement)) { ev.preventDefault(); setLegendOpen(false, true); }
+    else if (S.searchOpen && !combo.open && elSelector.contains(doc.activeElement)) { ev.preventDefault(); setSearchOpen(false, true); }
+    else if (S.sheet === "full" && elSheet.contains(doc.activeElement)) { ev.preventDefault(); setSheet("collapse"); }
+  });
+
+  // Swipe the sheet's grip up for more, down for less; a tap toggles.
+  let gripStart = null;
+  elSheetGrip.addEventListener("pointerdown", (ev) => {
+    gripStart = { y: ev.clientY, id: ev.pointerId };
+    try { elSheetGrip.setPointerCapture(ev.pointerId); } catch (err) { /* capture is optional */ }
+  });
+  elSheetGrip.addEventListener("pointerup", (ev) => {
+    if (!gripStart || gripStart.id !== ev.pointerId) return;
+    const dy = ev.clientY - gripStart.y;
+    gripStart = null;
+    const action = swipeAction(dy);
+    setSheet(action || "toggle");
+  });
+  elSheetGrip.addEventListener("pointercancel", () => { gripStart = null; });
 
   // ---- data ------------------------------------------------------------------
 
@@ -633,8 +765,12 @@ export function mount(element, options) {
       const at = origin === null ? "origin time not reported" : fmtUtc(origin + S.t * 60000);
       const front = frontAt(S.isoIndex, S.t);
       slider.setAttribute("aria-valuetext", fmtDuration(S.t) + " after the earthquake, " + at);
-      setKids(elWaveClock, at, h("span", { class: "tsu-wave-plus" }, " (+" + fmtDuration(S.t) + ")"),
-        front.before ? " before the first modelled line" : null);
+      // One short line: elapsed time first, clock time after; "modelled"
+      // because the wave line is this module's estimate, not an observation.
+      setKids(elWaveClock,
+        h("span", { class: "tsu-wave-plus" }, "+" + fmtDuration(S.t)),
+        " " + (origin === null ? at : fmtUtcClock(origin + S.t * 60000)),
+        h("span", { class: "tsu-wave-what" }, front.before ? " - before the first modelled line" : " - modelled wave"));
     }
     let nowText;
     if (nowMin === null) nowText = "Now: no reference time reported.";
@@ -661,7 +797,15 @@ export function mount(element, options) {
     renderTime();
     updateMapTime();
     renderListInfo();
-    if (S.selectedId) renderTracking();
+    // Only the countdown changes with the clock; the rest of the sheet (and
+    // its scroll position) is left alone.
+    const sel = S.selectedId ? S.viewById.get(S.selectedId) : null;
+    const cdEl = sel ? elSheetBody.querySelector(".tsu-sheet-cd") : null;
+    if (cdEl) {
+      const cd = siteCountdown(sel, nowMs);
+      if (cdEl.textContent !== cd.text) cdEl.textContent = cd.text;
+      cdEl.className = "tsu-sheet-cd tsu-cd-" + cd.state;
+    }
   }
 
   // ---- render ------------------------------------------------------------------
@@ -676,7 +820,7 @@ export function mount(element, options) {
     renderList();
     renderTime();
     renderAlerts();
-    renderTracking();
+    renderSheet();
     renderResources();
     renderGauges();
     renderSources();
@@ -693,13 +837,6 @@ export function mount(element, options) {
       const b = bannerView(state, { isStatic: opts.isStatic });
       elLocal.hidden = !b.localSource;
       if (b.localSource) setKids(elLocal, h("strong", null, b.localSourceMessage));
-      elReplay.hidden = !(b.replay && state);
-      if (b.replay && state) {
-        elReplay.classList.toggle("tsu-replay-static", !!b.staticNote);
-        setKids(elReplay, h("strong", null, b.replayText), h("span", { class: "tsu-replay-detail" }, " " + b.replayDetail),
-          b.staticNote ? h("span", { class: "tsu-static-note" }, " " + b.staticNote + " For current alerts go to ",
-            link("https://www.tsunami.gov", "tsunami.gov"), ".") : null);
-      }
       const where = opts.data ? "the preloaded data" : opts.apiBase;
       if (!S.conn.everLoaded && S.conn.error) {
         elConn.hidden = false;
@@ -721,53 +858,109 @@ export function mount(element, options) {
         setKids(elConn);
       }
     });
+    renderChips();
+    measure();
   }
 
-  // The main alert, one compact row: official level for the selected region
-  // (badge: text plus colour), the bulletin headline, centre and message
-  // number, issue time and data-as-of. Secondary context goes to the ticker.
+  // Small chips under the pill: "not live" for a static or replayed copy, a
+  // different-earthquake note, model-higher-than-official, and tsunami.gov.
+  function renderChips() {
+    const state = S.data.state || null;
+    const live = liveChipView(state, { isStatic: opts.isStatic });
+    liveChip.hidden = !live.show;
+    if (live.show) {
+      setKids(liveChip, live.short);
+      liveChip.setAttribute("aria-label", live.short + ". Show details about this copy.");
+    } else if (S.chipOpen) {
+      S.chipOpen = false;
+    }
+    const ctx = contextChipView(state);
+    ctxChip.hidden = !ctx.show;
+    if (ctx.show) setKids(ctxChip, ctx.text);
+    const model = modelChipView(state);
+    modelChip.hidden = !model.show;
+    if (model.show) {
+      setKids(modelChip, model.text);
+      modelChip.title = model.title;
+      modelChip.setAttribute("aria-label", model.text + ". " + model.title + ". Go to the comparison table.");
+    }
+    renderChipPanel();
+  }
+
+  function renderChipPanel() {
+    const state = S.data.state || null;
+    const live = liveChipView(state, { isStatic: opts.isStatic });
+    const open = S.chipOpen && live.show;
+    liveChip.setAttribute("aria-expanded", open ? "true" : "false");
+    elChipPanel.hidden = !open;
+    if (!open) { setKids(elChipPanel); return; }
+    keepFocus(elChipPanel, () => setKids(elChipPanel,
+      panelHead("About this copy", () => setChipOpen(false, true), "chip-close"),
+      live.lines.map((l) => h("p", null, l)),
+      h("p", null, "For current alerts go to ", link("https://www.tsunami.gov", "tsunami.gov"), ".")));
+  }
+
+  // The official status pill: level word and colour plus the bulletin
+  // headline, in one line. A tap opens the full bulletin context.
   function renderAlertBanner() {
     const state = S.data.state || null;
-    const v = alertBannerView(state, S.region);
-    const tags = [];
-    if (S.conn.lost && S.conn.everLoaded) tags.push(["stale", "STALE - CONNECTION LOST", "Showing the last data received."]);
-    if (!state) tags.push(S.loading ? ["unknown", "LOADING DATA...", ""] : ["unavailable", "NO DATA RECEIVED", ""]);
-    if (state && v.bulletinStatusKey !== "ok") tags.push([v.bulletinStatusKey, "BULLETIN SOURCE " + statusWord(state.official ? state.official.status : null), v.bulletinStatusText]);
-    for (const f of v.flags || []) tags.push(["flag", f, ""]);
-    const ticker = tickerItems(state, S.region);
-    const sig = JSON.stringify([v.statusClass, v.levelShort, v.levelLong, v.headline, v.regionLabel, v.center, v.message, v.issued, v.issuedText, v.dataAsOf, tags, ticker]);
+    const p = pillView(state, S.region, { loading: S.loading, connLost: S.conn.lost && S.conn.everLoaded });
+    const sig = JSON.stringify([p.statusClass, p.levelKey, p.levelShort, p.text, p.flags, p.ariaLabel]);
     // Rebuild only when something changed, so a poll does not make a screen
     // reader repeat the same status every minute.
-    if (sig === S.alertSig) return;
-    S.alertSig = sig;
-    elAlert.className = "alert-banner " + v.statusClass;
-    const headline = v.headline ? v.headline : v.levelLong;
-    const sep = () => h("span", { class: "tsu-sep", "aria-hidden": "true" }, " | ");
-    setKids(elAlertDyn,
-      badge(v.levelKey, v.levelShort, "tsu-badge-big"),
-      h("div", { class: "tsu-hmain" },
-        h("div", { class: "alert-title" },
-          S.region === "all" ? null : h("span", { class: "tsu-alert-region" }, v.regionLabel + ": " + v.levelLong + "."),
-          h("span", { class: "tsu-alert-headline" }, (S.region === "all" ? "" : "Bulletin headline: ") + headline),
-          tags.map(([key, word, title]) => { const t = statusTag(key, word); if (title) t.title = title; return t; })),
-        h("div", { class: "alert-detail" },
-          h("span", null, v.center + ", " + v.message), sep(),
-          h("span", null, "Issued " + v.issued, v.issuedText ? h("span", { class: "tsu-wide-only" }, " (" + v.issuedText + ")") : null), sep(),
-          h("span", null, "Data as of " + v.dataAsOf))),
-      h("p", { class: "tsu-status-note" }, "Official status wins. Verify at ", link("https://www.tsunami.gov", "tsunami.gov")));
-
-    elTicker.hidden = ticker.length === 0;
-    const run = () => h("span", { class: "tsu-ticker-run" }, ticker.map((t) => [h("span", { class: "tsu-ticker-item" }, t), h("span", { class: "tsu-ticker-dot" }, " // ")]));
-    // Two copies, so the line loops without a gap.
-    setKids(elTickerTrack, ticker.length ? [run(), run()] : null);
-    elTickerText.textContent = ticker.join(" ");
-    const chars = ticker.join("  ").length;
-    elTickerTrack.style.setProperty("--tsu-ticker-s", Math.max(20, Math.round(chars * 0.11)) + "s");
+    if (sig !== S.alertSig) {
+      S.alertSig = sig;
+      elAlert.className = "alert-banner tsu-pill " + p.statusClass;
+      setKids(pillBtn,
+        h("span", { class: "tsu-badge tsu-lvl-" + p.levelKey + " tsu-pill-level" }, p.levelShort),
+        h("span", { class: "tsu-pill-text" }, p.text),
+        p.flags.length ? h("span", { class: "tsu-pill-flags" }, p.flags.map((f) => {
+          const t = statusTag(f.key, f.text);
+          if (f.title) t.title = f.title;
+          return t;
+        })) : null,
+        svgChevron());
+      pillBtn.setAttribute("aria-label", p.ariaLabel);
+    }
+    pillBtn.setAttribute("aria-expanded", S.statusOpen ? "true" : "false");
+    renderStatusPanel();
+    measure();
   }
 
-  // Region buttons: the name only. The official level for the region is in
-  // the button's title and accessible name, and in the main alert when the
-  // region is chosen.
+  function svgChevron() {
+    const s = svgIcon(ICON.chevron);
+    s.setAttribute("class", "tsu-chev");
+    return s;
+  }
+
+  // Everything the old header and its scrolling line carried, as a still list.
+  function renderStatusPanel() {
+    pillBtn.setAttribute("aria-expanded", S.statusOpen ? "true" : "false");
+    elStatusPanel.hidden = !S.statusOpen;
+    if (!S.statusOpen) { setKids(elStatusPanel); return; }
+    const state = S.data.state || null;
+    const v = statusPanelView(state, S.region);
+    const ev = v.event;
+    keepFocus(elStatusPanel, () => setKids(elStatusPanel,
+      panelHead(v.title, () => setStatusOpen(false, true), "status-close"),
+      h("p", { class: "tsu-status-level" }, badge(v.levelKey, v.levelShort), " ", v.levelLong + "."),
+      v.headline ? h("p", { class: "tsu-status-headline" }, v.headline, v.flags.length ? [" ", v.flags.map((f) => [statusTag("flag", f), " "])] : null) : null,
+      h("dl", { class: "tsu-facts" },
+        fact("Message", v.center + ", " + v.message),
+        fact("Issued", v.issued + (v.issuedText ? " (" + v.issuedText + ")" : "")),
+        fact("Data as of", v.dataAsOf),
+        fact("Bulletin source", v.bulletinStatusText)),
+      v.items.length ? h("ul", { class: "tsu-plain tsu-status-items" }, v.items.map((t) => h("li", null, t))) : null,
+      ev ? h("p", { class: "tsu-status-event" }, h("strong", null, "Earthquake modelled here: "),
+        ev.magnitudeText + ", " + ev.place + ". Origin " + ev.originText + ". Depth " + ev.depthText + ". USGS " + ev.eventId + " (" + ev.reviewText + ").") : null,
+      h("p", { class: "tsu-status-note" }, "Official status wins. This tool never issues, cancels or downgrades an alert. Verify at ",
+        link("https://www.tsunami.gov", "tsunami.gov"), ".",
+        v.sourceUrl ? [" ", link(v.sourceUrl, "Bulletin as fetched")] : null)));
+  }
+
+  // Region buttons (wide screens): the name only. The official level for the
+  // region is in the button's title and accessible name, and in the pill when
+  // the region is chosen.
   function renderSelector() {
     keepFocus(elRegionButtons, () => {
       const v = alertBannerView(S.data.state || null, S.region);
@@ -777,12 +970,13 @@ export function mount(element, options) {
         title: c.label + ": official level " + c.long,
         "aria-label": c.label + ", official level: " + c.long,
         onclick: () => setRegion(c.selected ? "all" : c.region, true)
-      }, h("span", { class: "tsu-wide-only" }, c.label), h("span", { class: "tsu-narrow-only", "aria-hidden": "true" }, c.region))));
+      }, c.label)));
     });
     renderFindMsg();
   }
 
-  // What the list and the map are narrowed to, and the "My location" message.
+  // What the list and the map are narrowed to, the "My location" message and
+  // the touch-the-map message, at the top of the sheet.
   function renderFindMsg() {
     keepFocus(elFindMsg, () => {
       const parts = [];
@@ -793,9 +987,11 @@ export function mount(element, options) {
           h("button", { type: "button", class: "wave-btn tsu-btn-inline", "data-fk": "clear-filter", onclick: () => setRegion("all", true) }, "Show all")));
       }
       if (S.geoText) parts.push(h("span", { class: "tsu-geo-msg" + (S.geoOk ? "" : " tsu-geo-bad") }, S.geoText));
+      if (S.tapText) parts.push(h("span", { class: "tsu-geo-msg" }, S.tapText));
       elFindMsg.hidden = parts.length === 0;
       setKids(elFindMsg, parts);
     });
+    measure();
   }
 
   function renderCompare() {
@@ -826,42 +1022,18 @@ export function mount(element, options) {
         h("table", { class: "tsu-table" }, h("thead", null, head), h("tbody", null, rows))));
   }
 
-  // Event strip, card badge and card footer of the map card.
+  // One small line under the map: what an arrival time means, source status
+  // and data-as-of. The earthquake is labelled on the map and in the pill's panel.
   function renderMapMeta() {
     const state = S.data.state || null;
-    const ev = eventView(state);
     const labels = state && state.labels ? state.labels : {};
-    if (ev) {
-      setKids(elEventStrip,
-        h("span", { class: "event-mag" }, ev.magnitudeText),
-        h("span", { class: "event-place" }, ev.place),
-        h("span", null, "Origin " + ev.originText),
-        h("span", { class: "tsu-wide-only" }, ev.depthText === "not reported" ? "Depth not reported" : ev.depthText + " deep"),
-        h("span", { class: "tsu-wide-only" }, "USGS " + ev.eventId + " (" + ev.reviewText + ")"));
-    } else {
-      setKids(elEventStrip,
-        h("span", { class: "event-mag" }, "M --"),
-        h("span", { class: "event-place" }, S.loading ? "Loading earthquake..." : "Earthquake record: not reported"));
-    }
-
-    setKids(elMapNote, "Arrival times: " + fmtText(labels.eta_definition, "definition not reported"));
-
-    let badgeText = "NO DATA";
-    if (S.loading && !state) badgeText = "LOADING";
-    else if (state && S.conn.lost) badgeText = "STALE";
-    else if (state && (opts.isStatic || state.mode === "replay")) badgeText = "REPLAY";
-    else if (state) badgeText = "LIVE";
-    mapCard.badge.textContent = badgeText;
-    mapCard.badge.hidden = false;
-    mapCard.badge.className = "card-badge" + (badgeText === "LIVE" ? "" : " tsu-badge-attn");
-
     const summary = sourceSummary(state);
-    mapCard.footer.hidden = false;
-    setKids(mapCard.footer,
+    setKids(elMapNote,
+      h("span", null, "Arrival times: " + fmtText(labels.eta_definition, "definition not reported") + " "),
       h("span", { class: "tsu-source-line" }, "Sources: ",
         summary.length ? summary.map((s, i) => [i ? " | " : null, h("span", { class: "tsu-src tsu-src-" + s.statusKey }, s.text)])
-          : "no source status received"),
-      h("span", null, "Data as of " + fmtUtc(state ? state.data_as_of : null)));
+          : "no source status received", ". "),
+      h("span", null, "Data as of " + fmtUtc(state ? state.data_as_of : null) + "."));
   }
 
   // ---- render: list ----------------------------------------------------------
@@ -901,7 +1073,7 @@ export function mount(element, options) {
       const cdEl = h("span", { class: "tsu-row-cd tsu-cd-" + cd.state, title: cd.text }, cd.short);
       const selected = v.id === S.selectedId;
       // Two lines: name with both badges, then UTC and local arrival with the
-      // countdown. Everything else opens when the row is selected.
+      // countdown. Everything else is in the sheet when the row is selected.
       const row = h("div", {
         class: "tsu-row" + (selected ? " tsu-row-on" : "") + (v.showBoth ? " tsu-row-both" : ""),
         role: "option", id: elList.id + "-" + cssId(v.id), "data-site": v.id,
@@ -916,8 +1088,7 @@ export function mount(element, options) {
         h("div", { class: "tsu-row-eta" },
           h("span", { class: "tsu-row-times" }, v.etaRow, v.etaLocalRow ? h("span", { class: "tsu-row-local" }, " | " + v.etaLocalRow) : null),
           cdEl),
-        v.inconsistency ? h("div", { class: "tsu-row-warn" }, v.inconsistency) : null,
-        selected ? siteDetails(v) : null);
+        v.inconsistency ? h("div", { class: "tsu-row-warn" }, v.inconsistency) : null);
       S.rows.set(v.id, { el: row, cd: cdEl });
       nodes.push(row);
     }
@@ -996,12 +1167,13 @@ export function mount(element, options) {
     row.el.focus();
   }
 
-  // One selection shared by the location select, the list, the map and the
-  // Local Tsunami Hazard Tracking panel.
+  // One selection shared by the search, the list, the map and the sheet.
   function selectSite(id, from) {
     const same = id !== null && id === S.selectedId;
     S.selectedId = same && from === "list" ? null : (id || null);
     if (S.selectedId && !S.viewById.has(S.selectedId)) S.selectedId = null;
+    if (from !== "tap") S.tapText = null;
+    S.sheet = sheetReduce(S.sheet, S.selectedId ? "select" : "clear");
     const focusInList = from === "list";
     renderList();
     syncComboText();
@@ -1012,9 +1184,10 @@ export function mount(element, options) {
     } else if (focusInList && id && S.rows.get(id)) {
       S.rows.get(id).el.focus({ preventScroll: true });
     }
-    renderTracking();
+    renderFindMsg();
+    renderSheet();
     renderResources();
-    updateMapSelection(from === "list" || from === "select");
+    updateMapSelection(from === "list" || from === "select" ? "fly" : from === "map" || from === "tap" ? "reveal" : null);
   }
 
   // Scroll inside the list only when the list is its own scroll box (wide
@@ -1039,13 +1212,14 @@ export function mount(element, options) {
     if (sel && ((S.region !== "all" && sel.state !== S.region) ||
         (S.area && (sel.adminArea !== S.area.name || sel.state !== S.area.state)))) {
       S.selectedId = null;
-      updateMapSelection(false);
+      S.sheet = sheetReduce(S.sheet, "clear");
+      updateMapSelection(null);
     }
     renderAlertBanner();
     renderSelector();
     renderCompare();
     renderList();
-    renderTracking();
+    renderSheet();
     renderResources();
     syncComboText();
     if (fit) fitRegion(true);
@@ -1127,6 +1301,9 @@ export function mount(element, options) {
     }
     renderFindMsg();
     syncComboText();
+    // On a phone the search was opened over the map; close it so the map and
+    // the sheet are visible again.
+    if (S.searchOpen) setSearchOpen(false, true);
   }
 
   comboInput.addEventListener("input", openCombo);
@@ -1219,17 +1396,16 @@ export function mount(element, options) {
     src.setData(S.me ? { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [S.me.lon, S.me.lat] } }] } : EMPTY_FC);
   }
 
-  function setView(view) {
-    S.view = view === "alerts" ? "alerts" : "wave";
-    S.layers.wavefront = S.view === "wave";
-    for (const b of viewButtons) {
-      const on = b.getAttribute("data-view") === S.view;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-    }
-    elWavePanel.classList.toggle("hidden", S.view !== "wave");
+  // The wave lines can be hidden from the map key, which leaves the official
+  // level at each location on its own. The timeline goes with them.
+  function setWaveLines(on) {
+    S.layers.wavefront = !!on;
+    S.view = S.layers.wavefront ? "wave" : "alerts";
+    if (!S.layers.wavefront) setPlaying(false);
+    elWavePanel.hidden = !S.layers.wavefront;
     updateMapVisibility();
     renderLegend();
+    measure();
   }
 
   // ---- render: Active Warnings and Hazards -------------------------------------
@@ -1310,7 +1486,7 @@ export function mount(element, options) {
       h("span", null, "Issued " + v2.issued));
   }
 
-  // ---- render: Local Tsunami Hazard Tracking -----------------------------------
+  // ---- render: the sheet for the selected place -------------------------------
 
   function trackItem(t) {
     const levelBadge = t.levelKey
@@ -1324,38 +1500,87 @@ export function mount(element, options) {
       t.key === "gauge" && t.stationId !== null && t.stationId !== undefined ? h("div", { class: "track-sub" },
         h("button", { type: "button", class: "wave-btn", "data-fk": "track-gauge", onclick: () => {
           const s = S.stations.find((x) => String(x.id) === String(t.stationId));
-          if (s) showStation(s, true);
+          if (s) { setSheet("collapse"); showStation(s, true); }
         } }, "Show gauge on map")) : null,
       t.key === "hazard" && t.hazardLayerLoaded ? h("div", { class: "track-sub" },
         h("button", { type: "button", class: "wave-btn", "data-fk": "track-hazard", "aria-pressed": S.layers.hazard ? "true" : "false", onclick: () => {
-          S.layers.hazard = !S.layers.hazard; updateMapVisibility(); renderLegend(); renderTracking();
+          S.layers.hazard = !S.layers.hazard; updateMapVisibility(); renderLegend(); renderSheet();
         } }, S.layers.hazard ? "Hide hazard zones on map" : "Show hazard zones on map")) : null);
   }
 
-  function renderTracking() {
-    keepFocus(elTrackContent, () => {
+  // Nothing selected: one line on how to pick a place. A place selected: its
+  // name, arrival time with range and countdown, official level, model band
+  // with its range and the unofficial label, and the hazard-zone note. "More"
+  // adds everything the old tracking panel had.
+  function renderSheet() {
+    elSheet.setAttribute("data-mode", S.sheet);
+    keepFocus(elSheet, () => {
       const site = S.selectedId ? S.viewById.get(S.selectedId) : null;
-      const t = trackingView(site || null, {
-        state: S.data.state || null, stations: S.stations, hazard: S.data.hazard_zones || null, nowMs: S.clock.now()
-      });
-      elTrackName.textContent = t.locationName;
-      trackCard.footer.hidden = false;
-      setKids(trackCard.footer,
-        h("span", null, "Sources: official status from the bulletin; arrival time and wave height from this module's model; gauges from NOAA CO-OPS and NDBC."),
-        h("span", null, "Data as of " + fmtUtc(S.data.state ? S.data.state.data_as_of : null)));
-      if (!t.selected) {
-        setKids(elTrackContent, h("p", { class: "track-note" }, t.prompt));
+      if (!site) {
+        setKids(elSheetBody,
+          h("p", { class: "tsu-sheet-hint" }, S.views.length
+            ? "Touch a dot on the map to see when the wave could arrive there."
+            : (S.loading ? "Loading Tribal locations..." : "No Tribal locations received.")),
+          S.views.length ? h("button", {
+            type: "button", class: "wave-btn tsu-sheet-listbtn", "data-fk": "sheet-list",
+            onclick: () => { elSide.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" }); elSideHead.focus({ preventScroll: true }); }
+          }, "List by arrival time") : null);
+        measure();
         return;
       }
-      setKids(elTrackContent,
-        t.inconsistency ? h("p", { class: "tsu-row-warn" }, t.inconsistency) : null,
-        h("div", { class: "track-grid" },
-          trackItem(t.official),
-          t.modelBeside ? trackItem(t.modelBeside) : null,
-          t.tiles.map(trackItem)),
-        h("p", { class: "track-note" }, h("strong", null, "If an alert is issued for your area: "), t.whatToDo),
-        link(t.link.url, t.link.label, "forecast-link-btn btn-yellow"));
+      const hazard = S.data.hazard_zones;
+      const hazardCount = hazard && Array.isArray(hazard.features) ? hazard.features.length : 0;
+      const p = placeView(site, { nowMs: S.clock.now(), hazardCount });
+      const full = S.sheet === "full";
+      const moreId = elSheet.id || (elSheet.id = uid("sheet"));
+      const head = h("div", { class: "tsu-sheet-head" },
+        h("div", null,
+          h("h2", { class: "tsu-sheet-title" }, p.title),
+          p.where ? h("p", { class: "tsu-sheet-where" }, p.where) : null),
+        h("div", { class: "tsu-sheet-actions" },
+          h("button", {
+            type: "button", class: "wave-btn tsu-sheet-more", "aria-expanded": full ? "true" : "false", "aria-controls": moreId,
+            "data-fk": "sheet-more", onclick: () => setSheet("toggle")
+          }, full ? "Less" : "More"),
+          h("button", {
+            type: "button", class: "tsu-panel-close", "aria-label": "Close " + p.title, "data-fk": "sheet-close",
+            onclick: () => { selectSite(null, "sheet"); }
+          }, svgIcon(ICON.close))));
+      const eta = p.eta.has
+        ? h("div", { class: "tsu-sheet-eta" },
+          h("p", { class: "tsu-sheet-when" },
+            h("span", { class: "tsu-k" }, "Earliest arrival "),
+            h("span", { class: "tsu-sheet-local" }, p.eta.local),
+            h("span", { class: "tsu-sheet-cd tsu-cd-" + p.eta.countdown.state }, p.eta.countdown.text)),
+          h("p", { class: "tsu-sheet-utc" }, p.eta.utc + " (" + p.eta.window + ")"),
+          h("p", { class: "tsu-sheet-method" }, p.eta.method + ". ", h("span", { class: "tsu-unofficial" }, p.eta.label)))
+        : h("div", { class: "tsu-sheet-eta" }, h("p", { class: "tsu-sheet-utc" }, p.eta.text));
+      const official = h("p", { class: "tsu-sheet-row tsu-sheet-official" },
+        h("span", { class: "tsu-k" }, "Official "), badge(p.official.key, p.official.short), h("span", { class: "tsu-sheet-long" }, p.official.long));
+      const model = p.model
+        ? h("p", { class: "tsu-sheet-row tsu-sheet-model" + (p.model.higher ? " tsu-sheet-model-higher" : "") },
+          h("span", { class: "tsu-k" }, "Model "),
+          badge(p.model.key, p.model.short, "tsu-badge-model"),
+          h("span", { class: "tsu-sheet-range" }, p.model.range + "."),
+          p.model.note ? h("span", { class: "tsu-sheet-note" }, p.model.note) : null,
+          h("span", { class: "tsu-unofficial" }, p.model.label))
+        : h("p", { class: "tsu-sheet-row tsu-sheet-model" }, p.modelMissing);
+      let more = null;
+      if (full) {
+        const t = trackingView(site, { state: S.data.state || null, stations: S.stations, hazard: S.data.hazard_zones || null, nowMs: S.clock.now() });
+        more = h("div", { class: "tsu-sheet-more-body" },
+          h("div", { class: "track-grid" }, trackItem(t.official), t.modelBeside ? trackItem(t.modelBeside) : null, t.tiles.map(trackItem)),
+          siteDetails(site),
+          h("p", { class: "track-note" }, h("strong", null, "If an alert is issued for your area: "), t.whatToDo),
+          link(t.link.url, t.link.label, "forecast-link-btn btn-yellow"));
+      }
+      setKids(elSheetBody, head,
+        p.inconsistency ? h("p", { class: "tsu-row-warn" }, p.inconsistency) : null,
+        eta, official, model,
+        h("p", { class: "tsu-sheet-hazard" }, p.hazard),
+        more);
     });
+    measure();
   }
 
   // ---- render: Quick Resources and Emergency Contacts ----------------------------
@@ -1588,6 +1813,9 @@ export function mount(element, options) {
       item("tsu-sw-line tsu-sw-now", "Wavefront now"),
       item("tsu-sw-line tsu-sw-iso", "Every 15 min")
     ] : [item("tsu-sw-source", "Epicentre")];
+    keyBtn.setAttribute("aria-expanded", S.legendOpen ? "true" : "false");
+    keyBtn.classList.toggle("active", S.legendOpen);
+    elLegend.hidden = !S.legendOpen;
     setKids(elLegendItems, wave, levels,
       item("tsu-sw-gauge", "Gauge or buoy"),
       item("tsu-sw-area", "Tribal lands"),
@@ -1602,11 +1830,15 @@ export function mount(element, options) {
         const id = uid("layer");
         const box = h("input", { type: "checkbox", id, "data-fk": "layer-" + key, disabled: disabled ? true : null });
         box.checked = !!S.layers[key];
-        box.addEventListener("change", () => { S.layers[key] = box.checked; updateMapVisibility(); renderLegend(); renderTracking(); });
+        box.addEventListener("change", () => {
+          if (key === "wavefront") { setWaveLines(box.checked); return; }
+          S.layers[key] = box.checked; updateMapVisibility(); renderLegend(); renderSheet();
+        });
         return h("div", { class: "tsu-toggle" }, box, h("label", { for: id }, text));
       };
       setKids(elLayers,
         h("span", { class: "tsu-kicker" }, "Layers"),
+        toggle("wavefront", "Wave lines and timeline (modelled)"),
         toggle("areas", "Tribal lands"),
         toggle("gauges", "Gauges and buoys"),
         toggle("hazard", "Official hazard zones (" + HAZARD_ZONE_CAVEAT + ")" + (hazardCount === 0 ? " - not loaded" : ""), hazardCount === 0));
@@ -1614,8 +1846,11 @@ export function mount(element, options) {
     renderMapCaption();
   }
 
+  // The scenario label of the hazard zones stays on the map while they are
+  // shown, whether or not the key is open.
   function renderMapCaption() {
-    const parts = [h("span", null, "Wavefront, arrival times, model bands: ", unofficial())];
+    setKids(elMapCaption, h("span", null, "Wavefront, arrival times, model bands: ", unofficial()));
+    const parts = [];
     if (S.layers.hazard) {
       const hazard = S.data.hazard_zones;
       const seen = new Set();
@@ -1627,10 +1862,11 @@ export function mount(element, options) {
           ", publisher " + fmtText(p.publisher, "not reported");
         if (!seen.has(text)) { seen.add(text); names.push(text); }
       }
-      parts.push(h("span", { class: "tsu-hazard-cap" },
-        "Official hazard zones shown (" + names.slice(0, 4).join("; ") + (names.length > 4 ? "; and more" : "") + "): " + HAZARD_ZONE_CAVEAT + "."));
+      parts.push("Official hazard zones shown (" + names.slice(0, 4).join("; ") + (names.length > 4 ? "; and more" : "") + "): " + HAZARD_ZONE_CAVEAT + ".");
     }
-    setKids(elMapCaption, parts);
+    elHazardNote.hidden = parts.length === 0;
+    setKids(elHazardNote, parts);
+    measure();
   }
 
   // ---- map -------------------------------------------------------------------
@@ -1678,21 +1914,21 @@ export function mount(element, options) {
         fadeDuration: 0,
         // The page scrolls, so a plain wheel or one-finger drag must not be
         // swallowed by the map: zoom is ctrl + wheel, the + and - buttons,
-        // double click or the keyboard; touch pan is two fingers.
+        // double click or the keyboard; touch pan is two fingers. A tap
+        // still selects a place.
         cooperativeGestures: true
       });
     } catch (err) {
-      mapMessage("The map could not start in this browser (WebGL is needed). The alert banner, the list and the panels still work.");
+      mapMessage("The map could not start in this browser (WebGL is needed). The status, the list and the panels still work.");
       return;
     }
     S.map = map;
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
-    map.addControl(new lib.NavigationControl({ showCompass: false }), "top-right");
-    map.addControl(new lib.ScaleControl({ maxWidth: 110, unit: "metric" }), "top-right");
+    map.addControl(new lib.ScaleControl({ maxWidth: 100, unit: "metric" }), "bottom-right");
     const canvas = map.getCanvas();
     canvas.setAttribute("aria-label", "Map of the North Pacific: epicentre, modelled wavefront, Tribal locations and gauges. " +
-      "Arrow keys pan, plus and minus zoom. The same locations are in the list beside the map.");
+      "Arrow keys pan, plus and minus zoom. Touch or click a location to see its arrival time. The same locations are in the list.");
     // A missing optional layer must not stop the page, but it is logged.
     map.on("error", (e) => { win.console.warn("tsunami map:", e && e.error ? e.error.message : e); });
     map.on("load", () => {
@@ -1890,26 +2126,53 @@ export function mount(element, options) {
     }
   }
 
-  function updateMapSelection(fly) {
+  // `how`: "fly" moves the map to the site (search, list); "reveal" pans only
+  // when the site is hidden under the header, the controls or the sheet (a
+  // touch on the map); null leaves the view alone.
+  function updateMapSelection(how) {
     if (!S.mapReady) return;
     const map = S.map;
     map.setFilter("site-selected", ["==", ["get", "site_id"], S.selectedId || ""]);
     const v = S.selectedId ? S.viewById.get(S.selectedId) : null;
-    if (!v || v.lon === null) {
-      if (S.popup && S.popupKind === "site") closePopup();
-      return;
-    }
-    // When the map is about to move to the site, the site lands low in the
-    // view and the popup opens above it, where there is room.
-    openPopup([v.lon, v.lat], sitePopup(v), "site", fly ? "bottom" : null);
-    if (fly) moveTo([v.lon, v.lat], Math.max(map.getZoom(), 6.5));
+    if (!v || v.lon === null) return;
+    if (how === "fly") moveTo([v.lon, v.lat], Math.max(map.getZoom(), 6.5));
+    else if (how === "reveal") reveal([v.lon, v.lat]);
+  }
+
+  function isNarrow() {
+    return root.clientWidth < 768;
+  }
+
+  // The part of the map not covered by the floating header, the control
+  // column and the bottom stack (time bar and sheet).
+  function clearArea() {
+    const mapH = elMap.clientHeight;
+    const narrow = isNarrow();
+    const top = narrow ? elHeader.offsetHeight + 8 : 8;
+    const bottom = Math.min(elMapFoot.offsetHeight + 12, Math.round(mapH * (narrow ? 0.6 : 0.45)));
+    return { top, bottom, left: narrow ? 8 : 16, right: elCtl.offsetWidth + 16 };
   }
 
   function moveTo(center, zoom) {
     const map = S.map;
-    const offset = [0, Math.round(elMap.clientHeight * 0.3)];
+    const a = clearArea();
+    const offset = [Math.round((a.left - a.right) / 2), Math.round((a.top - a.bottom) / 2)];
     if (reducedMotion) map.easeTo({ center, zoom, offset, duration: 0 });
     else map.flyTo({ center, zoom, offset, duration: 900, essential: false });
+  }
+
+  function reveal(lngLat) {
+    const map = S.map;
+    const a = clearArea();
+    const w = elMap.clientWidth;
+    const hgt = elMap.clientHeight;
+    const p = map.project(lngLat);
+    const margin = 24;
+    const inside = p.x >= a.left + margin && p.x <= w - a.right - margin && p.y >= a.top + margin && p.y <= hgt - a.bottom - margin;
+    if (inside) return;
+    const cx = a.left + (w - a.left - a.right) / 2;
+    const cy = a.top + (hgt - a.top - a.bottom) / 2;
+    map.panBy([p.x - cx, p.y - cy], { duration: reducedMotion ? 0 : 400 });
   }
 
   function regionBox() {
@@ -1924,17 +2187,10 @@ export function mount(element, options) {
     return padBounds(bounds360(pts));
   }
 
-  // Room for the overlays that sit on the map: time panel (top), legend
-  // (bottom, wide layout only), view buttons (right).
+  // Room for the overlays that sit on the map.
   function fitPadding() {
-    const mapH = elMap.clientHeight;
-    const overlay = elLegend.offsetParent === elMapContainer ? elLegend.offsetHeight + 16 : 16;
-    return {
-      top: Math.min(96, Math.round(mapH * 0.2)),
-      bottom: Math.min(overlay + 12, Math.round(mapH * 0.3)),
-      left: 28,
-      right: 72
-    };
+    const a = clearArea();
+    return { top: a.top + 8, bottom: a.bottom + 4, left: a.left + 12, right: a.right };
   }
 
   function fitRegion(animate) {
@@ -1951,13 +2207,25 @@ export function mount(element, options) {
   function hitTest(point) {
     if (!S.mapReady) return null;
     const map = S.map;
-    const pad = 6;
+    // A finger is wider than a pointer.
+    const pad = isNarrow() ? 14 : 6;
     const box = [[point.x - pad, point.y - pad], [point.x + pad, point.y + pad]];
     const order = ["sites", "gauges", "epi-dot", "epi-ring", "rupture-fill", "hazard-fill"];
     const layers = order.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
     if (!layers.length) return null;
     const feats = map.queryRenderedFeatures(box, { layers });
     if (!feats.length) return null;
+    if (feats.some((x) => x.layer.id === "sites")) {
+      // Of several dots under the finger, the one nearest its centre.
+      let best = null;
+      for (const f of feats) {
+        if (f.layer.id !== "sites" || !f.geometry || !Array.isArray(f.geometry.coordinates)) continue;
+        const q = map.project(f.geometry.coordinates);
+        const d = (q.x - point.x) * (q.x - point.x) + (q.y - point.y) * (q.y - point.y);
+        if (!best || d < best.d) best = { f, d };
+      }
+      if (best) return best.f;
+    }
     for (const id of order) {
       const f = feats.find((x) => x.layer.id === id);
       if (f) return f;
@@ -1967,7 +2235,22 @@ export function mount(element, options) {
 
   function onMapClick(e) {
     const f = hitTest(e.point);
-    if (!f) return;
+    if (!f || f.layer.id === "rupture-fill" || f.layer.id === "hazard-fill") {
+      // Not on a dot: the nearest Tribal location within a finger's reach,
+      // with the distance said in the sheet.
+      const pick = tapPick(filterSites(S.views, { region: S.region, text: "", area: S.area }),
+        e.lngLat.lat, e.lngLat.lng, tapRadiusKm(e.lngLat.lat, S.map.getZoom()));
+      if (pick.site) {
+        closePopup();
+        S.tapText = tapText(pick);
+        selectSite(pick.site.id, "tap");
+        return;
+      }
+      if (!f) {
+        if (!S.selectedId) { S.tapText = tapText(pick); renderFindMsg(); }
+        return;
+      }
+    }
     const id = f.layer.id;
     if (id === "sites") {
       selectSite(f.properties.site_id, "map");
@@ -2006,25 +2289,6 @@ export function mount(element, options) {
     S.popup = popup;
     S.popupKind = kind;
     popup.on("close", () => { if (S.popup === popup) S.popup = null; });
-  }
-
-  function sitePopup(v) {
-    const nowMs = S.clock.now();
-    const cd = siteCountdown(v, nowMs);
-    return h("div", { class: "tsu-pop" },
-      h("p", { class: "tsu-pop-title" }, v.nameFull + (v.state ? " (" + v.state + ")" : "")),
-      h("p", null, h("span", { class: "tsu-k" }, "Official "), badge(v.officialKey, v.officialShort, "tsu-badge-small")),
-      v.showBoth || v.displayIsModel ? h("p", { class: "tsu-pop-model" },
-        h("span", { class: "tsu-k" }, "Model "), badge(v.modelKey, "MODEL: " + v.modelBandText.toUpperCase(), "tsu-badge-small tsu-badge-model"),
-        h("br"), unofficial()) : null,
-      v.inconsistency ? h("p", { class: "tsu-row-warn" }, v.inconsistency) : null,
-      h("dl", { class: "tsu-pop-facts" },
-        fact("Modelled arrival", v.etaText),
-        fact("Local time", v.etaLocalText),
-        fact("Countdown", cd.text),
-        fact("Model band", v.modelBand === null ? "not estimated" : v.modelBandText + (v.modelLower ? " (lower than official: the official level stands)" : "")),
-        fact("Model amplitude", v.hasAmplitude ? v.amplitudeText : "not estimated")),
-      h("p", { class: "tsu-pop-label" }, "Arrival time and amplitude: ", unofficial(), " More in Local Tsunami Hazard Tracking below."));
   }
 
   function stationPopup(s) {
@@ -2080,7 +2344,8 @@ export function mount(element, options) {
 
   // ---- start and stop ----------------------------------------------------------
 
-  setView("wave");
+  setWaveLines(true);
+  setLegendOpen(S.legendOpen);
   renderAll();
 
   const stylesReady = ensureStyles(doc);
@@ -2092,7 +2357,11 @@ export function mount(element, options) {
     S.loading = false;
     renderAll();
   });
-  stylesReady.then(() => { if (!S.destroyed) return startMap(); });
+  stylesReady.then(() => {
+    if (S.destroyed) return;
+    measure();
+    return startMap();
+  });
   loadResources();
 
   S.timers.push(win.setInterval(tick, 5000));
@@ -2104,6 +2373,7 @@ export function mount(element, options) {
     if (S.destroyed) return;
     S.destroyed = true;
     abort.abort();
+    if (resizeObserver) resizeObserver.disconnect();
     for (const t of S.timers) win.clearInterval(t);
     if (S.playTimer) win.clearInterval(S.playTimer);
     closePopup();
