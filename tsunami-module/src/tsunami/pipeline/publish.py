@@ -1,6 +1,7 @@
 """Build the public static site for the tsunami map in one pass.
 
     python -m tsunami.pipeline.publish --out _site [--event-id ID] [--project-page index.html]
+                                       [--previous-data https://.../tsunami/data/]
 
 What it does: polls every live source once (official bulletin, NWS and
 Environment Canada alerts, the earthquake record, gauges), runs the model for
@@ -22,6 +23,13 @@ the state says why (model_status "out_of_domain" or "failed"); such a copy publi
 official status, coastal alerts and gauges and must carry no model value of any kind
 (no arrival time, wave line, source patch, band or amplitude). This module only writes files. Publishing them is
 the caller's step (a workflow run by the repository owner's automation).
+
+Official ledger (S1): the build starts with an empty cache, so --previous-data names the folder
+of the copy now published; its ledger.json (or, when that cannot be read, its state.json) is the
+message history this build continues. The new ledger is written as data/ledger.json. Missing or
+unreadable history never stops a build: the copy publishes with its history state said. A level
+check that fails (a site, region or legacy level lower than the ledger's) is a defect in
+computing levels and stops the build.
 """
 from __future__ import annotations
 
@@ -34,12 +42,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import paths
-from ..api import precedence
+from ..api import precedence, series
 
 SKIP_DIRS = {"fixtures", "tools", "node_modules", "data"}
 SKIP_FILES = {"package.json", "package-lock.json", ".gitignore"}
+LEDGER = "ledger"
+# ledger.json is required whenever the state carries official_ledger (every copy built since S1).
 PAYLOADS = ("state", "sites", "isochrones", "source", "observations", "site_areas", "land",
-            "hazard_zones", "basemap", "coastal_zones")
+            "hazard_zones", "basemap", "coastal_zones", LEDGER)
 PROJECT_NOTE = ("This public copy is rebuilt about every %d minutes from official sources; "
                 "the page shows its own data-as-of time.")
 _OLD_NOTE = re.compile(r"This public copy (?:does not update by itself: data as of [^.<]*\.|"
@@ -189,9 +199,9 @@ def check_inputs() -> None:
         raise PublishError("model inputs missing: " + "; ".join(missing))
 
 
-def load_hub(event_id: str | None, log=print):
+def load_hub(event_id: str | None, log=print, previous_data_url: str | None = None):
     from ..api import server
-    hub = server.Hub(mode="live", event_id=event_id or None, log=log)
+    hub = server.Hub(mode="live", event_id=event_id or None, log=log, previous_data_url=previous_data_url)
     hub._seed_official_history()
     hub.poll_official()          # official status first, with the coastal alerts
     hub._load_site_zones()
@@ -218,10 +228,97 @@ def copy_web(dest: Path, web: Path | None = None) -> int:
     return copied
 
 
+def _level(reading) -> str | None:
+    return reading.get("level") if isinstance(reading, dict) else None
+
+
+def check_ledger(data_dir: Path, state: dict, sites: dict) -> dict:
+    """The official ledger checks (S1). Returns the ledger.
+
+    Shape: every stored series is keyed by a CAP incidents id (a series under any other key is a
+    guessed identity and is refused), and every message and every cached NWS product carries its
+    source_url and retrieved_at. Levels are recomputed here from ledger.json alone: the ledger's
+    own levels are at least what its series, this build's list readings and the zone alerts give
+    (series.region_levels); state.official_ledger, state.official (max_level and region_levels)
+    and every site's official_level are at least the ledger's. A failure is a defect in building
+    the ledger. The history state is never checked: a failed source, missing history or a
+    carried level publishes, with the state saying so.
+    """
+    path = data_dir / f"{LEDGER}.json"
+    if not path.exists():
+        raise PublishError(f"payload missing: {LEDGER}.json")
+    try:
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise PublishError(f"{LEDGER}.json is not JSON: {exc}") from None
+    if not isinstance(ledger, dict) or ledger.get("schema") != series.SCHEMA:
+        raise PublishError(f"{LEDGER}.json is not an official ledger (schema {series.SCHEMA})")
+    if ledger.get("tier") != "T0":
+        raise PublishError(f"{LEDGER}.json is not stamped T0")
+    held, levels, zones = ledger.get("series"), ledger.get("levels"), ledger.get("zones")
+    lists, products = ledger.get("list_readings"), ledger.get("products")
+    if not isinstance(held, dict) or not isinstance(levels, dict) or not isinstance(zones, dict) \
+            or not isinstance(lists, list) or not isinstance(products, dict):
+        raise PublishError(f"{LEDGER}.json is incomplete (series / list_readings / levels / zones / products)")
+    for key in held:
+        if not series.is_id_key(key):
+            raise PublishError(f"series {key} in {LEDGER}.json is not keyed by a CAP incidents id")
+    for name, s in list(held.items()) + [("a list reading", r) for r in lists]:
+        messages = s.get("messages") if isinstance(s, dict) else None
+        for m in messages.values() if isinstance(messages, dict) else ():
+            if not isinstance(m, dict) or "source_url" not in m or "retrieved_at" not in m:
+                raise PublishError(f"a message of {name} in {LEDGER}.json carries no source_url / retrieved_at")
+    for pid, row in products.items():
+        if not isinstance(row, dict) or not row.get("source_url") or not row.get("retrieved_at"):
+            raise PublishError(f"cached product {pid} in {LEDGER}.json carries no source_url / retrieved_at")
+
+    def lower(a, b) -> bool:
+        return series.order(a) < series.order(b)
+
+    computed = series.region_levels(held, zones.get("levels") if zones.get("read") is True else None, lists)
+    floor = {}
+    for r in series.REGIONS:
+        own = _level(levels.get(r))
+        if lower(own, _level(computed[r])):
+            raise PublishError(f"ledger level for {r} ({own}) is lower than its series give "
+                               f"({_level(computed[r])}): a defect in computing levels")
+        floor[r] = own if own in series.ORDER else "not_reported"
+    summary = state.get("official_ledger")
+    shown = summary.get("region_levels") if isinstance(summary, dict) else None
+    if not isinstance(shown, dict):
+        raise PublishError("state.official_ledger carries no region_levels")
+    official = state.get("official")
+    for r in series.REGIONS:
+        if lower(_level(shown.get(r)), floor[r]):
+            raise PublishError(f"state.official_ledger level for {r} ({_level(shown.get(r))}) is lower than "
+                               f"the ledger's ({floor[r]}): a defect in computing levels")
+        if official is None:
+            if floor[r] in series.GUARDED:
+                raise PublishError(f"state.official is empty while the ledger holds {floor[r]} for {r}")
+        elif lower((official.get("region_levels") or {}).get(r), floor[r]):
+            raise PublishError(f"state.official level for {r} ({(official.get('region_levels') or {}).get(r)}) "
+                               f"is lower than the ledger's ({floor[r]}): a defect in computing levels")
+    top = series.highest(floor.values())
+    if official is not None and lower(official.get("max_level"), top):
+        raise PublishError(f"state.official max_level ({official.get('max_level')}) is lower than the "
+                           f"ledger's ({top}): a defect in computing levels")
+    for f in sites.get("features") or []:
+        p = f.get("properties") or {}
+        r = p.get("state")
+        if r in floor and lower(p.get("official_level"), floor[r]):
+            raise PublishError(f"site {p.get('site_id')} official level ({p.get('official_level')}) is lower "
+                               f"than its region's ledger level ({floor[r]}): a defect in computing levels")
+    return ledger
+
+
 def check_payloads(data_dir: Path) -> dict:
-    """The rules a published copy may not break. Returns the state payload."""
+    """The rules a published copy may not break. Returns the state payload.
+
+    ledger.json is required, and checked, when the state carries official_ledger. A copy
+    built before the ledger existed carries neither and is checked as before.
+    """
     for name in PAYLOADS:
-        if not (data_dir / f"{name}.json").exists():
+        if name != LEDGER and not (data_dir / f"{name}.json").exists():
             raise PublishError(f"payload missing: {name}.json")
     state = json.loads((data_dir / "state.json").read_text(encoding="utf-8"))
     sites = json.loads((data_dir / "sites.json").read_text(encoding="utf-8"))
@@ -242,6 +339,8 @@ def check_payloads(data_dir: Path) -> dict:
         raise PublishError(f"unknown model status: {status!r}")
     if status in NO_MODEL:
         check_no_model_payloads(data_dir, state, sites)
+    if "official_ledger" in state:
+        check_ledger(data_dir, state, sites)
     return state
 
 
@@ -253,8 +352,20 @@ def write_project_page(src: Path, dest: Path, cadence_minutes: int) -> bool:
     return n == 1
 
 
+def ledger_summary(state: dict) -> dict:
+    """Build-summary lines from state.official_ledger (all None or empty for an older copy)."""
+    led = state.get("official_ledger") if isinstance(state.get("official_ledger"), dict) else {}
+    regions = led.get("region_levels") if isinstance(led.get("region_levels"), dict) else {}
+    return {
+        "history_state": (led.get("history") or {}).get("state") if led else None,
+        "carried_regions": sorted(r for r, x in regions.items() if isinstance(x, dict) and x.get("carried") is True),
+        "series_in_force": [s.get("key") for s in led.get("series") or []
+                            if isinstance(s, dict) and s.get("state") == "in_force" and s.get("key")],
+    }
+
+
 def build_site(out: Path, *, event_id: str | None = None, project_page: Path | None = None,
-               cadence_minutes: int = 10, log=print) -> dict:
+               cadence_minutes: int = 10, previous_data: str | None = None, log=print) -> dict:
     from ..api import server
     from . import snapshot
 
@@ -267,11 +378,14 @@ def build_site(out: Path, *, event_id: str | None = None, project_page: Path | N
     data.mkdir(parents=True, exist_ok=True)
     paths.ensure_dirs()
 
-    hub = load_hub(event_id, log=log)
+    # The previous public copy is where the message history continues from (empty cache here).
+    hub = load_hub(event_id, log=log, **({"previous_data_url": previous_data} if previous_data else {}))
     status = check_model_gate(hub)
     server.export_static(hub, data)
 
     state = check_payloads(data)
+    if getattr(hub, "ledger", None) is not None and "official_ledger" not in state:
+        raise PublishError("the hub holds an official ledger but the state carries none")
     if model_status_of(state) != status:
         raise PublishError("the state's model status (%s) differs from the hub's (%s)"
                            % (model_status_of(state), status))
@@ -305,6 +419,7 @@ def build_site(out: Path, *, event_id: str | None = None, project_page: Path | N
         "coastal_alerts": len(coastal.get("alerts") or []),
         "coastal_sources": {s.get("id"): s.get("status") for s in coastal.get("sources") or []},
         "sources": {s.get("id"): s.get("status") for s in state.get("sources") or []},
+        **ledger_summary(state),
         "model_status": model_status_of(state),
         "model_error": state.get("model_error"),
         # A failed run's full message, for the build log only; never written into the site.
@@ -320,11 +435,15 @@ def main(argv=None) -> int:
     p.add_argument("--event-id", default=None, help="USGS event id to model; empty means detect the newest open event")
     p.add_argument("--project-page", default=None, help="the project page (index.html) to place at the site root")
     p.add_argument("--cadence-minutes", type=int, default=10, help="how often the caller rebuilds, said on the page")
+    p.add_argument("--previous-data", default=None,
+                   help="URL of the published copy's data folder; its ledger.json carries the message history. "
+                        "Empty: no previous copy is read")
     args = p.parse_args(argv)
     try:
         summary = build_site(Path(args.out), event_id=(args.event_id or "").strip() or None,
                              project_page=Path(args.project_page) if args.project_page else None,
-                             cadence_minutes=args.cadence_minutes)
+                             cadence_minutes=args.cadence_minutes,
+                             previous_data=(args.previous_data or "").strip() or None)
     except PublishError as exc:
         print(f"PUBLISH CHECK FAILED: {exc}", file=sys.stderr)
         return 2

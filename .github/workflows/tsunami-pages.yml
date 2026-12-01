@@ -51,6 +51,10 @@ env:
   INPUTS_URL: https://atni-shield-tsunami-watch.atniclimate.workers.dev/inputs
   INPUTS_AUDIENCE: atni-shield-tsunami-inputs
   PUBLISHED_STATE: https://atniclimate.github.io/atni-shield/tsunami/data/state.json
+  # The published copy's data folder. Each build reads its ledger.json, the NTWC message
+  # history, so a warning still in force is not lost between builds. Unreadable history
+  # never stops a build; the page then says its history is incomplete.
+  PUBLISHED_DATA: https://atniclimate.github.io/atni-shield/tsunami/data/
 
 jobs:
   # The backup clock steps aside when the watcher (or a push) built recently.
@@ -141,7 +145,7 @@ jobs:
           MPLBACKEND: Agg
         run: |
           python -m tsunami.pipeline.publish --out _site --project-page _ghp/index.html \
-            --event-id "$TSUNAMI_EVENT_ID" --cadence-minutes 10
+            --event-id "$TSUNAMI_EVENT_ID" --cadence-minutes 10 --previous-data "$PUBLISHED_DATA"
 
       - name: Pages
         uses: actions/configure-pages@v5

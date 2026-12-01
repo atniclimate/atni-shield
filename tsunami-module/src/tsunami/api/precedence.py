@@ -93,11 +93,52 @@ def display_level(official_level: str | None, model_band: str | None) -> str:
     return official_level or "not_reported"
 
 
-def apply(site: dict, official: dict | None, impact_site: dict | None, zone: str | None = None) -> dict:
-    """Fields added to a site view by the precedence rule."""
-    level, basis = official_level_for_site(site.get("state"), official, zone)
+def ledger_floor(level: str, basis: str, reading) -> tuple:
+    """(level, basis, series keys, carried): a site's official level raised to its region's ledger reading.
+
+    `reading` is the official ledger's READING for the site's region (api/series.py), or None.
+    The ledger keeps every NTWC message series still in force, so an older warning is not
+    lowered by a newer message about another earthquake. The higher of the two by the
+    ledger's order wins; the ledger never lowers a level. When the ledger raised it, the basis
+    reads "carried" for a carried reading and "state_text" otherwise. The series keys are the
+    sources of the reading when the ledger gives the level shown.
+    """
+    from . import series
+    if not isinstance(reading, dict) or not isinstance(reading.get("level"), str):
+        return level, basis, [], False
+    held = reading["level"]
+    carried = False
+    if series.order(held) > series.order(level):
+        carried = reading.get("carried") is True
+        level, basis = held, ("carried" if carried else "state_text")
+    keys = []
+    if held == level and series.order(held) > 0:
+        keys = [s["series"] for s in reading.get("sources") or []
+                if isinstance(s, dict) and isinstance(s.get("series"), str)]
+    return level, basis, keys, carried
+
+
+def apply(site: dict, official: dict | None, impact_site: dict | None, zone: str | None = None,
+          ledger_levels: dict | None = None) -> dict:
+    """Fields added to a site view by the precedence rule.
+
+    ledger_levels: the official ledger's READING per region, or None (no ledger: the fields
+    are exactly as before the ledger existed). With a ledger, official_level is the higher of
+    today's result and the region's ledger reading, also when `official` is unavailable, and
+    the site gains official_series and official_carried.
+    """
+    issued = official
+    if ledger_levels is not None and isinstance(official, dict) and isinstance(official.get("as_issued"), dict):
+        # The message's own region levels: the ledger's raise is applied below, with its own basis.
+        issued = {**official, "region_levels": official["as_issued"].get("region_levels") or {}}
+    level, basis = official_level_for_site(site.get("state"), issued, zone)
+    extra = {}
+    if ledger_levels is not None:
+        reading = ledger_levels.get(site.get("state") or "") if isinstance(ledger_levels, dict) else None
+        level, basis, keys, carried = ledger_floor(level, basis, reading)
+        extra = {"official_series": keys, "official_carried": carried}
     band = (impact_site or {}).get("band")
     if band not in MODEL_BANDS:
         band = None
     return {"official_level": level, "official_basis": basis, "model_band": band,
-            "relation": relation(level, band), "display_level": display_level(level, band)}
+            "relation": relation(level, band), "display_level": display_level(level, band), **extra}

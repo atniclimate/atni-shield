@@ -11,10 +11,11 @@
 // used only to tell how old the copy is (liveChipView), never as a record time.
 
 import { UNOFFICIAL_LABEL, compareLevels, levelRank, levelShort } from "./levels.js";
-import { VERIFY_TEXT, contextChipView, coastalView, liveChipView, modelChipView, pillView, statusPanelView, tsunamiNamedView } from "./ui.js";
+import { VERIFY_TEXT, contextChipView, coastalView, liveChipView, modelChipView, pillView, statusPanelView, tidyHeadline, tsunamiNamedView } from "./ui.js";
 import { COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalStatusRows, coastalStripView } from "./coastal.js";
 import {
-  comparisonView, eventView, layerWord, missingLayersText, modelErrorText, noModelView, officialContextView, officialTopLevel, statusBarView, statusKey
+  LEDGER_REGIONS, LEDGER_TEXT, carriedSentence, comparisonView, eventView, layerWord, ledgerText, ledgerView, missingLayersText,
+  modelErrorText, noModelView, officialContextView, officialTopLevel, regionWords, seriesLines, shownReading, statusBarView, statusKey
 } from "./status.js";
 import { normalizeRegion, regionLabel } from "./sites.js";
 import { fmtUtc, fmtUtcShort, parseTime } from "./time.js";
@@ -87,6 +88,17 @@ export function bandInk(levelKey) {
 // the map), then the chosen region's own level.
 
 export const NOTE_ORDER = ["conn", "partial", "bulletin", "fields", "model_error", "context", "model", "region"];
+
+// The same order with the notes a state that carries the official ledger adds:
+// the history of messages and the levels kept from the previous copy come
+// right after the trust notes (they decide whether the level can be trusted),
+// and another series in force comes before the fact that the newest message is
+// about another earthquake. NOTE_ORDER keeps its older members and order, so a
+// state without a ledger sorts as before.
+export const NOTE_ORDER_LEDGER = ["conn", "partial", "bulletin", "history", "carried", "fields", "model_error", "series", "context", "model", "region"];
+
+// The words of the ledger views (the table of the S1 contract, section 5).
+export { LEDGER_TEXT };
 
 // How many notes the stack shows before "+n more" (the rest are in Details,
 // and "+n more" is a 44 px control that opens Details at the notes).
@@ -240,6 +252,41 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
     });
   }
 
+  // The official ledger: how complete the message history is, the levels kept
+  // from the previous copy, and other series still in force. All of it is
+  // absent from a state without a ledger.
+  const ledger = ledgerView(state);
+  if (ledger) {
+    const hs = ledger.history.state;
+    if (hs === "incomplete" || hs === "rebuilt" || hs === "carried") {
+      const text = LEDGER_TEXT["history." + hs];
+      notes.push({
+        key: "history", tone: hs === "rebuilt" ? "ink" : "amber", glyph: hs === "incomplete" ? "struck" : hs === "carried" ? "half" : "hollow",
+        door: "copy", text, long: ledger.history.reason ? [text, ledger.history.reason] : [text],
+        // Only a history that is incomplete is for the first screen.
+        detailsOnly: hs !== "incomplete"
+      });
+    }
+    for (const code of LEDGER_REGIONS) {
+      const text = carriedSentence(state, code, ledger);
+      if (!text) continue;
+      const v = statusBarView(state, code);
+      // One note per region, each with a key of its own ("carried:AK"): the page keeps one
+      // list item per key. NOTE_ORDER_LEDGER places it by the part before the colon.
+      notes.push({
+        key: "carried:" + code, tone: "amber", glyph: "half", door: "status",
+        text, long: [text, v.levelSource], label: LEDGER_TEXT["carried.label"], region: code, levelKey: v.levelKey, levelShort: v.levelShort
+      });
+    }
+    let unkeyed = 0;
+    for (const s of seriesLines(state)) {
+      if (s.state !== "in_force" || !s.text) continue;
+      // A message read without its series id has no key: number such rows so each keeps its own note.
+      const key = s.key === null ? "list-" + (++unkeyed) : s.key;
+      notes.push({ key: "series:" + key, tone: "ink", glyph: "hollow", door: "notes", text: s.text, long: s.lines.slice(), series: s.key });
+    }
+  }
+
   const merr = modelErrorText(state);
   if (merr) {
     notes.push({
@@ -291,15 +338,19 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
     });
   }
 
-  if (r !== "all" && official) {
+  if (r !== "all" && (official || (ledger && statusBarView(state, r).hasOfficial))) {
     const v = statusBarView(state, r);
     const p = pillView(state, r);
     const long = [];
-    if (p.headline && p.headline !== v.levelLong) long.push(p.headline);
+    // The newest message's own words for the region are only said when the
+    // level shown comes from that message.
+    if (p.headline && p.headline !== v.levelLong && v.levelFromNewest !== false) long.push(p.headline);
     long.push(v.scopeNote);
+    if (v.levelSource) long.push(v.levelSource);
     notes.push({
       key: "region", tone: "ink", glyph: "hollow", door: "status",
-      text: v.regionLabel + ": official level " + v.levelShort + ".",
+      // A region no message gave a level for says so, never "official level NOT REPORTED".
+      text: ledger && v.levelKey === "not_reported" ? v.levelSource : v.regionLabel + ": official level " + v.levelShort + ".",
       long,
       levelKey: v.levelKey,
       levelShort: v.levelShort
@@ -320,7 +371,8 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
     notes.push({ key: "context", tone: "ink", glyph: "hollow", door: "notes", text: ctx.text + mag + ".", long });
   }
 
-  notes.sort((a, b) => NOTE_ORDER.indexOf(a.key) - NOTE_ORDER.indexOf(b.key));
+  const place = (n) => NOTE_ORDER_LEDGER.indexOf(String(n.key).split(":")[0]);
+  notes.sort((a, b) => place(a) - place(b));
   return notes;
 }
 
@@ -443,6 +495,23 @@ export function tsunamiBoxView(state, levelKey, { stale = false, connLost = fals
   else if (!off || off.status !== "ok") reason = "The official feed could not be read at the last update.";
   else if (tsunamiNamedView(state).show || zoneAlert) reason = "Another official source lists a tsunami alert.";
   if (reason) return { show: true, confirmed: false, title: "Tsunami status not confirmed", sub: reason + " Check tsunami.gov." };
+  // With the official ledger the quiet words need one more thing: a level for
+  // every region, none of them under evaluation, a message history that could
+  // be read, and the NWS alert list read. A region with no level is not "clear".
+  const ledger = ledgerView(state);
+  if (ledger) {
+    const readings = LEDGER_REGIONS.map((c) => ({ code: c, level: shownReading(state, c, ledger).level }));
+    const evaluating = readings.filter((x) => x.level === "under_evaluation").map((x) => x.code);
+    const missing = readings.filter((x) => x.level === "not_reported").map((x) => x.code);
+    let why = null;
+    if (evaluating.length) why = ledgerText("box.under_evaluation", { regions: regionWords(evaluating) });
+    else if (missing.length) why = ledgerText("box.region_not_reported", { regions: regionWords(missing) });
+    else if (ledger.history.state === "incomplete") why = LEDGER_TEXT["box.history_incomplete"];
+    // "No other official source lists a tsunami alert" is not known when the
+    // NWS alert list was not read at this build.
+    else if (ledger.zonesRead === false) why = LEDGER_TEXT["box.zones_not_read"];
+    if (why) return { show: true, confirmed: false, title: LEDGER_TEXT["box.title"], sub: why };
+  }
   const center = CENTERS[String(off.center || "").toUpperCase()] || (off.center ? String(off.center) : "the warning center");
   const when = parseTime(off.issued) === null ? "message time not reported" : "message " + fmtUtcShort(off.issued);
   return {
@@ -453,7 +522,35 @@ export function tsunamiBoxView(state, levelKey, { stale = false, connLost = fals
 
 // ---- 5. The stack ---------------------------------------------------------------
 // Everything the stack draws, from the model update() receives.
-export function stackView(m) {
+// The headline under the band when the state carries the official ledger. The
+// newest message's own headline stands when the level shown comes from that
+// message. When it comes from another series, or is kept from the previous
+// copy, the headline is that message's own words (or the level's name when the
+// ledger holds no headline for it) followed by the message it comes from.
+// Null without a ledger: the headline is then the pill's, as before.
+function ledgerHeadline(state, p) {
+  const L = ledgerView(state);
+  if (!L) return null;
+  const v = statusBarView(state, "all");
+  let head = p.text;
+  if (v.levelFromNewest === false || v.carried === true) {
+    const base = v.levelFromNewest === false ? (tidyHeadline(v.levelHeadline) || v.levelLong) : p.text;
+    head = base + (/[.!?]$/.test(base) ? "" : ".") + " " + v.levelSource;
+  }
+  if (p.levelKey === "under_evaluation") {
+    // Said in the present tense only of a region whose evaluation was read at this update. A
+    // level kept from the previous copy has its carried note, which says where it comes from.
+    const where = LEDGER_REGIONS.filter((c) => {
+      const x = shownReading(state, c, L);
+      return x.level === "under_evaluation" && x.carried !== true;
+    });
+    if (where.length) head += (/[.!?]$/.test(head) ? "" : ".") + " " + ledgerText("box.under_evaluation", { regions: regionWords(where) });
+  }
+  return { text: head, source: v.levelSource || null, history: L.history.state };
+}
+
+// The stack and every note, including the notes that are only for Details.
+function buildStack(m) {
   const model = m || {};
   const state = model.state || null;
   const deviceNow = isNumber(model.deviceNowMs) ? model.deviceNowMs : (isNumber(model.nowMs) ? model.nowMs : null);
@@ -461,19 +558,22 @@ export function stackView(m) {
   // band never shows less than the official status.
   const p = pillView(state, "all", { loading: !!model.loading && !state });
   const flags = p.flags.filter((f) => f.key === "flag" || f.key === "unknown").map((f) => f.text);
-  const notes = statusNotes(state, {
+  const allNotes = statusNotes(state, {
     region: model.region, loading: !!model.loading, connLost: !!model.connLost, connError: model.connError || null,
     views: Array.isArray(model.views) ? model.views : null, partialBuild: model.partialBuild || null
   });
+  // A note kept for Details does not take a place on the first screen.
+  const notes = allNotes.some((n) => n.detailsOnly) ? allNotes.filter((n) => !n.detailsOnly) : allNotes;
+  const lh = ledgerHeadline(state, p);
   const ink = bandInk(p.levelKey);
   // No map (the library or the style failed): there is no red line to explain.
   // Outside the modelled area no model ran, so there is no red line either.
   const wave = !model.noMap && !noModelView(state) && typeof model.waveText === "string" && model.waveText.trim() ? model.waveText.trim() : null;
   const fresh = freshLine(state, { isStatic: !!model.isStatic, nowMs: deviceNow, loading: !!model.loading });
   const box = tsunamiBoxView(state, p.levelKey, { stale: !!fresh.stale, connLost: !!model.connLost });
-  return {
+  const view = {
     band: { levelKey: p.levelKey, levelShort: p.levelShort, levelLong: p.levelLong, flags, ink: ink.ink },
-    headline: p.text,
+    headline: lh ? lh.text : p.text,
     notes,
     more: moreLabels(notes),
     moreRow: moreRow(notes),
@@ -488,6 +588,18 @@ export function stackView(m) {
     wave: { show: !!wave, text: wave },
     verify: { text: VERIFY_TEXT, short: "tsunami.gov", href: VERIFY_URL }
   };
+  // With a ledger: the message the level comes from, in words, and how
+  // complete the message history is. A state without a ledger gets neither
+  // key, so its view is exactly as it was.
+  if (lh) {
+    view.source = lh.source;
+    view.history = lh.history;
+  }
+  return { view, allNotes };
+}
+
+export function stackView(m) {
+  return buildStack(m).view;
 }
 
 // ---- 5b. What a screen reader hears ---------------------------------------------
@@ -544,7 +656,8 @@ export const STANDING = "Official status wins. This tool never issues, cancels o
 export function detailsView(m) {
   const model = m || {};
   const state = model.state || null;
-  const stack = stackView(model);
+  const built = buildStack(model);
+  const stack = built.view;
   const deviceNow = isNumber(model.deviceNowMs) ? model.deviceNowMs : (isNumber(model.nowMs) ? model.nowMs : null);
 
   // Official message. The context lines (another earthquake, the modelled
@@ -605,6 +718,12 @@ export function detailsView(m) {
   }
   const missing = model.loading ? null : missingLayersText(model.loadErrors || null);
   if (missing) copyLines.push(missing);
+  // How complete the message history is, when it is not entirely.
+  const ledger = ledgerView(state);
+  if (ledger && ledger.history.state !== "complete") {
+    copyLines.push(LEDGER_TEXT["history." + ledger.history.state]);
+    if (ledger.history.reason) copyLines.push(ledger.history.reason);
+  }
   const copy = { fresh: stack.fresh, lines: copyLines };
 
   // The earthquake this tool models, and which of its models draws what: the
@@ -637,16 +756,27 @@ export function detailsView(m) {
   };
 
   const labels = state && state.labels ? state.labels : {};
-  return {
+  const details = {
     title: "Official status",
     status,
-    notes: stack.notes,
+    // Every note, including the ones the first screen leaves out.
+    notes: built.allNotes,
     coastal,
     copy,
     model: quake,
     verify: stack.verify,
     standing: typeof labels.official_first === "string" && labels.official_first.trim() ? labels.official_first.trim() : STANDING
   };
+  // With a ledger: where each level comes from, and the series worth a line.
+  if (ledger) {
+    details.levels = LEDGER_REGIONS.map((c) => {
+      const v = statusBarView(state, c);
+      return { region: c, regionLabel: v.regionLabel, levelKey: v.levelKey, levelShort: v.levelShort, carried: v.carried === true, source: v.levelSource };
+    });
+    details.series = seriesLines(state);
+    details.history = { state: ledger.history.state, reason: ledger.history.reason };
+  }
+  return details;
 }
 
 // ---- 7. The slim bar past the map ---------------------------------------------

@@ -89,8 +89,12 @@ def official_context(event: dict | None, official: dict | None, by_code: dict | 
 
 
 def build_sites(eta_fc: dict, official: dict | None, impact: dict | None,
-                site_zones: dict | None = None) -> dict:
-    """Site view: ETA rows plus official level, model band and their relation."""
+                site_zones: dict | None = None, ledger_levels: dict | None = None) -> dict:
+    """Site view: ETA rows plus official level, model band and their relation.
+
+    ledger_levels: the official ledger's READING per region (api/series.py), or None. With it,
+    no site reads lower than its region's ledger level (see precedence.apply).
+    """
     from ..foundation import hazard
     by_site = {s["site_id"]: s for s in (impact or {}).get("sites") or []}
     hazard_flags = hazard.load_site_flags()
@@ -103,7 +107,7 @@ def build_sites(eta_fc: dict, official: dict | None, impact: dict | None,
         amp = (imp or {}).get("amplitude_m") or {}
         methods = [k for k, v in ((imp or {}).get("by_method") or {}).items() if v]
         zone = (site_zones or {}).get(p["site_id"])
-        p.update(precedence.apply(p, official, imp, zone))
+        p.update(precedence.apply(p, official, imp, zone, ledger_levels))
         alerted_zones = (official or {}).get("zones")
         p["nws_zone"] = zone
         # True / False only when the NWS alert list was read and this site's zone is known.
@@ -122,7 +126,7 @@ def build_sites(eta_fc: dict, official: dict | None, impact: dict | None,
     return {"type": "FeatureCollection", "metadata": eta_fc.get("metadata", {}), "features": feats}
 
 
-def build_comparison(sites_fc: dict, official: dict | None) -> dict:
+def build_comparison(sites_fc: dict, official: dict | None, ledger_levels: dict | None = None) -> dict:
     rows = []
     for region in REGIONS:
         props = [f["properties"] for f in sites_fc["features"] if f["properties"].get("state") == region]
@@ -133,6 +137,8 @@ def build_comparison(sites_fc: dict, official: dict | None) -> dict:
             off = "not_reported"
         if props:   # the highest official level any site in the region carries
             off = precedence.highest([p["official_level"] for p in props] + [off]) or off
+        if ledger_levels is not None:   # never lower than the region's official ledger level
+            off = precedence.ledger_floor(off, None, (ledger_levels or {}).get(region))[0]
         band = precedence.highest(p["model_band"] for p in props)
         highs = [p["amplitude_high_m"] for p in props if p.get("amplitude_high_m") is not None]
         rows.append({"region": region, "official_level": off, "model_band": band,
@@ -156,7 +162,7 @@ def _source_row(sid, label, payload, record_time=None, now=None):
 
 def build_state(*, mode: str, event: dict | None, official: dict | None, observations: dict | None,
                 impact: dict | None, sites_fc: dict, validation: dict | None, now: datetime,
-                official_by_code: dict | None = None) -> dict:
+                official_by_code: dict | None = None, ledger_levels: dict | None = None) -> dict:
     stations = (observations or {}).get("stations") or []
 
     def group(kind):
@@ -206,7 +212,7 @@ def build_state(*, mode: str, event: dict | None, official: dict | None, observa
         "official": official,
         "sources": sources,
         "official_context": official_context(event, official, official_by_code),
-        "comparison": build_comparison(sites_fc, official),
+        "comparison": build_comparison(sites_fc, official, ledger_levels),
         "local_source": {"active": bool(local.get("active")), "message": LOCAL_MESSAGE,
                          "nearest_site_km": local.get("nearest_site_km")},
         "impact_summary": None if not impact else {

@@ -41,12 +41,18 @@ class Hub:
     """Holds the current payloads. All writes go through the lock."""
 
     def __init__(self, *, mode: str = "live", fixture: str = "2026-11-30_rat_islands",
-                 event_id: str | None = None, log=print):
+                 event_id: str | None = None, log=print, previous_data_url: str | None = None):
         from ..ingest.cache import Cache
         self.mode = mode
         self.fixture = fixture
         self.pinned_event_id = event_id
         self.log = log
+        # Where the previous published copy's data folder lives (publish build), or None on a
+        # local server, where the ledger held in memory is the previous one.
+        self.previous_data_url = previous_data_url
+        # The official ledger (api/series.py): every NTWC message series still in force, carried
+        # from one build to the next. None until the first official poll (or replay load).
+        self.ledger: dict | None = None
         self.lock = threading.RLock()
         self.cache = Cache(paths.LIVE, replay=(mode == "replay"))
         self.event: dict | None = None
@@ -148,8 +154,56 @@ class Hub:
             self.official = bundle.get("official_status")
             self.observations = bundle.get("observations")
             self._remember(self.official)
+        self._replay_ledger(self.official)
         self._load_site_zones()
         self.recompute_model()
+
+    def _replay_ledger(self, official: dict | None) -> None:
+        """The official ledger from the bundle's recorded message files. No network.
+
+        The bundle records message texts (ntwc_msg_<code>_<n>.txt with source_url and
+        retrieved_at) and no CAP document, so nothing in it is an identified series: the texts
+        up to the message being replayed are list readings of this load, one group per recorded
+        tsunami.gov folder code, built from scratch every time. The history state is
+        "rebuilt": no previous copy, every recorded message read.
+        """
+        from ..ingest import ntwc_history, replay
+        from ..ingest.cache import Cache
+        from . import series
+        try:
+            folder = replay.bundle_dir(self.fixture)
+            cache = Cache(folder, replay=True, replay_dirs=[])
+            code_now = (official or {}).get("event_code")
+            number_now = (official or {}).get("message_number")
+            groups = {}
+            for path in sorted(folder.glob("ntwc_msg_*_*.txt")):
+                parts = path.stem.split("_")          # ntwc_msg_<code>_<number>
+                if len(parts) != 4 or not parts[3].isdigit():
+                    continue
+                code, number = parts[2].lower(), int(parts[3])
+                if isinstance(number_now, int) and code == (code_now or "").lower() and number > number_now:
+                    continue                          # not yet issued at the message replayed
+                entry = cache.load(path.name)
+                if entry is None:
+                    continue
+                rec = ntwc_history.record_from_text(entry.text, source_url=entry.source_url,
+                                                    retrieved_at=entry.retrieved_at, route="replay")
+                if rec is not None:
+                    groups.setdefault(code, []).append(rec)
+            read = {"status": "read", "error": None}
+            sources = {"previous_ledger": {"status": "missing", "error": None},
+                       "previous_state": {"status": "not_needed", "error": None},
+                       "nws_tsu": read, "nws_tib": read, "newest": read}
+            ledger = series.build(previous_ledger=None, previous_state=None, records=[], sources=sources,
+                                  zones=(official or {}).get("zones"), built_at=assemble._iso(_now()),
+                                  list_groups=[groups[code] for code in sorted(groups)])
+            ledger["history"]["reason"] = ("Replay: rebuilt from the %d recorded message files of bundle %s."
+                                           % (sum(len(g) for g in groups.values()), self.fixture))
+        except Exception:
+            self.log("replay ledger unavailable:\n" + traceback.format_exc())
+            return
+        with self.lock:
+            self.ledger = ledger
 
     def _load_site_zones(self) -> None:
         try:
@@ -185,6 +239,7 @@ class Hub:
 
     def poll_official(self) -> None:
         from ..ingest import ntwc
+        st = None
         try:
             st = ntwc.fetch_official_status(cache=self.cache)
             with self.lock:
@@ -192,7 +247,45 @@ class Hub:
                 self._remember(st)
         except Exception as exc:
             self.log(f"bulletin poll failed: {exc!r}")
+        self.update_ledger(st)
         self.poll_coastal()
+
+    def update_ledger(self, official: dict | None) -> None:
+        """Read the message history and rebuild the official ledger (S1; api/series.py).
+
+        The previous ledger is the published copy's (previous_data_url) or, on a local server,
+        the one held in memory. A series ends only by its own cancellation or final message,
+        never by the clock or the model, and a level falls only when every basis it stood on is
+        explained at this build. A failure here is logged and the ledger is still built, from
+        what is held, with every source "failed": missing history never stops a build.
+        """
+        from ..ingest import ntwc_history
+        from . import series
+        with self.lock:
+            held = self.ledger
+        zones = (official or {}).get("zones")
+        built_at = assemble._iso(_now())
+        try:
+            got = ntwc_history.fetch_history(cache=self.cache, previous_url=self.previous_data_url,
+                                             held=held, official=official)
+            ledger = series.build(previous_ledger=got.get("previous_ledger"),
+                                  previous_state=got.get("previous_state"), records=got.get("records") or [],
+                                  sources=got.get("sources"), zones=zones, built_at=built_at,
+                                  list_groups=got.get("list_groups"), series_read=got.get("series_read"),
+                                  products=got.get("products"))
+        except Exception as exc:
+            self.log("official ledger: history step failed:\n" + traceback.format_exc())
+            error = "ledger step stopped: %s" % type(exc).__name__
+            failed = {k: {"status": "failed", "error": error} for k in ntwc_history.SOURCE_KEYS}
+            try:
+                ledger = series.build(previous_ledger=held, previous_state=None, records=[], sources=failed,
+                                      zones=zones, built_at=built_at,
+                                      products=held.get("products") if isinstance(held, dict) else None)
+            except Exception:
+                self.log("official ledger not rebuilt; the one held is kept:\n" + traceback.format_exc())
+                return
+        with self.lock:
+            self.ledger = ledger
 
     def poll_coastal(self) -> None:
         """Other official coastal hazards, on the bulletin's schedule. Shown beside, never merged into, the tsunami status."""
@@ -291,9 +384,33 @@ class Hub:
 
     # ---- payloads ----------------------------------------------------------
 
+    def _official_view(self):
+        """(official, ledger levels) as served: the newest message raised to the official ledger.
+
+        With no ledger yet: the newest message as it is and None. With one: series.raise_official
+        (the newest message, every field as issued, its region levels and max_level raised to the
+        ledger's, the message's own values under "as_issued") and the ledger's READING per region.
+        Caller holds the lock.
+        """
+        if self.ledger is None:
+            return self.official, None
+        from . import series
+        blank = None
+        if self.official is None:
+            from ..ingest import ntwc
+            blank = ntwc._blank_status()
+        raised = series.raise_official(self.official, self.ledger, blank=blank)
+        own = self.official.get("region_levels") if isinstance(self.official, dict) else None
+        if isinstance(raised, dict) and isinstance(own, dict) and isinstance(raised.get("region_levels"), dict):
+            # A region the message did not list and the ledger did not raise stays unlisted, as issued.
+            for region in [r for r, lv in raised["region_levels"].items() if r not in own and lv == "not_reported"]:
+                del raised["region_levels"][region]
+        return raised, self.ledger.get("levels")
+
     def sites_payload(self) -> dict:
         with self.lock:
-            eta, official, impact, zones = self.eta, self.official, self.impact, dict(self.site_zones)
+            official, ledger_levels = self._official_view()
+            eta, impact, zones = self.eta, self.impact, dict(self.site_zones)
             event, status = self.event, self.model_status
         if eta is not None:
             eta_fc = eta["sites_fc"]
@@ -316,19 +433,28 @@ class Hub:
                      "label": precedence.UNOFFICIAL_LABEL}
                 feats.append({"type": "Feature", "id": p["site_id"], "properties": p, "geometry": f["geometry"]})
             eta_fc = {"type": "FeatureCollection", "metadata": {}, "features": feats}
-        return assemble.build_sites(eta_fc, official, impact, zones)
+        return assemble.build_sites(eta_fc, official, impact, zones, ledger_levels)
 
     def state_payload(self) -> dict:
         sites_fc = self.sites_payload()
         with self.lock:
-            st = assemble.build_state(mode=self.mode, event=self.event, official=self.official,
+            official, ledger_levels = self._official_view()
+            st = assemble.build_state(mode=self.mode, event=self.event, official=official,
                                       observations=self.observations, impact=self.impact, sites_fc=sites_fc,
                                       validation=(self.eta or {}).get("validation"), now=_now(),
-                                      official_by_code=self._official_series())
+                                      official_by_code=self._official_series(), ledger_levels=ledger_levels)
             st["model_error"] = self.model_error
             st["model_status"] = self.model_status   # export_static writes this same payload
             st["coastal_alerts"] = self.coastal
+            if self.ledger is not None:
+                from . import series
+                st["official_ledger"] = series.summary(self.ledger)
         return st
+
+    def ledger_payload(self) -> dict | None:
+        """The whole official ledger (ledger.json, tier T0), or None before the first official poll."""
+        with self.lock:
+            return None if self.ledger is None else json.loads(json.dumps(self.ledger))
 
     def observations_payload(self) -> dict:
         with self.lock:
@@ -389,6 +515,14 @@ def create_app(hub: Hub):
     def coastal_zones():
         return JSONResponse(hub.coastal_zones_payload(), headers=headers)
 
+    @app.get("/api/ledger")
+    def ledger():
+        got = hub.ledger_payload()
+        if got is None:
+            return JSONResponse({"status": "unavailable", "error": "no official ledger has been built yet"},
+                                status_code=503, headers=headers)
+        return JSONResponse(got, headers=headers)
+
     @app.get("/api/site_areas")
     def site_areas():
         return cached("site_areas", lambda: assemble.read_json(paths.SITES / "tribal_site_areas.geojson", EMPTY_FC))
@@ -440,6 +574,11 @@ def export_static(hub: Hub, out_dir: Path) -> list[Path]:
             name = Path(im["url"]).name
             shutil.copyfile(paths.BASEMAP / name, out_dir / "basemap" / name)
         payloads["basemap"] = meta
+    # The official ledger, read back by the next publish build. A hub that holds none writes none.
+    ledger_payload = getattr(hub, "ledger_payload", None)
+    held_ledger = ledger_payload() if callable(ledger_payload) else None
+    if held_ledger is not None:
+        payloads["ledger"] = held_ledger
     written = []
     for name, obj in payloads.items():
         path = out_dir / f"{name}.json"

@@ -3,7 +3,7 @@
 
 import { UNOFFICIAL_LABEL, levelKey, levelLong, levelRank, levelShort, modelBandLabel } from "./levels.js";
 import { NOT_REPORTED, fmtNumber, fmtPercent, fmtSigned, fmtText, isNumber } from "./format.js";
-import { fmtAge, fmtDuration, fmtUtc } from "./time.js";
+import { fmtAge, fmtDuration, fmtUtc, fmtUtcShort } from "./time.js";
 import { REGIONS, normalizeRegion, regionLabel } from "./sites.js";
 
 export const OFFICIAL_FIRST_NOTE = "Official status wins. Verify at tsunami.gov";
@@ -101,6 +101,10 @@ export function tickerItems(state, region) {
     if (v.elsewhere) items.push(v.elsewhere.short + " elsewhere: " + v.elsewhere.text);
     if (v.nextUpdate) items.push(v.nextUpdate);
     items.push(v.scopeNote);
+    // With a ledger: which message the level shown comes from, and when it is
+    // kept from the previous copy, why.
+    if (v.levelSource) items.push(v.levelSource);
+    if (v.carriedText) items.push(v.carriedText);
   }
   return items.map((s) => String(s).replace(/\s+/g, " ").trim()).filter(Boolean);
 }
@@ -195,15 +199,344 @@ export function usableState(state) {
     Object.prototype.hasOwnProperty.call(state, "official");
 }
 
+// ---- the official ledger (S1) -------------------------------------------------
+// state.official_ledger carries, per region, the highest official level among
+// every NTWC message series still in force and every official message read
+// without its series id at this build, the message each level comes from,
+// and whether it is kept from the previous copy of the page. A state
+// without it (an older build) is read exactly as before: every function here
+// answers "no ledger" and the views below add nothing.
+// Nothing here lowers a level, ends a series or reads the clock. A level is
+// shown at the higher of today's reading of state.official and the ledger's.
+
+export const LEDGER_REGIONS = ["AK", "BC", "WA", "OR", "CA"];
+// Low to high, as the ledger orders them. Unlike levels.js, "under evaluation"
+// ranks here (above information, below watch), so a quiet message never hides
+// an evaluation in progress.
+export const LEDGER_ORDER = ["not_reported", "no_threat", "information", "under_evaluation", "watch", "advisory", "warning"];
+const HISTORY_STATES = ["complete", "rebuilt", "carried", "incomplete"];
+
+// The words of the ledger views. {name} marks a place a value goes.
+export const LEDGER_TEXT = {
+  "source.series": "Source: NTWC message {n}, sent {time} (series {id}).",
+  "source.standing": "Source: the newest NTWC message ({n}, sent {time}).",
+  // A level whose only basis is a message read without its series id: shown at
+  // the level the message states, and said to be so.
+  "source.list": "Source: an official NTWC message read without its series id (message {n}, sent {time}). Check tsunami.gov.",
+  "source.nws_zone": "Official tsunami alert in force (NWS). The NTWC message for it has not been read. See tsunami.gov.",
+  // The alert list was not read at this update: the zone alert is the one last read, and is said in the past tense.
+  "source.nws_zone_carried": "An official tsunami alert (NWS) was in force at the last read of the NWS alert list. See tsunami.gov.",
+  "source.previous_copy": "Source: the previous copy of this page. It named no message.",
+  "source.not_reported": "No official level was read for {region}.",
+  "carried.label": "CARRIED",
+  "carried.text": "{region}: {LEVEL} is kept from the previous copy of this page. {reason} " +
+    "This page does not lower a level without the official message that lowers it. Check tsunami.gov.",
+  // True of a series not held, a folder not read, and a series read whose next number was not found absent.
+  "carried.series_missing": "The message series that set it ({id}) could not be read in full at this update.",
+  "carried.zone_read_failed": "The NWS alert list could not be read at this update.",
+  // "In full": a list that answered but named a product that was not read, or a VTEC companion
+  // that could not be told, is not read in full either.
+  "carried.history_incomplete": "The NWS message lists could not be read in full at this update.",
+  "carried.newest_not_read": "The newest NTWC message could not be read at this update.",
+  // Whole sentences, used in place of "carried.text": the level is from an earlier message of
+  // the same series (or of the same messages read without a series id), not from a previous copy.
+  "carried.region_absent": "{region}: {LEVEL} is from message {m} of series {id}. Message {n} of that series does not name {region} and does not cancel it.",
+  "carried.region_absent_list": "{region}: {LEVEL} is from message {m}, an official NTWC message read without its series id. " +
+    "A later message of the same event does not name {region} and does not cancel it. Check tsunami.gov.",
+  "carried.unknown": "The reason was not reported.",
+  "history.rebuilt": "Message history was rebuilt from the NWS message lists (about 7 days).",
+  "history.carried": "The NWS message lists could not be read in full at this build.",
+  "history.incomplete": "Message history is incomplete: neither the previous copy's record nor the NWS message lists could be read. " +
+    "Levels read at this update are shown. Check tsunami.gov.",
+  "box.title": "Tsunami status not confirmed",
+  "box.region_not_reported": "No official level was read for {regions}. This is not an all-clear. Check tsunami.gov.",
+  "box.history_incomplete": "Message history could not be read at this update. This is not an all-clear. Check tsunami.gov.",
+  "box.under_evaluation": "NTWC is evaluating the tsunami threat for {regions}. Check tsunami.gov.",
+  "box.zones_not_read": "The NWS alert list could not be read at this update. This is not an all-clear. Check tsunami.gov.",
+  "series.in_force": "{Level long} for {regions}: NTWC message {n}, sent {time}, about another earthquake than the newest message.",
+  // The newest message was read without its series id: the page cannot tell which earthquake it is about.
+  "series.in_force_plain": "{Level long} for {regions}: NTWC message {n}, sent {time} (series {id}).",
+  "series.list": "{Level long} for {regions}: an official NTWC message read without its series id (message {n}, sent {time}). Check tsunami.gov.",
+  // "Cancelled" only where the ending message is a cancellation (see seriesLines); any other end is its final message.
+  "series.ended": "Cancelled by NTWC at {time} (message {n}).",
+  "series.final": "Final message from NTWC at {time} (message {n})."
+};
+
+export function ledgerText(key, vars) {
+  const t = Object.prototype.hasOwnProperty.call(LEDGER_TEXT, key) ? LEDGER_TEXT[key] : "";
+  const v = vars || {};
+  return t.replace(/\{([^}]+)\}/g, (m, name) => (Object.prototype.hasOwnProperty.call(v, name) ? String(v[name]) : m));
+}
+
+// Index in LEDGER_ORDER; a level the ledger does not know ranks with "not_reported".
+export function ledgerRank(level) {
+  const i = LEDGER_ORDER.indexOf(level);
+  return i < 0 ? 0 : i;
+}
+
+const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+
+// Region names joined as "Alaska", "Alaska and Oregon", "Alaska, Oregon and California".
+export function regionWords(codes) {
+  const names = codes.map(regionLabel);
+  if (names.length <= 1) return names.join("");
+  return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+}
+
+function numberText(n) {
+  return isNumber(n) ? String(n) : NOT_REPORTED;
+}
+
+function normReading(v) {
+  const o = typeof v === "string" ? { level: v } : (isObj(v) ? v : {});
+  const sources = (Array.isArray(o.sources) ? o.sources : []).filter(isObj).map((s) => ({
+    series: typeof s.series === "string" && s.series ? s.series : null,
+    number: isNumber(s.number) ? s.number : null,
+    sent: typeof s.sent === "string" && s.sent ? s.sent : null,
+    source_url: typeof s.source_url === "string" && s.source_url ? s.source_url : null
+  }));
+  return {
+    level: typeof o.level === "string" && o.level ? o.level : "not_reported",
+    basis: typeof o.basis === "string" && o.basis ? o.basis : null,
+    sources,
+    // The message of a list reading (one read without its series id), when one gives the level.
+    list: isObj(o.list) ? { number: isNumber(o.list.number) ? o.list.number : null,
+      sent: typeof o.list.sent === "string" && o.list.sent ? o.list.sent : null } : null,
+    zone: o.zone === true,
+    carried: o.carried === true,
+    carriedReason: typeof o.carried_reason === "string" && o.carried_reason ? o.carried_reason : null
+  };
+}
+
+// The ledger as the page reads it, or null when the state has none (or one
+// that carries no region levels, which is read as none).
+export function ledgerView(state) {
+  const L = state && typeof state === "object" ? state.official_ledger : null;
+  if (!isObj(L) || !isObj(L.region_levels)) return null;
+  const regions = {};
+  for (const r of LEDGER_REGIONS) regions[r] = normReading(L.region_levels[r]);
+  const h = isObj(L.history) ? L.history : {};
+  // A history block that says nothing usable is not "complete": the page
+  // cannot tell, so it says so.
+  const hs = HISTORY_STATES.indexOf(h.state) >= 0 ? h.state : "incomplete";
+  const st = isObj(L.standing) && typeof L.standing.series === "string" && L.standing.series
+    ? { series: L.standing.series, number: isNumber(L.standing.number) ? L.standing.number : null } : null;
+  return {
+    regions,
+    maxLevel: typeof L.max_level === "string" && L.max_level ? L.max_level : "not_reported",
+    history: { state: hs, reason: typeof h.reason === "string" && h.reason.trim() ? h.reason.trim() : null },
+    // Whether the NWS alert list was read at this build. null: the state does
+    // not say (a copy built before the field existed), read as before.
+    zonesRead: typeof L.zones_read === "boolean" ? L.zones_read : null,
+    standing: st,
+    series: (Array.isArray(L.series) ? L.series : []).filter(isObj)
+  };
+}
+
+function seriesRow(L, key) {
+  return L.series.find((x) => x.key === key) || null;
+}
+
+// The series id as a reader knows it ("tpaoox"); the key without its centre
+// prefix when the ledger names no id.
+function seriesId(L, key) {
+  const row = typeof key === "string" ? seriesRow(L, key) : null;
+  if (row && typeof row.series_id === "string" && row.series_id) return row.series_id;
+  return typeof key === "string" && key ? key.replace(/^paaq-/, "") : NOT_REPORTED;
+}
+
+function isStanding(L, reading) {
+  if (reading.basis === "standing") return true;
+  return !!L.standing && reading.sources.some((s) => s.series === L.standing.series && s.number === L.standing.number);
+}
+
+// The level shown for one of the five regions: the higher, by LEDGER_ORDER, of
+// today's reading of state.official and the ledger's reading. At a tie the
+// ledger's reading stands, because it names its message. Without a ledger:
+// today's reading only, with `ledger: false`.
+export function shownReading(state, region, ledger) {
+  const L = ledger === undefined ? ledgerView(state) : ledger;
+  const official = state && state.official ? state.official : null;
+  const own = official ? officialRegionLevel(official, region) : null;
+  const ownLevel = typeof own === "string" && own ? own : "not_reported";
+  if (!L) {
+    return { ledger: false, level: ownLevel, basis: null, sources: [], list: null, zone: false, carried: false, carriedReason: null, fromNewest: true };
+  }
+  const lr = L.regions[region] || normReading(null);
+  if (ledgerRank(ownLevel) > ledgerRank(lr.level)) {
+    return { ledger: true, level: ownLevel, basis: "official", sources: [], list: null, zone: false, carried: false, carriedReason: null, fromNewest: true };
+  }
+  return Object.assign({ ledger: true, fromNewest: isStanding(L, lr) }, lr);
+}
+
+// The level shown for "all regions": the highest of today's top level and the
+// five shown readings. `at` lists the regions that give it.
+export function shownTop(state, ledger) {
+  const L = ledger === undefined ? ledgerView(state) : ledger;
+  const official = state && state.official ? state.official : null;
+  const ownTop = official ? officialTopLevel(official) : null;
+  const ownLevel = typeof ownTop === "string" && ownTop ? ownTop : "not_reported";
+  if (!L) return { ledger: false, level: ownLevel, sources: [], carried: false, fromNewest: true, at: [], readings: [] };
+  const readings = LEDGER_REGIONS.map((r) => Object.assign({ region: r }, shownReading(state, r, L)));
+  let level = L.maxLevel;
+  for (const x of readings) if (ledgerRank(x.level) > ledgerRank(level)) level = x.level;
+  if (ledgerRank(ownLevel) > ledgerRank(level)) {
+    return { ledger: true, level: ownLevel, sources: [], carried: false, fromNewest: true, at: [], readings };
+  }
+  const at = readings.filter((x) => x.level === level && x.ledger && x.basis !== "official");
+  const sources = [];
+  for (const x of at) {
+    for (const s of x.sources) if (!sources.some((y) => y.series === s.series && y.number === s.number)) sources.push(s);
+  }
+  return {
+    ledger: true, level, sources, at, readings,
+    carried: at.length > 0 && at.every((x) => x.carried),
+    // No region gives the level (it came from the ledger's own maximum, or
+    // from text of the newest message): the newest message is the source.
+    fromNewest: at.length === 0 || at.some((x) => x.fromNewest),
+    basis: at.length ? at[0].basis : null
+  };
+}
+
+// "Source: ..." for a shown reading, in the ledger's words. `where` is the
+// region phrase ("Alaska", or "any region").
+function sourceSentence(L, official, reading, where) {
+  const basis = reading.basis;
+  if (reading.level === "not_reported" || basis === "not_reported") return ledgerText("source.not_reported", { region: where });
+  if (basis === "nws_zone") return LEDGER_TEXT[reading.carried === true ? "source.nws_zone_carried" : "source.nws_zone"];
+  if (basis === "previous_copy") return LEDGER_TEXT["source.previous_copy"];
+  if (basis === "list") {
+    const m = reading.list || { number: null, sent: null };
+    return ledgerText("source.list", { n: numberText(m.number), time: fmtUtcShort(m.sent) });
+  }
+  if (basis === "series") {
+    const list = reading.sources.length ? reading.sources : [{ series: null, number: null, sent: null }];
+    return list.map((s) => ledgerText("source.series", { n: numberText(s.number), time: fmtUtcShort(s.sent), id: seriesId(L, s.series) })).join(" ");
+  }
+  // "standing", or today's own reading of the newest message.
+  const s = reading.sources[0] || null;
+  return ledgerText("source.standing", {
+    n: s ? numberText(s.number) : numberText(official ? official.message_number : null),
+    time: fmtUtcShort(s ? s.sent : (official ? official.issued : null))
+  });
+}
+
+function carriedReasonText(L, reading) {
+  const s = reading.sources[0] || null;
+  switch (reading.carriedReason) {
+    case "series_missing": return ledgerText("carried.series_missing", { id: seriesId(L, s ? s.series : null) });
+    case "zone_read_failed": return LEDGER_TEXT["carried.zone_read_failed"];
+    case "history_incomplete": return LEDGER_TEXT["carried.history_incomplete"];
+    case "newest_not_read": return LEDGER_TEXT["carried.newest_not_read"];
+    default: return LEDGER_TEXT["carried.unknown"];
+  }
+}
+
+// The sentence for one carried region, or null when its level is not carried.
+export function carriedSentence(state, region, ledger) {
+  const L = ledger === undefined ? ledgerView(state) : ledger;
+  if (!L) return null;
+  const reading = shownReading(state, region, L);
+  if (!reading.carried) return null;
+  if (reading.carriedReason === "region_absent") {
+    // Not kept from a previous copy: the level is from an earlier message of the same series,
+    // whose newer message does not name the region and does not cancel it.
+    const s = reading.sources[0] || null;
+    const vars = { region: regionLabel(region), LEVEL: levelShort(reading.level) };
+    if (!s) return ledgerText("carried.region_absent_list", Object.assign(vars, { m: numberText(reading.list ? reading.list.number : null) }));
+    const row = typeof s.series === "string" ? seriesRow(L, s.series) : null;
+    return ledgerText("carried.region_absent", Object.assign(vars, {
+      m: numberText(s.number), id: seriesId(L, s.series), n: numberText(row && isObj(row.newest) ? row.newest.number : null)
+    }));
+  }
+  return ledgerText("carried.text", {
+    region: regionLabel(region), LEVEL: levelShort(reading.level), reason: carriedReasonText(L, reading)
+  });
+}
+
+// What the ledger says of each message series worth a line, in words: a series
+// still in force that is not the newest message's own (the level it holds is
+// not the newest message's), an alert in force read without its series id
+// (key null), and a series that has ended (cancelled by NTWC, or by its final
+// message). [] without a ledger. Each row:
+// { key, id, state, level, regions, text, lines }.
+export function seriesLines(state) {
+  const L = ledgerView(state);
+  if (!L) return [];
+  const out = [];
+  for (const row of L.series) {
+    const key = typeof row.key === "string" ? row.key : null;
+    const id = seriesId(L, key);
+    const newest = isObj(row.newest) ? row.newest : {};
+    const own = !!L.standing && key === L.standing.series;
+    const lines = [];
+    let text = null;
+    let level = null;
+    let regions = [];
+    if (row.state === "in_force" && (!own || row.list === true)) {
+      const levels = isObj(row.regions) ? row.regions : {};
+      level = "not_reported";
+      for (const c of LEDGER_REGIONS) if (ledgerRank(levels[c]) > ledgerRank(level)) level = levels[c];
+      regions = LEDGER_REGIONS.filter((c) => levels[c] === level);
+      if (ledgerRank(level) > 0) {
+        // A row with no series id says so, and makes no claim about which earthquake it is.
+        // "About another earthquake than the newest message" is said only when the ledger
+        // names the series of the newest message and it is another one. When the newest
+        // message was read without its series id (L.standing is then null) it may be this
+        // series' own, so the row names its series and claims nothing more.
+        const words = row.list === true ? "series.list" : (L.standing ? "series.in_force" : "series.in_force_plain");
+        text = ledgerText(words, {
+          "Level long": levelLong(level), regions: regionWords(regions), n: numberText(newest.number), time: fmtUtcShort(newest.sent), id
+        });
+        lines.push(text);
+      }
+    } else if (row.state === "ended") {
+      const by = isObj(row.ended_by) ? row.ended_by : {};
+      // "Cancelled" is said only where the ending message is a cancellation by its own document:
+      // its CAP event, every VTEC line with action CAN, or a text that says cancelled. A series
+      // of statements that ended by a final-message sentence alone was never cancelled.
+      const basis = Array.isArray(by.basis) ? by.basis : [];
+      const cancelled = basis.indexOf("cap_cancellation") >= 0 || basis.indexOf("vtec_can") >= 0 || newest.kind === "cancellation";
+      text = ledgerText(cancelled ? "series.ended" : "series.final", { time: fmtUtcShort(by.sent), n: numberText(by.number) });
+      lines.push(text);
+    }
+    if (lines.length) out.push({ key, id, state: row.state, level, regions, text, lines });
+  }
+  return out;
+}
+
+// The headline of the message a shown level comes from, when it is not the
+// newest message and the ledger holds that message's headline (the series
+// row names the headline of its newest message only).
+function sourceHeadline(L, reading) {
+  const s = reading.sources[0] || null;
+  const row = s ? seriesRow(L, s.series) : null;
+  const newest = row && isObj(row.newest) ? row.newest : null;
+  if (!newest || newest.number !== s.number) return null;
+  return typeof newest.headline === "string" && newest.headline.trim() ? newest.headline : null;
+}
+
 // The always-visible status bar for the selected region.
 export function statusBarView(state, region) {
   const r = normalizeRegion(region);
-  const official = state && state.official ? state.official : null;
+  let official = state && state.official ? state.official : null;
   const dataAsOf = fmtUtc(state ? state.data_as_of : null);
+  const L = ledgerView(state);
+  // A ledger that names a level while no bulletin could be read: the levels
+  // are shown, with the bulletin source marked unavailable.
+  if (!official && L && (LEDGER_REGIONS.some((x) => ledgerRank(L.regions[x].level) > 0) || ledgerRank(L.maxLevel) > 0)) {
+    official = { status: "unavailable" };
+  }
   const chips = REGIONS.filter((x) => x.id !== "all").map((x) => {
-    const regionLevel = official ? officialRegionLevel(official, x.id) : null;
+    const reading = L ? shownReading(state, x.id, L) : null;
+    const regionLevel = reading ? reading.level : (official ? officialRegionLevel(official, x.id) : null);
     const level = regionLevel === null || regionLevel === undefined ? "not_reported" : regionLevel;
-    return { region: x.id, label: x.label, levelKey: levelKey(level), short: levelShort(level), long: levelLong(level), selected: r === x.id };
+    const chip = { region: x.id, label: x.label, levelKey: levelKey(level), short: levelShort(level), long: levelLong(level), selected: r === x.id };
+    if (reading) {
+      chip.carried = reading.carried;
+      chip.source = sourceSentence(L, official, reading, x.label);
+    }
+    return chip;
   });
 
   if (!official) {
@@ -245,13 +578,61 @@ export function statusBarView(state, region) {
       ". It may apply to only part of the " + (r === "BC" ? "province" : "state") + ".";
   }
 
+  // With a ledger the level is the merged one (the higher of today's reading
+  // and the ledger's), and the view says which message it comes from.
+  let ledgerFields = null;
+  if (L) {
+    const shown = r === "all" ? shownTop(state, L) : shownReading(state, r, L);
+    level = shown.level;
+    const where = r === "all" ? "any region" : regionLabel(r);
+    let sourceText;
+    let carriedText = null;
+    if (r === "all") {
+      // One sentence per kind of source among the regions that give the level;
+      // every series that gives it is named in the one series sentence.
+      const sentences = [];
+      const add = (reading) => {
+        const t = sourceSentence(L, official, reading, where);
+        if (sentences.indexOf(t) < 0) sentences.push(t);
+      };
+      const viaSeries = shown.at.filter((x) => x.basis === "series");
+      if (viaSeries.length) {
+        const union = [];
+        for (const x of viaSeries) for (const s of x.sources) if (!union.some((y) => y.series === s.series && y.number === s.number)) union.push(s);
+        add({ level, basis: "series", sources: union });
+      }
+      for (const x of shown.at) if (x.basis !== "series") add(x);
+      if (!sentences.length) add({ level, basis: level === "not_reported" ? "not_reported" : "official", sources: [] });
+      sourceText = sentences.join(" ");
+      const carriedRegions = shown.at.filter((x) => x.carried).map((x) => x.region);
+      if (shown.carried && carriedRegions.length) {
+        carriedText = carriedRegions.map((c) => carriedSentence(state, c, L)).filter(Boolean).join(" ");
+      }
+    } else {
+      sourceText = sourceSentence(L, official, shown, where);
+      carriedText = carriedSentence(state, r, L);
+    }
+    const primary = r === "all" ? (shown.at.filter((x) => !x.fromNewest)[0] || shown.at[0] || null) : shown;
+    ledgerFields = {
+      levelSource: sourceText,
+      levelSources: shown.sources.map((s) => Object.assign({}, s)),
+      // Whether the level comes from the newest official message (the one the
+      // fields of this view describe) and not from another series.
+      levelFromNewest: shown.fromNewest === true,
+      levelHeadline: !shown.fromNewest && primary ? sourceHeadline(L, primary) : null,
+      carried: shown.carried === true,
+      carriedText,
+      historyState: L.history.state
+    };
+  }
+
   const sKey = statusKey(official.status);
   let bulletinStatusText = "Bulletin source: " + statusWord(official.status);
   if (sKey === "stale") bulletinStatusText += " - the bulletin route has been failing, this may not be the latest message";
   if (sKey === "unavailable") bulletinStatusText += " - no bulletin could be fetched";
   if (official.error) bulletinStatusText += " (" + String(official.error) + ")";
 
-  return {
+  const view = {
     hasOfficial: true,
     region: r,
     regionLabel: regionLabel(r),
@@ -278,6 +659,7 @@ export function statusBarView(state, region) {
     nextUpdate: official.next_update_text ? String(official.next_update_text) : null,
     sourceUrl: official.source_url ? String(official.source_url) : null
   };
+  return ledgerFields ? Object.assign(view, ledgerFields) : view;
 }
 
 // Banners that sit above the status bar.
@@ -319,6 +701,8 @@ export function alertBannerView(state, region) {
   const flags = [];
   if (v.cancelled) flags.push("CANCELLED");
   if (v.final) flags.push("FINAL MESSAGE");
+  // A level kept from the previous copy of the page is said to be so.
+  if (v.carried === true) flags.push(LEDGER_TEXT["carried.label"]);
   return Object.assign({}, v, {
     statusClass,
     flags,

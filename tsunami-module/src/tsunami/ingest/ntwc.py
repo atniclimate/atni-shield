@@ -55,6 +55,9 @@ _STATE_PATTERNS = (
 )
 
 _WMO_RE = re.compile(r"^\s*(WE[A-Z]{2}\d{2})\s+([A-Z]{4})\s+(\d{2})(\d{2})(\d{2})\b", re.M)
+# P-VTEC string, e.g. /O.NEW.PAAQ.TS.Y.0021.261130T0415Z-000000T0000Z/
+VTEC_RE = re.compile(
+    r"/([A-Z])\.([A-Z]{3})\.([A-Z]{4})\.([A-Z]{2})\.([A-Z])\.(\d{4})\.(\d{6}T\d{4}Z)-(\d{6}T\d{4}Z)/")
 _MSG_NO_RE = re.compile(
     r"Tsunami\s+(?:Message|Information\s+Statement|Statement)\s+Number\s+(\d+)", re.I)
 _ISSUED_RE = re.compile(
@@ -297,6 +300,7 @@ def _local_to_utc(hhmm_text, tz, month, day, anchor):
 def _blank_status():
     return {
         "center": None, "event_code": None, "message_number": None,
+        "wmo_id": None, "vtec": [],
         "issued": None, "issued_text": None, "headline": None,
         "max_level": "not_reported", "areas": [], "elsewhere": None,
         "region_levels": {r: "not_reported" for r in REGIONS},
@@ -505,8 +509,10 @@ def parse_bulletin(text: str) -> dict:
     out["raw_text"] = body
 
     wmo = None
+    out["vtec"] = [v.group(0) for v in VTEC_RE.finditer(body)]
     m = _WMO_RE.search(body)
     if m:
+        out["wmo_id"] = m.group(1)
         office = m.group(2)
         out["center"] = {"PAAQ": "NTWC", "PHEB": "PTWC"}.get(office)
         day, hour, minute = int(m.group(3)), int(m.group(4)), int(m.group(5))
@@ -677,13 +683,20 @@ def message_key(event_code: str, number: int) -> str:
     return "ntwc_msg_%s_%d.txt" % (re.sub(r"[^A-Za-z0-9]", "", event_code), number)
 
 
-def _message_url(bulletin_url: str, number: int):
-    """The per-message file for another message number of the same event."""
+def message_url(bulletin_url: str, number: int):
+    """The per-message file for another message number of the same event.
+
+    Works for any file in the message folder (the bulletin text or PAAQCAP.xml):
+    only the message number in the path changes. None for any other address.
+    """
     m = re.match(r"^(https://www\.tsunami\.gov/events/[A-Z]{4}/\d{4}/\d{2}/\d{2}/[A-Za-z0-9]+/)(\d+)(/.+)$",
                  bulletin_url or "")
     if not m:
         return None
     return "%s%d%s" % (m.group(1), number, m.group(3))
+
+
+_message_url = message_url  # earlier private name, still used by replay.py
 
 
 def _looks_like_bulletin(text):
@@ -822,6 +835,11 @@ def fetch_official_status(*, cache, include_zones: bool = True) -> dict:
         out["source_url"] = NWS_PRODUCT_URL
         errors = [r["error"] for r in routes if r.get("error")]
         out["error"] = "; ".join(errors) or "no bulletin available"
+        # The NWS alert zones are read here too, so a caller still learns of an
+        # alert in force when no bulletin could be read. Levels are not raised
+        # on an unavailable status; the caller combines `zones` itself.
+        if include_zones:
+            out["zones"] = _read_zones(cache, routes)
         return out
 
     out = dict(best)
@@ -860,17 +878,22 @@ def fetch_official_status(*, cache, include_zones: bool = True) -> dict:
 
     out["zones"] = None
     if include_zones:
-        from . import nws  # local import: nws does not depend on this module
-
-        alerts = nws.fetch_active_tsunami_alerts(cache=cache)
-        live = alerts.get("status") == "ok" and alerts.get("error") is None
-        routes.append({"route": "nws_alerts_api", "source_url": alerts.get("source_url"),
-                       "retrieved_at": alerts.get("retrieved_at"), "message_number": None,
-                       "ok": bool(live), "error": alerts.get("error")})
-        if live:
-            out["zones"] = dict(alerts.get("zones") or {})
+        out["zones"] = _read_zones(cache, routes)
+        if out["zones"] is not None:
             _raise_from_zones(out)
     return out
+
+
+def _read_zones(cache, routes):
+    """Active NWS tsunami alert zones (UGC -> level), or None unless read live without error."""
+    from . import nws  # local import: nws does not depend on this module
+
+    alerts = nws.fetch_active_tsunami_alerts(cache=cache)
+    live = alerts.get("status") == "ok" and alerts.get("error") is None
+    routes.append({"route": "nws_alerts_api", "source_url": alerts.get("source_url"),
+                   "retrieved_at": alerts.get("retrieved_at"), "message_number": None,
+                   "ok": bool(live), "error": alerts.get("error")})
+    return dict(alerts.get("zones") or {}) if live else None
 
 
 def _raise_from_zones(out):
@@ -888,4 +911,4 @@ def _raise_from_zones(out):
 
 
 __all__ = ["parse_bulletin", "fetch_official_status", "extract_bulletin_text", "parse_atom",
-           "states_named", "message_key"]
+           "states_named", "message_key", "message_url"]
