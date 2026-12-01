@@ -36,8 +36,6 @@ run-name: "Tsunami page: ${{ inputs.reason || github.event_name }}"
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # One publisher at a time. A newer request waits for the running one and
 # replaces any older request still waiting.
@@ -83,14 +81,17 @@ jobs:
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
-  publish:
+  # Builds the site and uploads it as the Pages artifact. The deploy job below
+  # runs separately so the artifact is finalized before deploy-pages lists it.
+  build:
     needs: gate
     if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: read
+      id-token: write
     steps:
       - name: Source
         uses: actions/checkout@v6
@@ -155,6 +156,18 @@ jobs:
         with:
           path: _site
 
+  # Runs only when build succeeded (skipped when the gate skipped build).
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
       - name: Deploy
         id: deploy
         uses: actions/deploy-pages@v4
