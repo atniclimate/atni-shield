@@ -305,6 +305,31 @@ const coastalGap = (rings) => ["case", MODEL, rings ? 5.2 : 4.2, rings ? 2.8 : 2
 const COASTAL_STEP = 3;
 const ringsOut = (rings) => ["case", HAS_COASTAL, ["+", coastalGap(rings), ["case", COASTAL_WARNING, rings ? COASTAL_STEP : 0, 0]], ["case", MODEL, MODEL_GAP, 0]];
 
+// How far a place's ink reaches from its centre (CSS px) at a zoom: the same
+// arithmetic as outer() and ringsOut() above, plus half the widest stroke of
+// the outermost ring (0.75 px), or the selected ring and its 5 px casing
+// (outer + ringsOut + 7, plus 2.5). props: markProps' kind, lvl, hollow,
+// model and coastal. Used by the earthquake's name plate to keep clear of a
+// place's rings, not only its disc.
+export function markReach(zoom, coarse, props, selected = false) {
+  const p = props || {};
+  const r = grainRadius(zoom, coarse);
+  const rings = zoom >= MARK_ZOOM.rings;
+  let o = r + 0.5;
+  if (p.kind === "level") {
+    if (p.hollow === 1) o = r + 3.2;
+    else if (p.lvl === "warning") o = r + DISC.warning + (rings ? RING2 + 0.75 : 0.5);
+    else if (p.lvl === "advisory") o = r + DISC.advisory + (rings ? RING1 + 0.75 : 0.5);
+    else o = r + DISC.watch + 0.5;
+  }
+  const model = p.model === 1;
+  let out = 0;
+  if (p.coastal) out = (model ? (rings ? 5.2 : 4.2) : (rings ? 2.8 : 2.0)) + (p.coastal === "warning" && rings ? COASTAL_STEP : 0);
+  else if (model) out = MODEL_GAP;
+  if (selected) return round2(o + out + 7 + 2.5);
+  return round2(o + out + (out > 0 ? 0.75 : 0));
+}
+
 function levelColour(C) {
   return ["match", ["get", "lvl"], "warning", C.level.warning, "advisory", C.level.advisory, "watch", C.level.watch,
     "under_evaluation", C.level.under_evaluation, C.inkFaint];
@@ -324,6 +349,16 @@ export const GAUGE_HOVER_LAYERS = ["mk-gauge-hover"];
 export const SELECTED_LAYERS = ["mk-sel-case", "mk-sel"];
 // Layers a pointer or finger can land on (for queryRenderedFeatures).
 export const PICK_LAYERS = { place: ["mk-grain", "mk-level", "mk-level-hollow"], gauge: ["mk-gauge"] };
+
+// The model marks drawn faint (lib/winddown.js fadeView): the same factor as
+// the page's --tsu-pending-opacity. The amber model-higher ring keeps its
+// zoom stops; only its outputs are scaled.
+export const FADE = 0.45;
+const RING_FULL = ["interpolate", ["linear"], ["zoom"], 2, 0.55, 4.5, 1];
+export const MODEL_RING_OPACITY = {
+  full: RING_FULL,
+  faint: RING_FULL.map((v, i) => (i >= 3 && i % 2 === 0 ? v * FADE : v))
+};
 
 export function selectedFilter(id) {
   return ["==", ["get", "site_id"], id === null || id === undefined ? "" : String(id)];
@@ -374,7 +409,7 @@ export function markLayers(opts = {}) {
         // Thin and soft at basin zoom, where 57 rings would otherwise outweigh
         // the wave and an official warning; full strength from the coast band.
         "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 2, 0.75, 4.5, 1.3],
-        "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 2, 0.55, 4.5, 1] } },
+        "circle-stroke-opacity": MODEL_RING_OPACITY.full } },
     // Official action levels: rings by level from the coast band, so a
     // warning place is never read as a piece of the red wavefront.
     { id: "mk-level-ring2", type: "circle", source: "sites", minzoom: MARK_ZOOM.rings, metadata: role("level"),

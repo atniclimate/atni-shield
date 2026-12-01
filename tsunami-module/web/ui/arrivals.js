@@ -36,7 +36,7 @@ import { REGIONS } from "../lib/sites.js";
 
 let instances = 0;
 const MODEL_KEYS = ["views", "rawById", "coastalIndex", "state", "region", "area", "selectedId", "clock", "loading",
-  "sitesLoaded", "sitesError", "modelError", "originMs"];
+  "sitesLoaded", "sitesError", "modelError", "originMs", "modelFaint"];
 const ALL_REGIONS = REGIONS.filter((r) => r.id !== "all").map((r) => r.id);
 
 function finite(v) { return typeof v === "number" && Number.isFinite(v); }
@@ -69,7 +69,7 @@ export function createArrivals(ctx) {
     rows: new Map(), visible: [], visIndex: new Map(), names: [], zones: [], timed: 0,
     listed: { ids: new Set(), matched: 0, kept: 0 }, scopeCount: 0,
     check: { ok: false }, opened: null, nowRefId: undefined, nowShown: false, ver: 0,
-    fit: "split", pin: "all", barTop: 0, stickyH: 0, typeBuf: "", typeAt: -1e9, down: null, destroyed: false, cache: {}
+    fit: "split", pin: "all", barTop: 0, stickyH: 0, anchor: null, typeBuf: "", typeAt: -1e9, down: null, destroyed: false, cache: {}
   };
 
   // ---- head: scrolls away -----------------------------------------------------------
@@ -409,18 +409,28 @@ export function createArrivals(ctx) {
     return (S.pin === "all" ? bar.offsetHeight : 0) + (sticky.hidden ? 0 : sticky.offsetHeight);
   }
 
+  // Where the stuck label ends, to the fraction of a pixel: it sticks at
+  // --tsu-arr-bar-h (S.barTop, whole pixels) and is as tall as laid out.
+  function stickyEdge() {
+    if (S.fit !== "flow") return 0;
+    return S.barTop + (sticky.hidden ? 0 : sticky.getBoundingClientRect().height);
+  }
+
   function rowTop(sc, scRect, li) {
     const r = li.getBoundingClientRect();
     return { top: r.top - scRect.top + sc.scrollTop, height: r.height };
   }
 
   // The first listed row whose bottom is below the sticky line, found by a
-  // binary search (a handful of reads, never one per row).
+  // binary search (a handful of reads, never one per row). Offsets are kept
+  // from the label's edge, so a label that changes height keeps the row
+  // under it. `nowOff` is the now line's offset when it sits at the edge,
+  // right above that row.
   function captureAnchor() {
     const sc = scroller();
     if (!sc || !S.visible.length || sc.scrollTop <= 0 || sc.scrollHeight <= sc.clientHeight + 1) return null;
     const scRect = sc.getBoundingClientRect();
-    const edge = sc.scrollTop + stickyHeight();
+    const edge = sc.scrollTop + stickyEdge();
     let lo = 0;
     let hi = S.visible.length - 1;
     let found = -1;
@@ -431,10 +441,20 @@ export function createArrivals(ctx) {
     }
     if (found < 0) return null;
     const id = S.visible[found];
-    const t = rowTop(sc, scRect, S.rows.get(id).li);
-    return { id, pos: t.top - sc.scrollTop, sc };
+    const li = S.rows.get(id).li;
+    const t = rowTop(sc, scRect, li);
+    let nowOff = null;
+    if (!nowLi.hidden && li.previousElementSibling === nowLi) {
+      const n = rowTop(sc, scRect, nowLi);
+      if (n.top + n.height > edge) nowOff = n.top - edge;
+    }
+    return { id, off: t.top - edge, nowOff, sc };
   }
 
+  // Puts the anchor back at its offset from the label's edge. The now line
+  // keeps its place while it still stands above the row; when it moved (a
+  // window opened), the row takes the now line's place, so no row is left
+  // half under the label.
   function restoreAnchor(a) {
     if (!a || a.sc !== scroller()) return;
     let id = a.id;
@@ -445,9 +465,33 @@ export function createArrivals(ctx) {
       if (id === null) return;
     }
     const sc = a.sc;
-    const t = rowTop(sc, sc.getBoundingClientRect(), S.rows.get(id).li);
-    const want = Math.max(0, Math.round(t.top - a.pos));
+    const scRect = sc.getBoundingClientRect();
+    const li = S.rows.get(id).li;
+    const edge = stickyEdge();
+    // A line that sat at the edge (under it by less than a pixel, from
+    // rounding) is put back at the edge, so rounding never builds up.
+    const off = a.nowOff !== null ? a.nowOff : a.off;
+    const keep = off > -1 && off < 0 ? 0 : off;
+    let want;
+    if (a.nowOff !== null && !nowLi.hidden && li.previousElementSibling === nowLi) want = rowTop(sc, scRect, nowLi).top - edge - keep;
+    else want = rowTop(sc, scRect, li).top - edge - keep;
+    want = Math.max(0, Math.round(want));
     if (Math.abs(sc.scrollTop - want) >= 1) sc.scrollTop = want;
+  }
+
+  // While the bar and label stick over the top of the box ("flow"), the
+  // browser's own scroll anchoring holds a row under the bar in place, not
+  // the one at the label's edge: rows that change height between the two
+  // (fonts arriving, a wrap, new words) leave a row half under the label.
+  // So the component keeps the row at the edge itself: noted after each of
+  // its own scrolls and the reader's, put back whenever the list changes size.
+  function noteAnchor() {
+    S.anchor = S.fit === "flow" ? captureAnchor() : null;
+  }
+  function holdAnchor() {
+    if (S.destroyed || S.fit !== "flow" || !S.anchor) return;
+    restoreAnchor(S.anchor);
+    noteAnchor();
   }
 
   // ---- head, sticky line, empty state ---------------------------------------------------------
@@ -572,12 +616,18 @@ export function createArrivals(ctx) {
     }
     const opened = check.ok && S.visible.length ? openedCount(S.visible, S.winById, check.nowMs) : null;
     const lineMoves = opened !== S.opened || check.ok !== S.nowShown || S.nowRefId === undefined;
-    const a = withAnchor && !nativeAnchor && (writes.length || lineMoves) ? captureAnchor() : null;
+    // The browser's own anchoring keeps a node at the top of the box in
+    // place. While the bar and label stick over that top ("flow"), the row
+    // the reader sees at the label's edge is what must stay, so the
+    // component anchors there itself.
+    const keyed = !nativeAnchor || stickyHeight() > 0;
+    const a = withAnchor && keyed && (writes.length || lineMoves) ? captureAnchor() : null;
     for (const w of writes) applyStatus(w[0], w[1], w[2], check);
     placeNowLine();
     if (lineMoves) autoTabStop();
     patchClock();
     restoreAnchor(a);
+    if (a) noteAnchor();
   }
 
   // ---- public ---------------------------------------------------------------------------------
@@ -595,6 +645,10 @@ export function createArrivals(ctx) {
     const a = S.inited && !scopeChanged ? captureAnchor() : null;
     S.m = m;
     S.inited = true;
+    // Faint model marks (lib/winddown.js): the row's model words turn from
+    // amber to muted ink (ui/arrivals.css); nothing else changes.
+    const faint = m.modelFaint === true ? "faint" : "full";
+    if (root.getAttribute("data-model") !== faint) root.setAttribute("data-model", faint);
     if (dataChanged) rebuildData();
     applySelected(m.selectedId);
     applyVisibility();
@@ -603,7 +657,7 @@ export function createArrivals(ctx) {
     patchSticky();
     patchEmpty();
     autoTabStop();
-    if (scopeChanged) goNow(); else restoreAnchor(a);
+    if (scopeChanged) goNow(); else { restoreAnchor(a); noteAnchor(); }
   }
 
   function tick(nowMs) {
@@ -622,6 +676,7 @@ export function createArrivals(ctx) {
     patchEmpty();
     autoTabStop();
     restoreAnchor(a);
+    noteAnchor();
   }
 
   // A filter shows a new set of places: the list goes to its now line, never
@@ -652,6 +707,7 @@ export function createArrivals(ctx) {
     placeNowLine();
     patchHead();
     restoreAnchor(a);
+    noteAnchor();
     if (fromUser) call("onChange");
   }
 
@@ -694,10 +750,34 @@ export function createArrivals(ctx) {
     measureFit();
     const sc = scroller();
     if (S.destroyed || !S.nowShown || nowLi.hidden || !sc || sc.scrollHeight <= sc.clientHeight + 1) return false;
-    const t = rowTop(sc, sc.getBoundingClientRect(), nowLi);
-    const want = Math.max(0, Math.round(t.top - stickyHeight()));
+    const scRect = sc.getBoundingClientRect();
+    const t = rowTop(sc, scRect, nowLi);
+    // The label's edge as laid out (fractional), not the rounded heights the
+    // observer keeps; rounded up, so no line of the row above shows under it.
+    const sh = stickyEdge();
+    let want = Math.max(0, Math.ceil(t.top - sh));
+    // Near the end of the list (every window opened) the box cannot scroll
+    // that far, and the browser's clamp would leave a row half under the
+    // label. Stop instead where a row starts right under the label.
+    const max = sc.scrollHeight - sc.clientHeight;
+    if (want > max) want = Math.max(0, Math.ceil(rowStartAbove(sc, scRect, max + sh) - sh));
     if (Math.abs(sc.scrollTop - want) >= 1) sc.scrollTop = want;
+    // Fonts arriving or new words may still change heights: the row now at
+    // the label's edge is held there (holdAnchor).
+    noteAnchor();
     return true;
+  }
+
+  // The top of the listed row or now line that the edge (a scroll offset)
+  // falls inside, or the edge itself when it falls between two. Walks up from
+  // the end of the list: the edge is within one box height of it.
+  function rowStartAbove(sc, scRect, edge) {
+    for (let li = list.lastElementChild; li; li = li.previousElementSibling) {
+      if (li.hidden || !li.getClientRects().length) continue;
+      const r = rowTop(sc, scRect, li);
+      if (r.top <= edge) return r.top + r.height > edge ? r.top : edge;
+    }
+    return edge;
   }
 
   // After what is listed changed (a filter, a region, an area): the now line
@@ -709,6 +789,7 @@ export function createArrivals(ctx) {
     if (scrollToNow()) return;
     const sc = scroller();
     if (sc && sc.scrollTop !== 0) sc.scrollTop = 0;
+    noteAnchor();
   }
 
   // Move keyboard focus to a place's row and say whether it worked. A list
@@ -835,7 +916,16 @@ export function createArrivals(ctx) {
     let fontPx = 14;
     try { fontPx = parseFloat(win.getComputedStyle(root).fontSize) || 14; } catch (err) { fontPx = 14; }
     const fit = listFit({ box: rh, head: head.offsetHeight, sticky: bh + sh, fontPx, current: S.fit });
-    if (fit !== S.fit) { S.fit = fit; root.setAttribute("data-fit", fit); }
+    if (fit !== S.fit) {
+      S.fit = fit;
+      root.setAttribute("data-fit", fit);
+      // While the whole component scrolls, the component anchors at the
+      // label's edge itself (holdAnchor); the browser's anchoring, which
+      // holds a row under the bar, would undo it. The rows' box ("split")
+      // keeps the browser's.
+      root.style.setProperty("overflow-anchor", fit === "flow" ? "none" : "");
+      S.anchor = null;
+    }
     const pin = fit === "flow" && rh > 0 && bh + sh > rh / 2 ? "label" : "all";
     if (pin !== S.pin) { S.pin = pin; root.setAttribute("data-pin", pin); }
     const barTop = pin === "all" ? bh : 0;
@@ -843,8 +933,12 @@ export function createArrivals(ctx) {
     const covered = fit === "flow" ? barTop + sh : 0;
     if (covered !== S.stickyH) { S.stickyH = covered; root.style.setProperty("--tsu-arr-sticky-h", covered + "px"); }
   }
-  const ro = win && typeof win.ResizeObserver === "function" ? new win.ResizeObserver(measureFit) : null;
-  if (ro) { ro.observe(root); ro.observe(head); ro.observe(bar); ro.observe(sticky); }
+  const ro = win && typeof win.ResizeObserver === "function" ? new win.ResizeObserver(() => { measureFit(); holdAnchor(); }) : null;
+  if (ro) { ro.observe(root); ro.observe(head); ro.observe(bar); ro.observe(sticky); ro.observe(list); }
+  // Any scroll (the reader's, focus, the browser's) notes the row at the
+  // label's edge again. The browser sends at most one scroll event a frame,
+  // after the frame's own resize work, so the row noted is the one shown.
+  root.addEventListener("scroll", () => { if (!S.destroyed && S.fit === "flow") noteAnchor(); }, { capture: true, passive: true });
 
   function destroy() {
     S.destroyed = true;

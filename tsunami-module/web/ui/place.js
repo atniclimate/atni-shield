@@ -28,7 +28,7 @@ import { levelShort } from "../lib/levels.js";
 
 let instances = 0;
 const MODEL_KEYS = ["site", "mode", "state", "stations", "hazard", "hazardShown", "coastal", "clock", "noMap", "loading", "haveSites",
-  "gaugeLine", "raw", "rawById", "clockMode", "originMs"];
+  "gaugeLine", "raw", "rawById", "clockMode", "originMs", "modelFaint"];
 const CLOSE = "M6 6l12 12M18 6L6 18";
 
 function finite(v) { return typeof v === "number" && Number.isFinite(v); }
@@ -335,6 +335,9 @@ export function createPlace(ctx) {
     if (S.inited && MODEL_KEYS.every((k) => p[k] === m[k])) return;
     S.m = m;
     S.inited = true;
+    // Faint model marks (lib/winddown.js): the card's model face and words turn
+    // from amber to muted ink (ui/place.css); the unofficial label stays.
+    attr(root, "data-model", m.modelFaint === true ? "faint" : "full");
     if (!m.site || (p.site && m.site.id !== p.site.id)) S.moreSig = null;
     if (!m.site) renderHint(m);
     else renderSite(m, m.site);

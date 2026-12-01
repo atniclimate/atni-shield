@@ -483,9 +483,9 @@
    tsunami.gov stays in Details (Verify at tsunami.gov) and in the box. The
    word "Details" is kept for screen readers. No round shapes. */
 .tsu-root .tsu-band-q { display: none; }
-.tsu-root .tsu-band.tsu-band-quiet { float: right; position: relative; z-index: 1; flex-wrap: nowrap; align-items: center; column-gap: 0.375rem;
+.tsu-root .tsu-band.tsu-band-quiet { float: right; position: relative; z-index: 1; flex-wrap: wrap; max-width: calc(100% - 1.5rem); align-items: center; column-gap: 0.375rem;
   min-height: 2rem; margin: 0.5rem 0.75rem 0.25rem 0; padding: 0 0.625rem 0 0.25rem; border-radius: 0; cursor: pointer; }
-.tsu-root .tsu-band-quiet .tsu-band-lead { flex: none; padding: 0; }
+.tsu-root .tsu-band-quiet .tsu-band-lead { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; padding: 0; }
 .tsu-root .tsu-band-quiet .tsu-band-level { font-size: var(--tsu-fs-14); letter-spacing: 0.06em; }
 .tsu-root .tsu-band-quiet .tsu-band-verify,
 .tsu-root .tsu-band-quiet .tsu-band-chev { display: none; }
@@ -501,7 +501,7 @@
    context, so it keeps its own edge next to the float). Its words are
    tsunami.gov's; the second line says where they come from. A status that is
    not confirmed is ruled in amber and says why. */
-.tsu-root .tsu-status-head.tsu-status-box { display: flow-root; margin: 0.5rem 0.75rem 0.25rem; padding: 0.5rem 0.625rem; border: 1px solid var(--tsu-rule-strong); }
+.tsu-root .tsu-status-head.tsu-status-box { display: flow-root; min-inline-size: min(12rem, calc(100% - 1.5rem)); margin: 0.5rem 0.75rem 0.25rem; padding: 0.5rem 0.625rem; border: 1px solid var(--tsu-rule-strong); }
 .tsu-root .tsu-status-box .tsu-head-main { display: block; font: 700 var(--tsu-fs-15)/1.2 var(--tsu-font-display); color: var(--tsu-ink-strong); }
 .tsu-root .tsu-status-box .tsu-head-sub { display: block; margin-top: 0.25rem; font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
 .tsu-root .tsu-status-box.is-unconfirmed { border-color: var(--tsu-amber); }
@@ -561,6 +561,11 @@
 .tsu-root .tsu-status-coastal .tsu-swatch-coastal { margin: 0.25rem 0.125rem 0; }
 .tsu-root .tsu-status-coastal .tsu-glyph { margin-top: 0.3em; }
 .tsu-root .tsu-coastal-tone-problem .tsu-seg-l1 { color: var(--tsu-amber); }
+/* Phones: one folded coastal row (ui/status.js foldBtn) stands for the
+   product rows; a problem row never folds. From 48rem every row shows
+   (section 12); the phone on its side folds again (section 14). */
+.tsu-root .tsu-status-coastals > .tsu-status-coastal:not(.tsu-coastal-fold):not(.tsu-coastal-tone-problem) { display: none; }
+.tsu-root .tsu-fold-more { font-weight: 400; color: var(--tsu-ink-soft); }
 .tsu-root .tsu-status-coastal[aria-expanded="true"] .tsu-seg-chev { transform: rotate(0deg); }
 .tsu-root .tsu-status-wave { align-items: center; }
 .tsu-root .tsu-status-wave .tsu-seg-l1 { font-weight: 400; color: var(--tsu-ink); }
@@ -727,9 +732,23 @@
 /* An NWS coastal product: a square in its colour (zone fill and outline, ring). */
 .tsu-root .tsu-sw-cz::before { width: 14px; height: 12px; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); }
 .tsu-root .tsu-sw-wave::before, .tsu-root .tsu-sw-front::before { width: 18px; height: 3px; background: var(--tsu-wave); box-shadow: 0 0 0 1.5px #010B13; }
+/* The red line drawn faint (lib/winddown.js), at the map's factor. */
+.tsu-root .tsu-sw-faint::before { opacity: var(--tsu-pending-opacity); }
+/* The red line's weight by the official level ahead (lib/frontstrength.js FRONT_WIDTHS):
+   one row of three swatches at the map's own widths, phone below a 768 px map, desk from it. */
+.tsu-root .tsu-legend-weights { flex-wrap: wrap; column-gap: 1rem; row-gap: 0.25rem; }
+.tsu-root .tsu-legend-weight { display: inline-flex; align-items: center; gap: 0.375rem; }
+.tsu-root .tsu-sw-weight[data-set="phone"][data-cls="2"]::before { height: 5.5px; }
+.tsu-root .tsu-sw-weight[data-set="phone"][data-cls="1"]::before { height: 3px; }
+.tsu-root .tsu-sw-weight[data-set="phone"][data-cls="0"]::before { height: 1.5px; }
+.tsu-root .tsu-sw-weight[data-set="desk"][data-cls="2"]::before { height: 6.5px; }
+.tsu-root .tsu-sw-weight[data-set="desk"][data-cls="1"]::before { height: 3.5px; }
+.tsu-root .tsu-sw-weight[data-set="desk"][data-cls="0"]::before { height: 2px; }
 .tsu-root .tsu-sw-line::before { width: 18px; height: 2px; background: var(--tsu-ink); }
 .tsu-root .tsu-sw-now::before { width: 18px; height: 0; background: none; border-top: 2px dashed var(--tsu-ink); }
 .tsu-root .tsu-sw-iso::before { width: 18px; height: 1px; background: var(--tsu-ink-faint); }
+/* The outer edge of the model lines: a 1 px ink-faint line over a 3 px dark casing. */
+.tsu-root .tsu-sw-edge::before { width: 18px; height: 1px; background: var(--tsu-ink-faint); box-shadow: 0 0 0 1px #010B13; }
 .tsu-root .tsu-sw-reached::before { width: 18px; height: 1px; background: var(--tsu-wave); opacity: 0.6; }
 .tsu-root .tsu-sw-gauge::before { width: 8px; height: 8px; background: #010B13; border: 1.5px solid var(--tsu-ink); }
 .tsu-root .tsu-sw-source::before, .tsu-root .tsu-sw-epi::before { width: 16px; height: 16px;
@@ -773,6 +792,7 @@
 .tsu-root .tsu-wave-mid { display: contents; }
 .tsu-root .wave-clock { grid-area: clock; padding: 0.125rem 0.125rem 0; font: 700 var(--tsu-fs-14)/1.25 var(--tsu-font-body); font-variant-numeric: tabular-nums lining-nums; color: var(--tsu-ink-strong); overflow-wrap: anywhere; }
 .tsu-root .wave-clock .tsu-wave-what { font-weight: 400; font-size: var(--tsu-fs-12); color: var(--tsu-ink-soft); }
+.tsu-root .wave-clock .tsu-wave-at { white-space: nowrap; }
 .tsu-root .tsu-slider-wrap { grid-area: track; position: relative; min-width: 0; height: var(--tsu-touch); }
 /* The slider: a 2 px track, red up to the thumb (--tsu-fill, 0 to 1, set by
    the conductor), a 16 px white thumb on a dark ring, the "now" tick. */
@@ -856,12 +876,21 @@
 .tsu-root .tsu-gesture { position: absolute; z-index: 24; max-width: calc(100% - 24px); padding: 0.5rem 0.75rem; pointer-events: none; background: var(--tsu-glass-panel-solid);
   border: 1px solid var(--tsu-keyline); border-radius: var(--tsu-radius-sm); font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-strong); }
 
-/* The epicentre: an ink cross and, from 48rem, its label. */
+/* The epicentre: an ink cross in three sizes by the published magnitude (lib/plate.js
+   crossSize: "s" under 7.1 and "nr" when none is published, "m" 7.1 to 7.8, "l" 7.9 and
+   above), and its name plate at every width: the short form on phones, the long form
+   from 48rem (section 12). placeEpiPlate sets the plate's side and visibility. */
 .tsu-root .tsu-epi { position: relative; width: 18px; height: 18px; pointer-events: none; }
 .tsu-root .tsu-epi::before, .tsu-root .tsu-epi::after { content: ""; position: absolute; left: 50%; top: 50%; width: 18px; height: 2px; margin: -1px 0 0 -9px; background: var(--tsu-ink-strong); box-shadow: 0 0 0 1.5px #010B13; }
 .tsu-root .tsu-epi::before { transform: rotate(45deg); }
 .tsu-root .tsu-epi::after { transform: rotate(-45deg); }
-.tsu-root .tsu-epi-label { display: none; white-space: nowrap; padding: 0.25rem 0.375rem; font: 700 var(--tsu-fs-12)/1.1 var(--tsu-font-body); font-variant-numeric: tabular-nums; color: var(--tsu-ink-strong);
+.tsu-root .tsu-epi[data-size="s"], .tsu-root .tsu-epi[data-size="nr"] { width: 14px; height: 14px; }
+.tsu-root .tsu-epi[data-size="s"]::before, .tsu-root .tsu-epi[data-size="s"]::after, .tsu-root .tsu-epi[data-size="nr"]::before, .tsu-root .tsu-epi[data-size="nr"]::after {
+  width: 14px; height: 2px; margin: -1px 0 0 -7px; }
+.tsu-root .tsu-epi[data-size="l"] { width: 24px; height: 24px; }
+.tsu-root .tsu-epi[data-size="l"]::before, .tsu-root .tsu-epi[data-size="l"]::after { width: 24px; height: 3px; margin: -1.5px 0 0 -12px; }
+.tsu-root .tsu-epi-long { display: none; }
+.tsu-root .tsu-epi-label { display: block; white-space: nowrap; padding: 0.25rem 0.375rem; font: 700 var(--tsu-fs-12)/1.1 var(--tsu-font-body); font-variant-numeric: tabular-nums; color: var(--tsu-ink-strong);
   background: var(--tsu-glass-read); border: 1px solid var(--tsu-glass-edge); pointer-events: none; }
 
 /* Map message, loading. */
@@ -918,6 +947,8 @@
   .tsu-root .tsu-more-wide { display: inline; }
   .tsu-root .tsu-status-more.tsu-more-none-narrow { display: inline-flex; }
   .tsu-root .tsu-status-more.tsu-more-none-wide { display: none; }
+  .tsu-root .tsu-status-coastals > .tsu-status-coastal:not(.tsu-coastal-fold):not(.tsu-coastal-tone-problem) { display: flex; }
+  .tsu-root .tsu-coastal-fold { display: none; }
   .tsu-root .tsu-status-fresh { padding: 0.375rem 1.125rem 0.75rem; }
   .tsu-root .tsu-status-fresh.is-lead { padding: 0.5rem 1.125rem; }
   .tsu-root .tsu-status-seg { padding: 0.5rem 1.125rem; }
@@ -982,7 +1013,8 @@
   .tsu-root .wave-time-panel:not(.is-open) .wave-sub { display: block; }
 
   .tsu-root .maplibregl-ctrl-scale { display: block; }
-  .tsu-root .tsu-epi-label { display: block; }
+  .tsu-root .tsu-epi-short { display: none; }
+  .tsu-root .tsu-epi-long { display: inline; }
 }
 
 /* ---- 13. From 64rem: the rail ---------------------------------------------- */
@@ -1022,6 +1054,8 @@
     .tsu-root .tsu-status-notes { padding-top: 0.25rem; }
     .tsu-root .tsu-status-fresh { padding-top: 0.125rem; padding-bottom: 0.375rem; }
     .tsu-root .tsu-status-seg { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+    .tsu-root .tsu-status-coastals > .tsu-status-coastal:not(.tsu-coastal-fold):not(.tsu-coastal-tone-problem) { display: none; }
+    .tsu-root .tsu-coastal-fold { display: flex; }
     .tsu-root .tsu-listpanel { position: relative; inset: auto; visibility: visible; pointer-events: auto; z-index: auto; display: block; }
     .tsu-root .tsu-listpanel-bar { display: none; }
     .tsu-root .tsu-listslot { display: block; overflow: visible; }
@@ -1043,6 +1077,12 @@
     .tsu-root .tsu-details, .tsu-root .map-legend { inset: 8px calc(var(--tsu-touch) + 16px) 8px 8px; width: auto; max-height: none; }
     /* No room for the scale between the time bar and the cells. */
     .tsu-root .maplibregl-ctrl-scale { display: none; }
+    /* The bar drops R7's line: the plate by the cross names the earthquake on this
+       screen. The fade's words stay (the stack's red-line row is hidden from 48rem). */
+    .tsu-root .wave-sub .tsu-wave-only { display: none; }
+    /* A phone: the short name plate, no origin time (owner answer 3, Q3). */
+    .tsu-root .tsu-epi-short { display: inline; }
+    .tsu-root .tsu-epi-long { display: none; }
   }
 }
 
@@ -1101,7 +1141,7 @@
   .tsu-root .tsu-badge.tsu-lvl-cancelled { color: CanvasText; background: Canvas; }
   .tsu-root .tsu-glyph, .tsu-root .tsu-tag::before, .tsu-root .tsu-conn::before { border-color: CanvasText; color: CanvasText; }
   .tsu-root .tsu-status-seg, .tsu-root .tsu-ctl-btn, .tsu-root .tsu-ctl-zoom, .tsu-root .wave-time-panel, .tsu-root .tsu-sheet, .tsu-root .tsu-win, .tsu-root .map-legend,
-  .tsu-root .tsu-readout, .tsu-root .tsu-cue, .tsu-root .tsu-pin-btn, .tsu-root .tsu-combo-list { border: 1px solid CanvasText; }
+  .tsu-root .tsu-readout, .tsu-root .tsu-cue, .tsu-root .tsu-pin-btn, .tsu-root .tsu-combo-list, .tsu-root .tsu-epi-label { border: 1px solid CanvasText; }
   .tsu-root [aria-pressed="true"], .tsu-root [aria-expanded="true"].tsu-ctl-btn, .tsu-root [aria-expanded="true"].tsu-band-door, .tsu-root .tsu-ctl-btn.active,
   .tsu-root .tsu-combo-active, .tsu-root .tsu-cue-hot, .tsu-root [aria-selected="true"][role="option"] {
     forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
@@ -1128,7 +1168,9 @@
   .tsu-root .tribal-map, .tsu-root .tsu-ctl, .tsu-root .map-legend, .tsu-root .wave-time-panel, .tsu-root .tsu-readout, .tsu-root .tsu-cues, .tsu-root .tsu-cross, .tsu-root .tsu-gesture,
   .tsu-root .tsu-win, .tsu-root .tsu-pin, .tsu-root .tsu-status-wave, .tsu-root .tsu-band-door, .tsu-root .tsu-seg-chev, .tsu-root .tsu-find, .tsu-root .tsu-listpanel-bar,
   .tsu-root .map-loading, .tsu-root .tsu-map-msg, .tsu-root .tsu-sheet-grip, .tsu-root .tsu-sheet[data-mode="hint"], .tsu-root .tsu-hazard-cap, .tsu-root .tsu-epi, .tsu-root .tsu-epi-label,
-  .tsu-root .maplibregl-popup, .tsu-root .maplibregl-control-container { display: none !important; }
+  .tsu-root .maplibregl-popup, .tsu-root .maplibregl-control-container, .tsu-root .tsu-coastal-fold { display: none !important; }
+  /* Paper lists every coastal product, as a desktop does. */
+  .tsu-root .tsu-status-coastals > .tsu-status-coastal:not(.tsu-coastal-fold) { display: flex !important; }
   .tsu-root .tsu-mapfoot { position: static; display: block; width: auto; max-height: none !important; }
   .tsu-root .tsu-sheet { position: static; max-height: none !important; border: 1px solid #000000; background: #FFFFFF; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; break-inside: avoid; }
   .tsu-root .tsu-sheet-body { overflow: visible; }

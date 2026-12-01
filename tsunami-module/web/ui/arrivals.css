@@ -195,10 +195,14 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-/* The browser's own scroll anchoring keeps the reader's row in place when a
-   font swap or a wrap changes heights above it; the component's keyed
-   anchoring (by site id) covers browsers without it. The bar and the label
-   line are never an anchor. */
+/* Scroll anchoring. While the bar and the label line stick over the top of
+   the box ("flow"), the browser's own anchoring would hold a row under the
+   bar, not the row at the label's edge, so the component holds that row
+   itself, by site id (ui/arrivals.js noteAnchor, holdAnchor), whenever the
+   list changes size: a font swap, a wrap, new words. Without sticky lines the
+   browser's own anchoring holds the row; the clock tick anchors by site id
+   only where the browser has none (runClock). The bar and the label line are
+   never an anchor. */
 .tsu-root .tsu-arr[data-fit="flow"] .tsu-arr-body { overflow: visible; min-height: auto; }
 
 .tsu-root .tsu-arr-sticky {
@@ -263,6 +267,9 @@
 .tsu-root .tsu-arr-st { color: var(--tsu-ink); }
 .tsu-root .tsu-arr-x { display: inline-flex; gap: 6px; align-items: flex-start; min-width: 0; }
 .tsu-root .tsu-arr-x-model { color: var(--tsu-amber); }
+/* Model marks drawn faint (lib/winddown.js): the model words lose their amber.
+   A colour, not an opacity, so 12 px text keeps its contrast. */
+.tsu-root .tsu-arr[data-model="faint"] .tsu-arr-x-model { color: var(--tsu-ink-muted); }
 .tsu-root .tsu-arr-x-warn { color: var(--tsu-amber); font-weight: 700; }
 .tsu-root .tsu-arr-x-info { color: var(--tsu-ink-soft); }
 .tsu-root .tsu-arr-x .tsu-arr-g { margin-top: 0.22em; }

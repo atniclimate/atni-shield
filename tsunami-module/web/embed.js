@@ -20,13 +20,13 @@
 // analytics, no outside hosts. Levels are shown as the API sends them; see
 // lib/sites.js and lib/status.js for the guards.
 
-import { UNOFFICIAL_LABEL, levelLong } from "./lib/levels.js";
+import { UNOFFICIAL_LABEL, levelLong, levelRank } from "./lib/levels.js";
 import { fmtDuration, fmtUtc, fmtUtcClock, makeClock, parseTime } from "./lib/time.js";
 import { fmtLatLon, fmtNumber, fmtText } from "./lib/format.js";
 import { filterSites, normalizeRegion, regionLabel, siteViews, sortByEta } from "./lib/sites.js";
 import { buildSearchIndex, searchEntries } from "./lib/search.js";
 import {
-  HAZARD_ZONE_CAVEAT, bannerView, dropsModelFiles, eventView, missingLayersText, modelErrorText, officialRegionLevel, stationViews, usableState
+  HAZARD_ZONE_CAVEAT, bannerView, dropsModelFiles, eventView, missingLayersText, modelErrorText, noModelView, officialRegionLevel, stationViews, usableState
 } from "./lib/status.js";
 import { geoMessage, haversineKm, nearestSite } from "./lib/tracking.js";
 import { sheetReduce, swipeAction, tapRadiusKm, tapText, tsunamiNamedView } from "./lib/ui.js";
@@ -36,14 +36,18 @@ import {
 } from "./lib/wavefront.js";
 import { ONCE, POLLED, endpointUrl, fetchJson, normalizeOptions, relativeToBase, solutionKey } from "./lib/data.js";
 import {
-  MAP_COLOURS, MARK_ZOOM, PICK_LAYERS, PICK_REACH, SELECTED_LAYERS, SHELF_PAINT, alsoNearText, epicentreLabel, gaugeFeatures,
-  keyRows, markCounts, markFeatures, markLayers, pickMark, readoutView, selectedFilter, swatchCircles, tapPlan, uncheckedRegions
+  FADE, MAP_COLOURS, MARK_ZOOM, MODEL_RING_OPACITY, PICK_LAYERS, PICK_REACH, SELECTED_LAYERS, SHELF_PAINT, alsoNearText, gaugeFeatures, grainRadius,
+  keyRows, markCounts, markFeatures, markLayers, markProps, markReach, pickMark, readoutView, selectedFilter, swatchCircles, tapPlan, uncheckedRegions
 } from "./lib/marks.js";
 import {
-  FALLBACK_DOMAIN, cameraWithPadding, clampCentre, clickPlan, edgeCue, epicentreFrame, frameCamera, frameState, freeArea,
-  layoutCues, nudge, placesFrame, project, readoutPlace, visibleAt, wheelPolicy, wrapNear, zoomFloor
+  FALLBACK_DOMAIN, basinFrame, cameraWithPadding, clampCentre, clickPlan, domainOutline, edgeCue, epicentreFrame, frameCamera, frameState, freeArea,
+  layoutCues, nudge, placesFrame, project, readoutPlace, refitOnLines, visibleAt, wheelPolicy, wrapNear, zoomFloor
 } from "./lib/mapview.js";
-import { clockCheck, nameQualifiers } from "./lib/arrivals.js";
+import { clockCheck, nameQualifiers, zoneOf } from "./lib/arrivals.js";
+import { timeBarClock } from "./lib/timebar.js";
+import { fadeView } from "./lib/winddown.js";
+import { crossSize, plateGap, plateSide, plateWords } from "./lib/plate.js";
+import { frontInputKey, frontStrength, frontWidthSet, frontWidths, frontWords } from "./lib/frontstrength.js";
 import { nearestGaugeLine } from "./lib/gauges.js";
 import { createStatus } from "./ui/status.js";
 import { createSections } from "./ui/sections.js";
@@ -181,10 +185,26 @@ export function mount(element, options) {
     moved: false, partialBuild: null, otherEvent: false,
     // the map: pointer, hover, read-out and camera (see the map section)
     pointer: null, wheelArmed: false, hover: null, hoverKey: null, hoverFrom: null, hoverState: null, readoutMuted: null,
-    readoutText: "", cross: false, free: null, applied: null, domain: FALLBACK_DOMAIN, domainFor: null, constrained: false,
+    readoutText: "", cross: false, free: null, applied: null, appliedOn: null, domain: FALLBACK_DOMAIN, domainFor: null, constrained: false,
+    // domainFrom: "lines" when S.domain is the model lines' own bounds, else "fallback";
+    // resetBasin: the Reset cell is in its Basin state (syncResetState writes it)
+    domainFrom: "fallback", resetBasin: false,
     propsById: new Map(), qualifiers: new Map(), stationById: new Map(), setFor: {}, clockMode: "local",
     clickTimer: null, revealTimer: null, sayTimer: null, lastSaid: "", tapFrame: null, epiKey: null, epiLabelMarker: null,
-    padPending: false, roOn: false, roFull: null, roCompact: null, epiCueKey: ""
+    padPending: false, roOn: false, roFull: null, roCompact: null, epiCueKey: "",
+    // epiCueOn: an edge cue names the earthquake (updateEpiCue); epiSize: the cross's
+    // size class (lib/plate.js crossSize). placeEpiPlate reads both.
+    epiCueOn: false, epiSize: "nr",
+    // The model marks drawn faint (lib/winddown.js), decided once per payload
+    // from the records; fadePainted is what the map was last painted with
+    // (addLayers paints full strength).
+    fade: fadeView(null), fadePainted: false,
+    // The red line's weight by the official level for the coast ahead
+    // (lib/frontstrength.js), decided once per payload (state, places or lines),
+    // never on the tick. frontFor: what it was built from; frontWords: its words;
+    // frontKey: [lines, frontInputKey] the result was computed from;
+    // frontPainted: [result, width set] the map was last painted with.
+    front: frontStrength(null, [], null), frontFor: [], frontKey: null, frontWords: frontWords(null, null), frontPainted: null
   };
 
   // ---- small DOM helpers ---------------------------------------------------
@@ -282,7 +302,8 @@ export function mount(element, options) {
     plus: "M12 5v14M5 12h14",
     minus: "M5 12h14",
     key: "M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10",
-    reset: "M3 12a9 9 0 109-9M3 4v5h5"
+    reset: "M3 12a9 9 0 109-9M3 4v5h5",
+    basin: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"
   };
 
   const root = h("div", { class: "tsu-root", lang: "en" });
@@ -328,7 +349,7 @@ export function mount(element, options) {
     onAreaClear: () => setRegion(S.region, true),
     onChange: () => {
       const view = arrivals.getView();
-      if (view.mode !== S.clockMode) { S.clockMode = view.mode; refreshReadout(); renderSheet(); }
+      if (view.mode !== S.clockMode) { S.clockMode = view.mode; refreshReadout(); renderSheet(); renderTime(); }
     }
   });
 
@@ -400,7 +421,16 @@ export function mount(element, options) {
   const keyBtn = ctlBtn("tsu-ctl-key", "Key", null, ICON.key, { "aria-expanded": "false", "aria-controls": legendId });
   keyBtn.addEventListener("click", () => setLegendOpen(!S.legendOpen, "into"));
   const centerBtn = ctlBtn("tsu-ctl-reset", "Reset", "Reset map view", ICON.reset);
-  centerBtn.addEventListener("click", () => { closePopup(); openingView(true); });
+  centerBtn.addEventListener("click", () => {
+    closePopup();
+    // Read the state first: a jump (reduced motion) ends its move at once, and the
+    // moveend rewrites the cell.
+    const basin = S.resetBasin;
+    if (basin) basinView(true);
+    else openingView(true);
+    S.lastSaid = "";
+    sayMap(basin ? "Showing the whole area of the model lines." : "Showing the places.");
+  });
   const zoomInBtn = ctlBtn("tsu-ctl-zoom-in", null, "Zoom in", ICON.plus);
   const zoomOutBtn = ctlBtn("tsu-ctl-zoom-out", null, "Zoom out", ICON.minus);
   zoomInBtn.addEventListener("click", () => { if (S.mapReady) S.map.zoomIn({ duration: reducedMotion ? 0 : 250 }); });
@@ -507,7 +537,22 @@ export function mount(element, options) {
     measure();
     coverStage();
     onMapResize();
+    keepCoastalFocus();
   }) : null;
+  // The coastal fold (phones) and the product rows (wider) swap by the sheet
+  // alone. When a resize or a rotation hides the one that has focus, focus
+  // moves to its visible counterpart: the fold to the first product row, a
+  // product row to the fold.
+  function keepCoastalFocus() {
+    const a = doc.activeElement;
+    if (!a || !status.el.contains(a) || a.getClientRects().length) return;
+    const fk = a.getAttribute("data-fk") || "";
+    if (fk.indexOf("status-coastal-") !== 0 || fk === "status-coastal-problem") return;
+    const to = fk === "status-coastal-fold"
+      ? status.el.querySelector(".tsu-status-coastal:not(.tsu-coastal-fold):not(.tsu-coastal-tone-problem)")
+      : status.el.querySelector("[data-fk='status-coastal-fold']");
+    if (to && to.getClientRects().length) to.focus({ preventScroll: true });
+  }
   if (resizeObserver) {
     for (const el of [elLocal, elConn, elNamed, elMapFoot, status.el, elShell, elCtl, elLegend, status.panel, elWavePanel, elSheet, elHazardNote]) resizeObserver.observe(el);
   }
@@ -719,6 +764,10 @@ export function mount(element, options) {
       made.state = d.state;
       made.czones = d.coastal_zones;
       if (stateChanged) S.coastalIndex = coastalSiteIndex(d.state || null, S.views);
+      // Model marks go faint on the official record of a cancellation or final
+      // message, or when every window is before the copy's data time while no
+      // official alert is in force. Records only: never the device clock.
+      if (stateChanged) S.fade = fadeView(d.state || null, [...S.rawById.values()]);
       S.czones = coastalZoneFeatures(d.state || null, d.coastal_zones || null);
       S.ringIndex = ringIndex(S.coastalIndex, S.views, S.czones.drawn);
     }
@@ -729,6 +778,21 @@ export function mount(element, options) {
     if (made.isochrones !== d.isochrones) {
       made.isochrones = d.isochrones;
       S.isoIndex = isochroneIndex(d.isochrones);
+    }
+    // The red line's weight: once per payload, when the state, the places or the
+    // lines are new objects. The official levels only: no window, fade or clock.
+    // A poll makes new objects even when nothing moved, so the result is kept
+    // (same object, so the map is sent nothing) while the lines are the same
+    // object and everything frontStrength reads is the same (frontInputKey).
+    const frontFor = [d.isochrones || null, S.views, d.state || null];
+    if (!frontFor.every((k, i) => k === S.frontFor[i])) {
+      S.frontFor = frontFor;
+      const key = frontInputKey(S.views, d.state || null);
+      if (S.frontKey === null || S.frontKey[0] !== frontFor[0] || S.frontKey[1] !== key) {
+        S.frontKey = [frontFor[0], key];
+        S.front = frontStrength(d.isochrones || null, S.views, d.state || null);
+        S.frontWords = frontWords(S.front, eventView(d.state || null));
+      }
     }
     if (S.selectedId && !S.viewById.has(S.selectedId)) { S.selectedId = null; S.sheet = sheetReduce(S.sheet, "clear"); }
     const max = S.isoIndex.last === null ? 0 : S.isoIndex.last;
@@ -1094,15 +1158,19 @@ export function mount(element, options) {
       setKids(elWaveSub, S.loading ? "Loading the modelled wave lines." : "No modelled wave lines were received, so there is no wave line to show.");
       return;
     } else {
-      const at = origin === null ? "origin time not reported" : fmtUtc(origin + S.t * 60000);
       const front = frontAt(S.isoIndex, S.t);
-      slider.setAttribute("aria-valuetext", fmtDuration(S.t) + " after the earthquake, " + at);
-      // One short line: elapsed time first, clock time after; "modelled"
-      // because the wave line is this module's estimate, not an observation.
-      setKids(elWaveClock,
-        h("span", { class: "tsu-wave-plus" }, "+" + fmtDuration(S.t)),
-        " " + (origin === null ? at : fmtUtcClock(origin + S.t * 60000)),
-        h("span", { class: "tsu-wave-what" }, front.before ? " - before the first modelled line" : " - modelled wave"));
+      // Clock time first, in the chosen place's own zone as sent (Local) or
+      // UTC, then the elapsed time; "modelled" because the wave line is this
+      // module's estimate, not an observation (lib/timebar.js).
+      const { clock, rest, valuetext } = timeBarClock({
+        originMs: origin, minutes: S.t,
+        place: S.selectedId != null ? zoneOf(S.rawById.get(S.selectedId)) : null,
+        mode: S.clockMode, dayRefMs: S.clock.referenceMs, before: front.before,
+        // "line weight not shown" on the first screen whenever the weight is not drawn.
+        weightNote: S.frontWords.timeNote
+      });
+      setKids(elWaveClock, clock ? h("span", { class: "tsu-wave-at" }, clock) : null, " ", h("span", { class: "tsu-wave-what" }, rest));
+      slider.setAttribute("aria-valuetext", valuetext);
     }
     let nowText;
     if (nowMin === null) nowText = "Now: no reference time reported.";
@@ -1110,7 +1178,22 @@ export function mount(element, options) {
     else if (marker.where === "after_end") nowText = "Now (" + fmtUtc(S.clock.now()) + ") is after the modelled period.";
     else if (following) nowText = "Following now (" + fmtUtcClock(S.clock.now()) + ", +" + fmtDuration(nowMin) + "). The line moves in " + S.isoIndex.step + " min steps.";
     else nowText = "Now is " + fmtUtcClock(S.clock.now()) + ", +" + fmtDuration(nowMin) + ".";
-    setKids(elWaveSub, "Modelled wavefront, unofficial. " + nowText);
+    // R7, one earthquake: the hour lines and the red line belong to the only earthquake
+    // with model lines, named by its plate's short magnitude (no "(mww)", so the brackets
+    // never nest) and the record's place.
+    const state = S.data.state || null;
+    const ev = eventView(state);
+    const words = ev && !noModelView(state) ? plateWords(ev) : null;
+    const only = words ? "Hour lines and red line: the only earthquake with model lines (" + words.short + ", " + ev.place + "). " : null;
+    // One order (BUILD_CONTRACT 2.6): R7's line, the fade's short words when faint, today's
+    // text, then the line weight in words, heard only (its visible form is the Key). R7's
+    // line carries a class: a phone on its side leaves it out of the bar (tsunami.css
+    // section 14), where the plate by the cross names the earthquake. The fade's words
+    // stay: from 48rem the bar is the only place on screen that says them.
+    setKids(elWaveSub, only ? h("span", { class: "tsu-wave-only" }, only) : null,
+      S.fade.faint ? S.fade.short + ". " : null,
+      "Modelled wavefront, unofficial. " + nowText,
+      S.frontWords.sr ? h("span", { class: "tsu-sr-only" }, " " + S.frontWords.sr) : null);
   }
 
   function retryButton() {
@@ -1184,6 +1267,8 @@ export function mount(element, options) {
   function waveText() {
     const n = currentNowMinutes();
     if (S.noMap || !S.layers.wavefront || !S.isoIndex.minutes.length || n === null) return null;
+    // Faint marks: the red-line row says why, in the record's words.
+    if (S.fade.faint) return S.fade.short;
     const f = frontAt(S.isoIndex, n);
     if (f.before) return "Red line: modelled wave, first line at +" + fmtDuration(S.isoIndex.first) + ", unofficial";
     if (f.beyond) return "Red line: the modelled wave has left the modelled area, unofficial";
@@ -1236,7 +1321,7 @@ export function mount(element, options) {
       views: S.views, rawById: S.rawById, coastalIndex: S.coastalIndex, state: S.data.state || null,
       region: S.region, area: S.area, selectedId: S.selectedId, clock: S.clock,
       loading: S.loading, sitesLoaded: !!S.data.sites, sitesError: S.loadErrors.sites || null,
-      modelError: modelErrorText(S.data.state || null), originMs: parseTime(originTime())
+      modelError: modelErrorText(S.data.state || null), originMs: parseTime(originTime()), modelFaint: S.fade.faint
     });
     // The first time the list has rows it opens at "now".
     if (!S.listScrolledToNow && !S.listTouched && S.views.length && !(listIsPanel() && !S.listOpen)) {
@@ -1277,7 +1362,7 @@ export function mount(element, options) {
       site, mode: S.sheet, state: S.data.state || null, stations: S.stations, hazard: S.data.hazard_zones || null,
       hazardShown: !!S.layers.hazard, coastal: S.coastalIndex, clock: S.clock, noMap: !!S.noMap,
       loading: S.loading, haveSites: S.views.length > 0, rawById: S.rawById, gaugeLine: placeGaugeLine(site),
-      clockMode: S.clockMode, originMs: parseTime(originTime())
+      clockMode: S.clockMode, originMs: parseTime(originTime()), modelFaint: S.fade.faint
     });
     // The peek shows the whole answer (the window, its label, the official
     // line and the model line with its range) where the map can spare the
@@ -1393,6 +1478,8 @@ export function mount(element, options) {
     renderFindMsg();
     renderSheet();
     renderSections();
+    // The time bar's clock is the chosen place's own zone (Local).
+    renderTime();
     updateMapSelection(from === "list" || from === "select" ? "fly" : from === "map" || from === "tap" ? "reveal" : null);
     if (S.selectedId && S.hoverFrom === "row" && S.hover && S.hover.id === S.selectedId) hoverFromRow(null);
     if (from === "list" && S.selectedId) {
@@ -1422,6 +1509,7 @@ export function mount(element, options) {
       S.selectedId = null;
       S.sheet = sheetReduce(S.sheet, "clear");
       updateMapSelection(null);
+      renderTime();
     }
     renderStatus();
     renderList();
@@ -1648,8 +1736,10 @@ export function mount(element, options) {
 
   // A key swatch drawn the way the map draws the mark (lib/marks.js).
   function keySwatch(key) {
-    const css = { front: "tsu-sw-wave", hour: "tsu-sw-iso", epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal" };
+    const css = { front: "tsu-sw-wave", fade: "tsu-sw-wave tsu-sw-faint", hour: "tsu-sw-iso", edge: "tsu-sw-edge", epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal" };
     if (css[key]) return h("span", { class: "legend-swatch " + css[key], "aria-hidden": "true" });
+    // A line of words under a swatch row: an empty swatch keeps the text in line.
+    if (key === "weight-note") return h("span", { class: "legend-swatch", "aria-hidden": "true" });
     if (key.slice(0, 3) === "cz:") return h("span", { class: "legend-swatch tsu-sw-cz", "data-cz": key.slice(3), "aria-hidden": "true" });
     const ns = "http://www.w3.org/2000/svg";
     const svg = doc.createElementNS(ns, "svg");
@@ -1683,18 +1773,55 @@ export function mount(element, options) {
       unchecked: uncheckedRegions(S.data.state || null),
       coastal: coastalKeyRows(S.czones, S.ringIndex)
     });
+    // Faint model marks: why, in the record's words, under the red line's row.
+    if (S.fade.faint) {
+      const at = rows.findIndex((r) => r.key === "front");
+      if (at >= 0) rows.splice(at + 1, 0, { key: "fade", group: rows[at].group, swatch: "fade", text: S.fade.keyText, count: null, countText: null });
+    }
+    // The red line's weight (lib/frontstrength.js), under the red line's rows, while
+    // there is a map with lines: the swatch row and the short line, then the full
+    // sentence and the line by region; or the one "not shown" sentence.
+    const weightSet = frontWidthSet(elMap.clientWidth);
+    if (!S.noMap && sliderMax() > 0) {
+      let at = rows.findIndex((r) => r.key === "front");
+      if (at >= 0) {
+        if (rows[at + 1] && rows[at + 1].key === "fade") at += 1;
+        const fw = S.frontWords;
+        const group = rows[at].group;
+        const extra = (fw.keyLine1.length ? [{ key: "weight", group, text: fw.keyLine1.map((s) => s.text).join(", ") }] : [])
+          .concat([fw.keyLine2, fw.keyFull, fw.sr].filter((t, i, all) => t && all.indexOf(t) === i)
+            .map((text) => ({ key: "weight-note", group, text })));
+        rows.splice(at + 1, 0, ...extra.map((r) => Object.assign({ swatch: r.key, count: null, countText: null }, r)));
+      }
+    }
+    // The outer edge of the model lines, only while it is drawn.
+    if (!S.noMap && S.layers.wavefront && S.domainFrom === "lines") {
+      const at = rows.findIndex((r) => r.key === "hour");
+      if (at >= 0) {
+        rows.splice(at + 1, 0, { key: "edge", group: rows[at].group, swatch: "edge", count: null, countText: null,
+          text: "Thin grey line at sea: the outer edge of this page's model lines for this earthquake. Outside it there are no model lines or times." });
+      }
+    }
     const extras = [
       S.layers.areas ? ["tsu-sw-area", "Outline: Tribal lands"] : null,
       S.layers.hazard ? ["tsu-sw-hazard", "Dashed outline: official hazard zone (" + HAZARD_ZONE_CAVEAT + ")"] : null,
       S.me ? ["tsu-sw-me", "Blue dot: your location (kept in this browser)"] : null
     ].filter(Boolean);
-    const sig = JSON.stringify([rows.map((r) => [r.key, r.text, r.countText]), extras]);
+    const sig = JSON.stringify([rows.map((r) => [r.key, r.text, r.countText]), extras, weightSet]);
     if (sig !== S.legendSig) {
       S.legendSig = sig;
       const nodes = [];
       let group = null;
       for (const r of rows) {
         if (r.group !== group) { group = r.group; nodes.push(h("p", { class: "tsu-legend-group" }, group)); }
+        if (r.key === "weight") {
+          // Three swatches drawn at the map's own widths (FRONT_WIDTHS), heaviest first.
+          nodes.push(h("div", { class: "legend-item tsu-legend-weights" }, S.frontWords.keyLine1.map((s) =>
+            h("span", { class: "tsu-legend-weight" },
+              h("span", { class: "legend-swatch tsu-sw-wave tsu-sw-weight", "data-set": weightSet, "data-cls": String(s.cls), "aria-hidden": "true" }),
+              h("span", null, s.text)))));
+          continue;
+        }
         nodes.push(h("div", { class: "legend-item" }, keySwatch(r.key), h("span", { class: "tsu-legend-text" }, r.text),
           r.countText ? h("span", { class: "tsu-legend-count" }, r.countText) : null));
       }
@@ -1876,16 +2003,29 @@ export function mount(element, options) {
 
   // ---- layers ---------------------------------------------------------------------------
 
+  // Hour lines at basin zoom; every 15 minutes from the coast band. `k` scales
+  // every output (FADE when the model marks are faint).
+  const isHour = ["==", ["%", ["get", "minutes"], 60], 0];
+  const isoOpacity = (k) => ["interpolate", ["linear"], ["zoom"], 4.4, ["case", isHour, 0.5 * k, 0], 5.4, ["case", isHour, 0.5 * k, 0.28 * k]];
+
   function addLayers() {
     const map = S.map;
     const src = (id, extra) => map.addSource(id, Object.assign({ type: "geojson", data: EMPTY_FC }, extra || {}));
-    ["land", "hazard", "czones", "areas", "iso", "quake", "me"].forEach((id) => src(id));
+    // "iso-str": the red line in pieces weighted by the official level ahead
+    // (lib/frontstrength.js), or the plain lines when the weight is not shown.
+    ["land", "hazard", "czones", "areas", "iso", "iso-str", "quake", "me"].forEach((id) => src(id));
     // Promoted ids: the hover feature-state and the selected filter survive every setData.
     src("sites", { promoteId: "site_id" });
     src("gauges", { promoteId: "station_id" });
 
     // Land in its own grey with no outline: the coast is the fill edge, and the 180
     // degree cut in the land layer no longer draws a line across Chukotka.
+    // The outer edge of the model lines (lib/mapview.js domainOutline), under the land so
+    // it shows at sea only; solid, on a dark casing. The depth images go under it
+    // (updateBathymetry). Bottom to top: bathy-*, domain-edge-case, domain-edge, land-fill.
+    src("domain-edge");
+    map.addLayer({ id: "domain-edge-case", type: "line", source: "domain-edge", paint: { "line-color": C.base, "line-width": 3, "line-opacity": 0.7 } });
+    map.addLayer({ id: "domain-edge", type: "line", source: "domain-edge", paint: { "line-color": C.inkFaint, "line-width": 1, "line-opacity": 1 } });
     map.addLayer({ id: "land-fill", type: "fill", source: "land", paint: { "fill-color": C.land, "fill-antialias": true } });
     // Official hazard zones (off until the reader turns them on): ink, dashed. Never a
     // level colour; the scenario label stays on the map while they are shown.
@@ -1903,19 +2043,17 @@ export function mount(element, options) {
     map.addLayer({ id: "areas-fill", type: "fill", source: "areas", minzoom: 6, filter: isArea, paint: { "fill-color": C.ink, "fill-opacity": 0.05 } });
     map.addLayer({ id: "areas-line", type: "line", source: "areas", minzoom: 6, filter: isArea, paint: { "line-color": C.ink, "line-width": 0.75, "line-opacity": 0.45 } });
 
-    // Hour lines at basin zoom; every 15 minutes from the coast band.
-    const isHour = ["==", ["%", ["get", "minutes"], 60], 0];
-    const isoOpacity = (hour, quarter) => ["interpolate", ["linear"], ["zoom"], 4.4, ["case", isHour, hour, 0], 5.4, ["case", isHour, hour, quarter]];
     const none = ["==", ["get", "minutes"], -1];
     map.addLayer({ id: "iso-context", type: "line", source: "iso", filter: ["==", ["get", "major"], true],
-      paint: { "line-color": C.inkFaint, "line-width": ["case", isHour, 1, 0.6], "line-opacity": isoOpacity(0.5, 0.28) } });
-    map.addLayer({ id: "iso-passed", type: "line", source: "iso", filter: none, paint: { "line-color": C.inkFaint, "line-width": 0.9, "line-opacity": isoOpacity(0.5, 0.28) } });
+      paint: { "line-color": C.inkFaint, "line-width": ["case", isHour, 1, 0.6], "line-opacity": isoOpacity(1) } });
+    map.addLayer({ id: "iso-passed", type: "line", source: "iso", filter: none, paint: { "line-color": C.inkFaint, "line-width": 0.9, "line-opacity": isoOpacity(1) } });
     map.addLayer({ id: "iso-now", type: "line", source: "iso", filter: none, paint: { "line-color": C.ink, "line-width": 1.8, "line-dasharray": [2, 2] } });
     // Coastal alert rings sit under the front, so the wave stays the loudest line.
     const coarse = coarsePointer();
     for (const spec of markLayers({ C, coarse, part: "under" })) map.addLayer(spec);
-    map.addLayer({ id: "iso-front-case", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.base, "line-width": 6, "line-opacity": 0.7 } });
-    map.addLayer({ id: "iso-front", type: "line", source: "iso", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.wave, "line-width": 3 } });
+    // The red line and its casing: widths by piece class (paintFrontWidths); 3 and 6 until then.
+    map.addLayer({ id: "iso-front-case", type: "line", source: "iso-str", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.base, "line-width": 6, "line-opacity": 0.7 } });
+    map.addLayer({ id: "iso-front", type: "line", source: "iso-str", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.wave, "line-width": 3 } });
 
     // Candidate rupture patches: ink and dashed, not magenta. The epicentre is its marker
     // (updateEpicentreLabel), an ink cross.
@@ -1929,6 +2067,21 @@ export function mount(element, options) {
     // The reader's own position, drawn only after they ask for it.
     map.addLayer({ id: "me-halo", type: "circle", source: "me", paint: { "circle-radius": 13, "circle-color": "rgba(255,255,255,0.18)", "circle-stroke-color": C.white, "circle-stroke-width": 1.5 } });
     map.addLayer({ id: "me-dot", type: "circle", source: "me", paint: { "circle-radius": 5.5, "circle-color": "#3B82F6", "circle-stroke-color": C.white, "circle-stroke-width": 2 } });
+  }
+
+  // The red line's widths: by piece class when the weight is shown, else 3 and 6. The set
+  // (phone or desk) follows the map's own width, never the rail or the text size. Painted
+  // only when the result or the set changed; returns whether it painted.
+  function paintFrontWidths() {
+    if (!S.mapReady) return false;
+    const set = frontWidthSet(elMap.clientWidth);
+    const prev = S.frontPainted;
+    if (prev && prev[0] === S.front && prev[1] === set) return false;
+    S.frontPainted = [S.front, set];
+    const w = frontWidths(S.front, set);
+    S.map.setPaintProperty("iso-front", "line-width", w.line);
+    S.map.setPaintProperty("iso-front-case", "line-width", w.casing);
+    return true;
   }
 
   function updateMapData() {
@@ -1952,18 +2105,49 @@ export function mount(element, options) {
     set("czones", [S.czones.fc], () => S.czones.fc);
     set("areas", [d.site_areas], () => d.site_areas);
     set("iso", [d.isochrones], () => d.isochrones);
+    set("iso-str", [S.front], () => S.front.pieces);
+    paintFrontWidths();
     set("quake", [d.source], () => d.source);
     set("sites", [S.views, S.ringIndex], () => markFeatures(S.views, S.ringIndex));
     set("gauges", [S.stations], () => gaugeFeatures(S.stations));
+    // The fade, outside the identity cache: a payload that came before the map
+    // was ready is painted here when it is.
+    if (S.fadePainted !== S.fade.faint) {
+      const faint = S.fade.faint;
+      const k = faint ? FADE : 1;
+      map.setPaintProperty("iso-front", "line-opacity", k);
+      map.setPaintProperty("iso-front-case", "line-opacity", faint ? 0.3 : 0.7);
+      map.setPaintProperty("iso-context", "line-opacity", isoOpacity(k));
+      map.setPaintProperty("iso-passed", "line-opacity", isoOpacity(k));
+      map.setPaintProperty("iso-now", "line-opacity", k);
+      map.setPaintProperty("mk-model", "circle-stroke-opacity", faint ? MODEL_RING_OPACITY.faint : MODEL_RING_OPACITY.full);
+      map.setPaintProperty("domain-edge-case", "line-opacity", 0.7 * k);
+      map.setPaintProperty("domain-edge", "line-opacity", k);
+      S.fadePainted = faint;
+    }
     S.propsById = new Map(((d.sites && d.sites.features) || []).map((f) => [f && f.properties ? f.properties.site_id : null, (f && f.properties) || {}]));
     S.stationById = new Map(S.stations.map((s) => [String(s.id), s]));
     S.qualifiers = nameQualifiers(S.views);
     // The modelled area (every isochrone vertex) for the view limit, once per payload.
     if (S.domainFor !== (d.isochrones || null)) {
       S.domainFor = d.isochrones || null;
-      S.domain = (d.isochrones && bounds360(collectionPoints(d.isochrones))) || FALLBACK_DOMAIN;
+      const bounds = d.isochrones ? bounds360(collectionPoints(d.isochrones)) : null;
+      const from = S.domainFrom;
+      S.domain = bounds || FALLBACK_DOMAIN;
+      S.domainFrom = d.isochrones && bounds ? "lines" : "fallback";
+      // A slow load: the opening view on screen was framed on the fallback box. It is
+      // framed again with the lines' own box, as a fast load frames it (lib/mapview.js
+      // refitOnLines: first load only, same earthquake, the reader has not moved the map).
+      // Asked before the new view limit, whose centre clamp can move the camera.
+      const refit = refitOnLines({ firstLoad: S.loading, moved: S.moved, moving: map.isMoving(), framedOn: S.appliedOn,
+        domainFrom: S.domainFrom, event: eventIdOf(d.state), cam: camNow(), applied: S.applied });
       applyViewLimit();
+      if (refit) openingView(false);
+      syncResetState();
+      if (S.domainFrom !== from) renderLegend();
     }
+    // The edge is drawn only from the lines (outside it there are none).
+    set("domain-edge", [S.domain, S.domainFrom], () => (S.domainFrom === "lines" ? domainOutline(S.domain) : EMPTY_FC));
     updateMe();
     updateBathymetry();
     updateEpicentreLabel();
@@ -2009,29 +2193,82 @@ export function mount(element, options) {
     wanted.forEach((b, i) => {
       const id = "bathy-" + i;
       map.addSource(id, { type: "image", url: new URL(relativeToBase(opts.apiBase, b.url), doc.baseURI).href, coordinates: b.coordinates });
-      map.addLayer({ id, type: "raster", source: id, paint: Object.assign({}, SHELF_PAINT) }, "land-fill");
+      map.addLayer({ id, type: "raster", source: id, paint: Object.assign({}, SHELF_PAINT) }, "domain-edge-case");
       S.bathyIds.push(id);
     });
   }
 
-  // The epicentre: an ink cross (A-calm s4, A1's .tsu-epi) and, from 48rem, its label
-  // (.tsu-epi-label). Two markers, pointer-events none: the pick finds the epicentre by
-  // its position. A refresh with the same event changes nothing.
+  // The epicentre: an ink cross (A-calm s4, A1's .tsu-epi) in three sizes by the
+  // record's magnitude (lib/plate.js crossSize), and its name plate (.tsu-epi-label) at
+  // every width: "M 7.4" on phones, today's "M 7.4 (mww), origin 03:07 UTC" from 48rem,
+  // both with ", no model lines" when the model did not run. Two markers, pointer-events
+  // none: the pick finds the epicentre by its position. The plate's Marker is made once
+  // per event with anchor "center" (a Marker's anchor is fixed when it is made);
+  // placeEpiPlate moves it with setOffset. A refresh with the same event changes nothing.
   function updateEpicentreLabel() {
-    const ev = eventView(S.data.state || null);
-    const key = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat, ev.magnitudeText, ev.originText].join("|") : "";
+    const state = S.data.state || null;
+    const ev = eventView(state);
+    const raw = state && state.event ? state.event.magnitude : null;
+    const words = ev && ev.lon !== null && ev.lat !== null ? plateWords(ev, { modelled: !noModelView(state) }) : null;
+    const key = words ? [ev.lon, ev.lat, crossSize(raw), words.short, words.long].join("|") : "";
     if (key === S.epiKey) return;
     S.epiKey = key;
     if (S.epiMarker) { S.epiMarker.remove(); S.epiMarker = null; }
     if (S.epiLabelMarker) { S.epiLabelMarker.remove(); S.epiLabelMarker = null; }
+    S.epiSize = "nr";
     if (!key) return;
-    const cross = h("div", { class: "tsu-epi", "aria-hidden": "true" });
-    // "M 7.4 (mww), origin 03:07 UTC", or "origin not reported" (lib/marks.js epicentreLabel).
-    const label = h("div", { class: "tsu-epi-label", "aria-hidden": "true" }, epicentreLabel(ev));
+    S.epiSize = crossSize(raw);
+    const cross = h("div", { class: "tsu-epi", "aria-hidden": "true", "data-size": S.epiSize });
+    const label = h("div", { class: "tsu-epi-label", "aria-hidden": "true" },
+      h("span", { class: "tsu-epi-short" }, words.short),
+      h("span", { class: "tsu-epi-long" }, words.long));
     S.epiMarker = new S.lib.Marker({ element: cross, anchor: "center" }).setLngLat([ev.lon, ev.lat]).addTo(S.map);
-    S.epiLabelMarker = new S.lib.Marker({ element: label, anchor: "left", offset: [14, 0] }).setLngLat([ev.lon, ev.lat]).addTo(S.map);
+    S.epiLabelMarker = new S.lib.Marker({ element: label, anchor: "center" }).setLngLat([ev.lon, ev.lat]).addTo(S.map);
     cross.removeAttribute("tabindex");
     label.removeAttribute("tabindex");
+  }
+
+  // The plate's side and its one visibility writer (BUILD_CONTRACT 4, challenge S3).
+  // Shown only while no edge cue names the earthquake (S.epiCueOn), the cross is on the
+  // map, and lib/plate.js plateSide finds a side inside the free area that covers no
+  // place at watch or higher and not the selected place. Otherwise hidden. Called from
+  // updateEpiCue (moves, resizes, new data) and when the selection changes; never on
+  // the clock's tick.
+  function placeEpiPlate() {
+    const marker = S.epiLabelMarker;
+    if (!marker) return;
+    const el = marker.getElement();
+    let side = null;
+    const ev = S.mapReady && !S.epiCueOn ? eventView(S.data.state || null) : null;
+    if (ev && ev.lon !== null && ev.lat !== null) {
+      const free = S.free || measureFree().free;
+      const size = { w: elMap.clientWidth, h: elMap.clientHeight };
+      const cam = camNow();
+      const p = project(cam, size, [ev.lon, ev.lat]);
+      const onMap = p.x >= 0 && p.y >= 0 && p.x <= size.w && p.y <= size.h;
+      // A place's mark reaches past its grain by its level disc and rings, and from
+      // the coast band (MARK_ZOOM.rings) by its coastal, model and selected rings too
+      // (lib/marks.js markReach: up to about R + 19, R + 28 when selected). Never
+      // less than the grain plus 12 px, the room kept at the opening zooms.
+      const coarse = coarsePointer();
+      const floor = grainRadius(cam.zoom, coarse) + 12;
+      const watch = levelRank("watch");
+      const avoid = [];
+      for (const v of S.views) {
+        if (v.lon === null || v.lat === null) continue;
+        // Watch, advisory, warning, and under evaluation (drawn as a level mark).
+        const rank = v.displayLevel === "under_evaluation" ? watch : levelRank(v.displayLevel);
+        if (v.id !== S.selectedId && (rank === null || rank < watch)) continue;
+        const mp = markProps(v, S.ringIndex ? S.ringIndex.get(v.id) || null : null);
+        const r = Math.max(floor, markReach(cam.zoom, coarse, mp, v.id === S.selectedId));
+        const q = project(cam, size, [v.lon, v.lat]);
+        if (q.x >= -r && q.y >= -r && q.x <= size.w + r && q.y <= size.h + r) avoid.push({ x: q.x, y: q.y, r });
+      }
+      const box = { w: el.offsetWidth, h: el.offsetHeight };
+      side = onMap && box.w > 0 ? plateSide(p, box, free.safeRect, avoid, plateGap(S.epiSize)) : null;
+    }
+    if (side) marker.setOffset(side.offset);
+    el.style.visibility = side ? "" : "hidden";
   }
 
   function updateMapVisibility() {
@@ -2040,7 +2277,7 @@ export function mount(element, options) {
     const vis = (ids, on) => ids.forEach((id) => { if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "visible" : "none"); });
     vis(["areas-fill", "areas-line"], S.layers.areas);
     vis(["mk-gauge", "mk-gauge-dot", "mk-gauge-hover"], S.layers.gauges);
-    vis(["iso-context", "iso-passed", "iso-now", "iso-front-case", "iso-front", "rupture-fill", "rupture-line"], S.layers.wavefront);
+    vis(["iso-context", "iso-passed", "iso-now", "iso-front-case", "iso-front", "rupture-fill", "rupture-line", "domain-edge-case", "domain-edge"], S.layers.wavefront);
     vis(["hazard-fill", "hazard-line"], S.layers.hazard);
   }
 
@@ -2107,9 +2344,12 @@ export function mount(element, options) {
     }
   }
 
-  // The camera { center, zoom } (map-box centre) shown now.
+  // The camera { center, zoom } (map-box centre) shown now: the centre of the canvas as
+  // drawn. When the stage changes size (the stack's red-line row arriving with the lines),
+  // the canvas keeps its size until MapLibre's own resize; the box is already the new one.
   function camNow() {
-    const c = S.map.unproject([elMap.clientWidth / 2, elMap.clientHeight / 2]);
+    const cv = S.map.getCanvas();
+    const c = S.map.unproject([cv.clientWidth / 2, cv.clientHeight / 2]);
     return { center: [c.lng, c.lat], zoom: S.map.getZoom() };
   }
 
@@ -2119,6 +2359,11 @@ export function mount(element, options) {
     const o = { center: go.center, zoom: go.zoom, padding: go.padding };
     if (animate && !reducedMotion) S.map.easeTo(Object.assign(o, { duration: duration || 600 }));
     else S.map.jumpTo(o);
+  }
+
+  // The earthquake's id as the record gives it (as applyData reads it), or null.
+  function eventIdOf(state) {
+    return state && state.event && state.event.event_id ? String(state.event.event_id) : null;
   }
 
   // The opening view (decision G): every place of the current filter in the free area;
@@ -2134,6 +2379,8 @@ export function mount(element, options) {
     const res = placesFrame(places, epi, M.size, M.free, { domain: S.domain });
     if (!res.camera) return;
     S.applied = { center: res.camera.center, zoom: res.camera.zoom };
+    // What this view was framed with (refitOnLines reads it when the lines' box arrives).
+    S.appliedOn = { from: S.domainFrom, event: eventIdOf(S.data.state) };
     applyViewLimit(res.camera.zoom);
     moveCamera(res.camera, M, animate);
     if (!animate || reducedMotion) { updateEpiCue(); syncResetState(); }
@@ -2156,10 +2403,40 @@ export function mount(element, options) {
     else S.map.flyTo(Object.assign(o, { duration: 900, essential: false }));
   }
 
-  // Reset's state: "opening" while the opening view is on screen, else "moved".
+  // The Basin view (the Reset cell's second state): the whole area of the model lines
+  // in the free area (lib/mapview.js basinFrame). Not an opening view: S.applied stays.
+  function basinView(animate) {
+    if (!S.mapReady) return;
+    const M = measureFree();
+    const ev = eventView(S.data.state || null);
+    const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
+    const res = basinFrame(S.domain, M.size, M.free, epi ? [epi] : []);
+    if (res.camera) moveCamera(res.camera, M, animate);
+  }
+
+  // Reset's state, the one writer of data-state: "opening" while the opening view is on
+  // screen and a fresh places frame for the current size and free area still matches it
+  // (a resize fires "resize" and then "moveend", so the stale-fit test lives here), else
+  // "moved". At the opening view, when the box came from the lines, the cell is Basin.
   function syncResetState() {
     if (!S.mapReady) return;
-    centerBtn.setAttribute("data-state", frameState(camNow(), S.applied) ? "opening" : "moved");
+    let opening = frameState(camNow(), S.applied);
+    if (opening) {
+      const free = S.free || measureFree().free;
+      const size = { w: elMap.clientWidth, h: elMap.clientHeight };
+      const ev = eventView(S.data.state || null);
+      const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
+      const places = filterSites(S.views, { region: S.region, text: "", area: S.area });
+      const fresh = placesFrame(places, epi, size, free, { domain: S.domain });
+      opening = !!fresh.camera && frameState(fresh.camera, S.applied);
+    }
+    centerBtn.setAttribute("data-state", opening ? "opening" : "moved");
+    const basin = opening && S.domainFrom === "lines";
+    if (basin === S.resetBasin && centerBtn.firstChild) return;
+    S.resetBasin = basin;
+    // The name starts with the word on the cell (WCAG 2.5.3, label in name).
+    centerBtn.setAttribute("aria-label", basin ? "Basin: show the whole area of the model lines" : "Reset map view");
+    setKids(centerBtn, svgIcon(basin ? ICON.basin : ICON.reset), h("span", { class: "tsu-ctl-word" }, basin ? "Basin" : "Reset"));
   }
 
   // A window resize, a rotation or a panel that changed size: re-measure, keep the view
@@ -2175,6 +2452,9 @@ export function mount(element, options) {
     S.roCompact = null;
     placeReadout();
     if (S.cross) crossUpdate();
+    syncResetState();
+    // The map crossed 768 px: the red line and its Key swatches take the other widths.
+    if (paintFrontWidths()) renderLegend();
   }
 
   // `how`: "fly" (list or search: the place to the middle of the free area, zoom 6.5 or
@@ -2185,6 +2465,8 @@ export function mount(element, options) {
     if (!S.mapReady) return;
     const map = S.map;
     for (const id of SELECTED_LAYERS) if (map.getLayer(id)) map.setFilter(id, selectedFilter(S.selectedId));
+    // The selected place is a mark the plate must not cover.
+    placeEpiPlate();
     const v = S.selectedId ? S.viewById.get(S.selectedId) : null;
     const tapFrame = S.tapFrame;
     S.tapFrame = null;
@@ -2221,8 +2503,10 @@ export function mount(element, options) {
     const epiOnMap = !!epiAt && epiAt.x >= 0 && epiAt.y >= 0 && epiAt.x <= size.w && epiAt.y <= size.h;
     const cue = epiAt && !epiOnMap && !status.isOpen() && !S.legendOpen && S.map.getZoom() < MARK_ZOOM.gauges
       ? edgeCue([ev.lon, ev.lat], camNow(), size, free.safeRect) : null;
-    // While the cue names the epicentre, its own label (at the edge) steps aside.
-    if (S.epiLabelMarker) S.epiLabelMarker.getElement().style.visibility = cue ? "hidden" : "";
+    // While the cue names the epicentre, its own plate (at the edge) steps aside;
+    // placeEpiPlate alone decides the plate's visibility.
+    S.epiCueOn = !!cue;
+    placeEpiPlate();
     if (!cue) {
       if (!elEpiCue.hidden && doc.activeElement === elEpiCue) S.map.getCanvas().focus({ preventScroll: true });
       elEpiCue.hidden = true;

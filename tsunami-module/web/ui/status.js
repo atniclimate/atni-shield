@@ -31,6 +31,7 @@
 // from the page's existing view builders. No markup from strings, no storage,
 // no request, no timer.
 
+import { COASTAL_SEPARATE } from "../lib/coastal.js";
 import { DETAIL_PARTS, PIN_RATIO, QUIET_LEVELS as QUIET_LIST, detailsView, pinWanted, stackView, statusChange } from "../lib/statusnotes.js";
 
 // Official levels shown as a floating button instead of a full-width band.
@@ -173,7 +174,44 @@ export function createStatus(ctx) {
   // (lib/coastal.js coastalStatusRows), most serious first, each a button
   // that opens Details at the coastal alerts. Rows are kept by product and
   // patched in place.
-  const coastalWrap = h("div", { class: "tsu-status-coastals" });
+  // On phones (tsunami.css: under 48rem, and the phone-on-its-side rail) the
+  // product rows give way to one folded row: line 1 of coastalLine (the most
+  // serious group, its regions) and a count of the other products, "+N more".
+  // It opens Details, which lists every product. A problem row ("Not
+  // checked: ...") never folds and is never counted. Desktop keeps every row.
+  const foldSwatch = h("span", { class: "tsu-swatch-coastal", "aria-hidden": "true" });
+  const foldL1 = lineWithChevron();
+  const foldMoreVis = h("span", { "aria-hidden": "true" });
+  const foldMoreSr = sr("");
+  const foldMore = h("span", { class: "tsu-fold-more" }, foldMoreVis, foldMoreSr);
+  // "+N more" rides with the last word and the chevron, never alone on a line.
+  foldL1.el.lastChild.insertBefore(foldMore, foldL1.el.lastChild.lastChild);
+  const foldSay = sr("");
+  const foldBtn = h("button", {
+    type: "button", class: "tsu-status-seg tsu-status-coastal tsu-coastal-fold", "aria-expanded": "false", "aria-controls": panelId,
+    "data-fk": "status-coastal-fold", hidden: true, onclick: () => openAt("coastal", foldBtn)
+  }, foldSwatch, h("span", { class: "tsu-seg-text" }, foldL1.el), foldSay);
+  function patchFold(v) {
+    let changed = false;
+    const products = (v.coastalRows || []).filter((x) => !x.problem);
+    const cl = v.coastal || {};
+    const off = products.length === 0 || !cl.show;
+    changed = setHidden(foldBtn, off) || changed;
+    if (off) return changed;
+    // The other products: those line 1 does not name (line 1 names every
+    // product of the first, most serious kind).
+    const named = products.filter((x) => x.kind === products[0].kind).length;
+    const others = products.length - named;
+    changed = !!foldL1.set(v.coastal.line1) || changed;
+    changed = setText(foldMoreVis, others > 0 ? " +" + others + " more" : "") || changed;
+    changed = setText(foldMoreSr, others > 0 ? ", and " + others + " more coastal " + (others === 1 ? "product" : "products") : "") || changed;
+    changed = setText(foldSay, ". " + (cl.line2 ? cl.line2 + " " : "") + COASTAL_SEPARATE + " Show details.") || changed;
+    changed = setAttr(foldSwatch, "data-cz", products[0].product || null) || changed;
+    // A first kind of two products is two colours; one swatch must not stand for both.
+    changed = setHidden(foldSwatch, named > 1) || changed;
+    return changed;
+  }
+  const coastalWrap = h("div", { class: "tsu-status-coastals" }, foldBtn);
   const coastalRows = new Map();
   function coastalRow(key) {
     let r = coastalRows.get(key);
@@ -206,7 +244,8 @@ export function createStatus(ctx) {
       changed = !!r.l1.set(x.line1) || changed;
       changed = setText(r.l2, x.line2) || changed;
       changed = setText(r.say, " " + x.sr) || changed;
-      if (coastalWrap.children[i] !== r.btn) { coastalWrap.insertBefore(r.btn, coastalWrap.children[i] || null); changed = true; }
+      // The fold is child 0; the product and problem rows follow it.
+      if (coastalWrap.children[i + 1] !== r.btn) { coastalWrap.insertBefore(r.btn, coastalWrap.children[i + 1] || null); changed = true; }
     });
     return changed;
   }
@@ -396,6 +435,7 @@ export function createStatus(ctx) {
     changed = placeFresh(v.freshLead) || changed;
 
     changed = patchCoastal(v.coastalRows || []) || changed;
+    changed = patchFold(v) || changed;
 
     changed = setHidden(waveBtn, !v.wave.show) || changed;
     if (v.wave.show) changed = !!waveLine.set(v.wave.text) || changed;
@@ -593,6 +633,7 @@ export function createStatus(ctx) {
     panel.hidden = !open;
     setAttr(doorBtn, "aria-expanded", open ? "true" : "false");
     for (const r of coastalRows.values()) setAttr(r.btn, "aria-expanded", open ? "true" : "false");
+    setAttr(foldBtn, "aria-expanded", open ? "true" : "false");
     setAttr(moreBtn, "aria-expanded", open ? "true" : "false");
     if (open && !from) opener = doorBtn;
     if (typeof c.onOpenChange === "function") c.onOpenChange(open);

@@ -186,6 +186,10 @@
 /* The model the same as official, or lower: still dashed (it is the model),
    in ink, not amber (art-21: amber means "higher than official"). */
 .tsu-root .tsu-pc-model.is-quiet { border-color: var(--tsu-ink-soft); color: var(--tsu-ink-soft); }
+/* Model marks drawn faint (lib/winddown.js): the model face loses its amber.
+   A colour, not an opacity, so 12 px text keeps its contrast. The unofficial
+   label keeps its colour. */
+.tsu-root .tsu-pc[data-model="faint"] .tsu-pc-model { border-color: var(--tsu-ink-muted); color: var(--tsu-ink-muted); }
 .tsu-root .tsu-pc-g { flex: none; display: inline-block; width: 0.625rem; height: 0.625rem; margin-top: 0.2em; border: 1px solid currentColor; }
 .tsu-root .tsu-pc-g-dashed { border: 1.5px dashed currentColor; }
 

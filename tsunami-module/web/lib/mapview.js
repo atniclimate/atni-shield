@@ -421,6 +421,56 @@ export function zoomFloor(domain, mapSize, insets) {
   return cam ? Math.max(0, cam.zoom - 0.6) : 0.6;
 }
 
+// ---- the modelled area: its drawn edge and the Basin view ---------------------------
+
+// The outer edge of the model lines as one closed line around the box
+// [[west, south], [east, north]] (0..360 longitudes kept as given). The page
+// passes the lines' own bounds, so "outside it there are no model lines" is
+// true by construction. Straight on the map: in Web Mercator a parallel and a
+// meridian are straight, so the five corners are the whole line. An empty
+// FeatureCollection when there is no box or it has no area.
+export function domainOutline(domain) {
+  const ok = Array.isArray(domain) && Array.isArray(domain[0]) && Array.isArray(domain[1]) &&
+    [domain[0][0], domain[0][1], domain[1][0], domain[1][1]].every(finite) &&
+    domain[1][0] > domain[0][0] && domain[1][1] > domain[0][1];
+  if (!ok) return { type: "FeatureCollection", features: [] };
+  const [[w, s], [e, n]] = domain;
+  return { type: "FeatureCollection", features: [{ type: "Feature", properties: {},
+    geometry: { type: "LineString", coordinates: [[w, s], [e, s], [e, n], [w, n], [w, s]] } }] };
+}
+
+// The Basin view (the Reset cell's second state): the whole modelled area in
+// the part of the map no chrome covers (every overlay taken as a band, as the
+// map's padding is), less `padPx`; never below the zoom floor; its free-area
+// centre held where the view limit (clampCentre) would hold it, so the map
+// keeps the camera as given. `epicentres` is a list of [lon, lat] or
+// { lon, lat }; `fits` lists the index of each one inside the framed view, by
+// the edge cue's own test (edgeCue on the safe rect), so every other one is
+// one the cue can name.
+//   opts: { padPx = 24, maxZoom = 7 }
+// Returns { camera: { center, zoom } (map-box centre, -180..180) | null, fits }.
+export function basinFrame(domain, mapSize, free, epicentres, opts = {}) {
+  const d = domain || FALLBACK_DOMAIN;
+  const F = asFree(free);
+  const ins = F.safe || F.insets;
+  const pad = opts.padPx === undefined ? 24 : opts.padPx;
+  const fitIns = { top: ins.top + pad, bottom: ins.bottom + pad, left: ins.left + pad, right: ins.right + pad };
+  const floor = zoomFloor(d, mapSize, F.insets);
+  const cam = fitCamera(d, mapSize, fitIns, { maxZoom: opts.maxZoom === undefined ? 7 : opts.maxZoom, minZoom: floor });
+  if (!cam) return { camera: null, fits: [] };
+  const rect = freeRect(mapSize, ins);
+  const fx = rect.x + rect.w / 2;
+  const fy = rect.y + rect.h / 2;
+  const c = clampCentre(unproject(cam, mapSize, { x: fx, y: fy }), d);
+  const camera = { center: unproject({ center: c, zoom: cam.zoom }, mapSize, { x: mapSize.w - fx, y: mapSize.h - fy }), zoom: cam.zoom };
+  const fits = [];
+  (epicentres || []).forEach((p, i) => {
+    const ll = Array.isArray(p) ? p : p ? [p.lon, p.lat] : null;
+    if (ll && finite(ll[0]) && finite(ll[1]) && edgeCue(ll, camera, mapSize, rect) === null) fits.push(i);
+  });
+  return { camera, fits };
+}
+
 // ---- selection, read-out, popups ----------------------------------------------------
 
 // The smallest pan (for map.panBy) that brings a point into the free rect
@@ -531,6 +581,23 @@ export function frameState(cam, applied) {
   return Math.abs(cam.zoom - applied.zoom) < 0.02 &&
     Math.abs(wrapNear(cam.center[0], applied.center[0]) - applied.center[0]) < 0.05 &&
     Math.abs(cam.center[1] - applied.center[1]) < 0.05;
+}
+
+// A slow load: the places came before the model lines, so the opening view on
+// screen was framed on the fallback box, and the lines' own box has just
+// arrived. True when the page frames the opening view again with that box, as
+// a fast load frames it (the same camera, and the Reset cell in its Basin
+// state). Only while the first load is under way, only for the earthquake the
+// view was framed for, only while that view is still on screen with the map at
+// rest, and never after a move of the reader's own: a refresh, a new
+// earthquake or the reader's move never refits.
+//   s: { firstLoad, moved, moving, framedOn: { from, event } (what the view on
+//        screen was framed with), domainFrom, event, cam, applied }
+export function refitOnLines(s) {
+  if (!s || s.firstLoad !== true || s.moved === true || s.moving === true) return false;
+  const f = s.framedOn;
+  if (!f || f.from !== "fallback" || s.domainFrom !== "lines" || f.event !== s.event) return false;
+  return frameState(s.cam, s.applied);
 }
 
 // ---- pointer, wheel, click, Escape --------------------------------------------------
