@@ -19,6 +19,7 @@ import {
   officialContextView, sourcesView, statusKey, validationView
 } from "./status.js";
 import { regionLabel, siteSources } from "./sites.js";
+import { buildingsCredit, buildingsCreditParts, buildingsPackageLinks, buildingsReady, buildingsSummary } from "./buildings.js";
 
 // ---- small words ---------------------------------------------------------------
 
@@ -433,6 +434,23 @@ export function loadErrorView(loadErrors) {
   return { lead, lines: names.map((n) => sentence(layerWord(n)) + ": " + String(loadErrors[n])) };
 }
 
+// ---- building outlines (Data sources) -------------------------------------------------
+
+// The "Building outlines" block of Data sources: the credit (OpenStreetMap
+// linked to its copyright page), what the layer is and where it stops, every
+// source with its licence, and links to the database's own files (README,
+// licence, the whole database), all in the page's own data folder. `base` is
+// the page's apiBase. Not loaded: one line saying so.
+export function buildingsSourceView(index, base) {
+  if (!buildingsReady(index)) return { ready: false, credit: [], lines: buildingsSummary(index), links: [] };
+  return {
+    ready: true,
+    credit: buildingsCreditParts(index, null),
+    lines: buildingsSummary(index).slice(1),
+    links: buildingsPackageLinks(index, base)
+  };
+}
+
 // ---- footer ------------------------------------------------------------------------
 
 export const FONTS_CREDIT = "Fonts: Spartan MB under the SIL Open Font License; TeX Gyre Heros under the GUST Font License.";
@@ -451,16 +469,19 @@ export const SOURCE_LINKS = [
   { key: "maplibre", text: "MapLibre", url: "https://maplibre.org" }
 ];
 
-export function footerView(state, { views = [], sitesMeta = null, basemap = null } = {}) {
+// `buildings`: the /buildings payload; its credit joins "Sources:" when the layer is loaded.
+export function footerView(state, { views = [], sitesMeta = null, basemap = null, buildings = null } = {}) {
   const labels = state && state.labels ? state.labels : {};
   const val = validationView(state ? state.validation : null);
   const tribal = siteSources(views || []);
+  const attributions = ATTRIBUTIONS.slice();
+  if (buildingsReady(buildings)) attributions.push(buildingsCredit(buildings).replace(/\.$/, ""));
   return {
     definition: fmtText(labels.eta_definition, "definition not reported"),
     method: fmtText(sitesMeta ? sitesMeta.method : null, NOT_REPORTED),
     officialFirst: labels.official_first ? String(labels.official_first) : null,
     validation: val && val.lines.length ? val : null,
-    attributions: ATTRIBUTIONS.slice(),
+    attributions,
     tribalText: tribal.length ? tribal.join("; ") + "." : null,
     basemapText: basemap && basemap.attribution ? String(basemap.attribution) + "." : null,
     fonts: FONTS_CREDIT,

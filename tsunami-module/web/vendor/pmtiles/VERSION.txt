@@ -1,0 +1,36 @@
+pmtiles 4.5.0 (BSD-3-Clause, see LICENSE.txt in this folder)
+
+Fetched 2026-11-29 with:  npm pack pmtiles@4.5.0
+Registry tarball: https://registry.npmjs.org/pmtiles/-/pmtiles-4.5.0.tgz
+Tarball integrity (matches the npm registry record):
+  sha512-CBeD4SoUluFziGdy/8k7FOjQxQy486n+929W/tWophauvMICpkZ26vGBWhDt/6b1FZQWNaf4jFdT/5+q0Wii5w==
+
+pmtiles.mjs is the tarball's dist/esm/index.js with ONE change (SHA-256):
+  751d3f5250d565db7f9ee6bf5ba58ba471cac586cce88f0e3a3834da407f402b  dist/esm/index.js, as published
+  8af035f96d456c06dbb8224234171b8ff055700f364644051f45e227e633ccac  pmtiles.mjs, as vendored
+
+The change: the published module starts with
+
+    import{decompressSync as W}from"fflate";
+
+A bare module name cannot be loaded in a browser without a bundler, and this
+page has no build step. That import is replaced by
+
+    var W=function(){throw new Error("gzip tiles need DecompressionStream, which this browser does not have")};
+
+W is only called when the browser has no DecompressionStream (current Chrome,
+Edge, Firefox and Safari all have it). In such a browser the building layer
+reports an error and stays off; the rest of the map is unaffected. The trailing
+source-map comment was also removed, so the browser does not ask for a map file.
+
+LICENSE.txt is the LICENSE file of https://github.com/protomaps/PMTiles (main),
+SHA-256 0371c38f338835f7fc13ed71176f3d92144e22c8b736a31cced57adbbeb647b3. The
+npm tarball carries no licence file of its own; its package.json says
+BSD-3-Clause.
+
+Loaded by web/embed.js (loadArchiveReader) and registered with the map library
+by web/lib/buildings.js. It reads the tile archives
+"<apiBase>/buildings/buildings.pmtiles.gz" (building outlines,
+web/lib/buildings.js) and "<apiBase>/hazard/wa_hazard_zones.pmtiles.gz"
+(Washington hazard zones, web/lib/hazardtiles.js) with HTTP range requests to
+the page's own folder. It contacts no other host.

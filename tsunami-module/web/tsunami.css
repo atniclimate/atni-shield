@@ -759,6 +759,13 @@
    (embed.js C.hazard and the me-dot); they have no token of their own. */
 .tsu-root .tsu-sw-hazard::before { width: 16px; height: 11px; border: 1.5px dashed var(--tsu-ink); background: rgba(232,236,240,0.12); }
 .tsu-root .tsu-sw-me::before { width: 11px; height: 11px; border-radius: 50%; background: #3B82F6; border: 2px solid #FFFFFF; }
+/* Building outlines (lib/buildings.js): ink only, like the hazard zones. The mark
+   is said by fill strength and a dashed edge, and in words beside the swatch. */
+.tsu-root .tsu-sw-bld::before { width: 16px; height: 11px; border: 1px solid rgba(232,236,240,0.55); background: rgba(232,236,240,0.1); }
+.tsu-root .tsu-sw-bld-in::before { width: 16px; height: 11px; border: 1px solid var(--tsu-ink); background: rgba(232,236,240,0.38); }
+.tsu-root .tsu-sw-bld-edge::before { width: 16px; height: 11px; border: 1.5px dashed var(--tsu-ink); background: rgba(232,236,240,0.22); }
+/* The 3D view: a raised outline (reported height only), the extrusion's ink at 0.6. */
+.tsu-root .tsu-sw-bld-3d::before { width: 16px; height: 11px; border: 1px solid var(--tsu-ink); background: rgba(232,236,240,0.6); box-shadow: 2px -2px 0 rgba(232,236,240,0.3); }
 
 /* The stack at the bottom of the stage: hazard caption, time bar, place sheet.
    It never grows past the stage (container units of tsu-stage): the caption
@@ -773,7 +780,8 @@
 .tsu-root .tsu-mapfoot:has(> .tsu-sheet[data-mode="full"]) { max-height: calc(100cqh - var(--tsu-ctl-row) - 4rem); }
 .tsu-root .tsu-mapfoot > * { flex: none; pointer-events: auto; }
 .tsu-root .tsu-mapfoot > .tsu-sheet { flex: 0 1 auto; }
-.tsu-root .tsu-hazard-cap { order: 0; margin: 0 var(--tsu-edge-inset) var(--tsu-edge-inset); padding: 0.375rem 0.625rem; background: var(--tsu-glass-read);
+/* The building outlines' credit shares the hazard caption's look and place. */
+.tsu-root .tsu-hazard-cap, .tsu-root .tsu-bld-credit { order: 0; margin: 0 var(--tsu-edge-inset) var(--tsu-edge-inset); padding: 0.375rem 0.625rem; background: var(--tsu-glass-read);
   -webkit-backdrop-filter: blur(var(--tsu-glass-blur-desk)); backdrop-filter: blur(var(--tsu-glass-blur-desk)); border: 1px solid var(--tsu-keyline); border-radius: var(--tsu-radius-sm);
   font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink); }
 .tsu-root .wave-time-panel { order: 1; }
@@ -997,7 +1005,7 @@
   .tsu-root .tsu-mapfoot { left: var(--tsu-inset); right: auto; bottom: var(--tsu-inset); width: min(30rem, calc(100% - 2 * var(--tsu-inset) - var(--tsu-ctl-w) - 12px)); gap: 0.5rem;
     max-height: calc(100cqh - 2 * var(--tsu-inset)); }
   .tsu-root .tsu-mapfoot:has(> .tsu-sheet[data-mode="full"]) { max-height: calc(100cqh - 2 * var(--tsu-inset)); }
-  .tsu-root .tsu-hazard-cap { margin: 0; }
+  .tsu-root .tsu-hazard-cap, .tsu-root .tsu-bld-credit { margin: 0; }
   .tsu-root .tsu-sheet { order: 1; border: 1px solid var(--tsu-keyline); box-shadow: none; background: var(--tsu-glass-panel); -webkit-backdrop-filter: blur(var(--tsu-glass-blur-desk)); backdrop-filter: blur(var(--tsu-glass-blur-desk)); }
   .tsu-root .tsu-sheet[data-mode="peek"], .tsu-root .tsu-sheet[data-mode="full"] { box-shadow: none; }
   .tsu-root .tsu-sheet[data-mode="peek"] { max-height: var(--tsu-sheet-peek, 48cqh); }

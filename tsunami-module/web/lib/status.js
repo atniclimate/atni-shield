@@ -943,6 +943,8 @@ export const ATTRIBUTIONS = [
   "NOAA National Data Buoy Center (DART buoys)",
   "NOAA NCEI ETOPO 2022 (bathymetry)",
   "Natural Earth (land)",
+  "Washington Geological Survey, Washington State Department of Natural Resources (tsunami hazard areas, Digital Data Series 22)",
+  "Oregon DOGAMI (tsunami evacuation zones, Open-File Report O-13-19)",
   "US Census Bureau TIGER/Line AIANNH (Tribal locations in the United States; those site names and areas are Census Bureau names and area types)"
 ];
 

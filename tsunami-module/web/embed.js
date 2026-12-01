@@ -15,10 +15,14 @@
 // wide container; the status on top and the map under it on a narrow one.
 //
 // Requests go only to `apiBase` and to the files beside this one (style
-// sheets, fonts, the vendored MapLibre GL JS, resources.json). With `data`
-// given there is no data request at all. Nothing is sent anywhere: no
-// analytics, no outside hosts. Levels are shown as the API sends them; see
-// lib/sites.js and lib/status.js for the guards.
+// sheets, fonts, the vendored MapLibre GL JS, resources.json). Requests also go
+// to <apiBase>/buildings/buildings.pmtiles.gz (once the reader turns building
+// outlines on) and <apiBase>/hazard/wa_hazard_zones.pmtiles.gz (once the hazard
+// zones are on, Washington from zoom 13), read in parts with HTTP range
+// requests by the vendored pmtiles reader (vendor/pmtiles/), on the page's own
+// host only. With `data` given there is no data request at all. Nothing is
+// sent anywhere: no analytics, no outside hosts. Levels are shown as the API
+// sends them; see lib/sites.js and lib/status.js for the guards.
 
 import { UNOFFICIAL_LABEL, levelLong, levelRank } from "./lib/levels.js";
 import { fmtDuration, fmtUtc, fmtUtcClock, makeClock, parseTime } from "./lib/time.js";
@@ -41,7 +45,7 @@ import {
 } from "./lib/marks.js";
 import {
   FALLBACK_DOMAIN, basinFrame, cameraWithPadding, clampCentre, clickPlan, domainOutline, edgeCue, epicentreFrame, frameCamera, frameState, freeArea,
-  layoutCues, nudge, placesFrame, project, readoutPlace, refitOnLines, visibleAt, wheelPolicy, wrapNear, zoomFloor
+  layoutCues, narrowPopupPlace, nudge, placesFrame, project, readoutPlace, refitOnLines, visibleAt, wheelPolicy, wrapNear, zoomFloor
 } from "./lib/mapview.js";
 import { clockCheck, nameQualifiers, zoneOf } from "./lib/arrivals.js";
 import { timeBarClock } from "./lib/timebar.js";
@@ -49,6 +53,15 @@ import { fadeView } from "./lib/winddown.js";
 import { crossSize, plateGap, plateSide, plateWords } from "./lib/plate.js";
 import { frontInputKey, frontStrength, frontWidthSet, frontWidths, frontWords } from "./lib/frontstrength.js";
 import { nearestGaugeLine } from "./lib/gauges.js";
+import {
+  ARCHIVE_BROWSER, ARCHIVE_LOAD, BUILDINGS_LAYERS, BUILDINGS_MAP_MAX_ZOOM, BUILDINGS_SOURCE, BUILDINGS_TILT_PITCH, TILT_TOGGLE_TEXT,
+  archiveProtocol, buildingFacts, buildingLayerSpecs, buildingLayerVisibility, buildingsLegend, buildingsMapCreditParts, buildingsMinZoom,
+  buildingsReady, buildingsSourceSpec, buildingsTiltLegend, buildingsToggleText, canReadArchives, registerArchiveReader, tileErrorStep
+} from "./lib/buildings.js";
+import {
+  HAZARD_LO_LAYERS, HAZARD_SPLIT, HAZARD_TILE_LAYERS, HAZARD_TILE_SOURCE, hazardFacts, hazardLoLayerSpecs, hazardTileLayerSpecs,
+  hazardTileSourceSpec, hazardTiles, hazardTilesReady
+} from "./lib/hazardtiles.js";
 import { createStatus } from "./ui/status.js";
 import { createSections } from "./ui/sections.js";
 import { createArrivals } from "./ui/arrivals.js";
@@ -68,6 +81,9 @@ const REQUEST_TIMEOUT_SECONDS = 30;
 const SOLUTION = ["isochrones", "source", "site_areas", "hazard_zones"];
 // "My location" selects the nearest listed place only within this distance.
 const LOCATE_SELECT_KM = 150;
+// The base map's closest zoom. Building outlines, while shown, allow
+// BUILDINGS_MAP_MAX_ZOOM (lib/buildings.js).
+const MAP_MAX_ZOOM = 13;
 
 // Emergency contacts and resource links come from resources.json beside this
 // file (verified by the operator). Nothing is hard-coded here except 911 and
@@ -86,6 +102,17 @@ function loadMapLibrary() {
     mapLibraryPromise.catch(() => { mapLibraryPromise = null; });
   }
   return mapLibraryPromise;
+}
+
+// The vendored tile archive reader (pmtiles), loaded the first time a layer
+// read from an archive is turned on. Nothing is fetched by loading it.
+let archiveReaderPromise = null;
+function loadArchiveReader() {
+  if (!archiveReaderPromise) {
+    archiveReaderPromise = import(new URL("vendor/pmtiles/pmtiles.mjs", HERE).href);
+    archiveReaderPromise.catch(() => { archiveReaderPromise = null; });
+  }
+  return archiveReaderPromise;
 }
 
 // Add the style sheets once per document, in cascade order: the base sheet,
@@ -169,7 +196,19 @@ export function mount(element, options) {
     playing: false,
     conn: { everLoaded: false, lost: false, error: null },
     solutionKey: null,
-    layers: { wavefront: true, areas: true, gauges: true, hazard: false },
+    layers: { wavefront: true, areas: true, gauges: true, hazard: false, buildings: false },
+    // Building outlines (lib/buildings.js): buildingsFailed is false, ARCHIVE_LOAD (the
+    // archive could not be loaded; the switch says so and turning it on tries again) or
+    // ARCHIVE_BROWSER (this browser cannot draw it; the switch says so and stays off);
+    // a source is being added; bldTileErrors: the times of recent tile errors;
+    // tilted: the 3D view (the outlines' extruded layer, "Show heights from the source in 3D");
+    // tiltCan: whether its switch was last drawn enabled (setTilt, syncTilt).
+    buildingsFailed: false, buildingsAdding: false, bldTileErrors: [], tilted: false, tiltCan: false, bldCreditSig: null,
+    // Washington's hazard zones from their archive (lib/hazardtiles.js): it could not be
+    // read here (false, ARCHIVE_LOAD or ARCHIVE_BROWSER; the GeoJSON then draws Washington
+    // at every zoom, and an ARCHIVE_LOAD failure is tried again when the zones are turned
+    // off and on); a source is being added; the times of recent tile errors.
+    hazardTilesFailed: false, hazardTilesAdding: false, hazardTileErrors: [],
     map: null,
     lib: null,
     mapReady: false,
@@ -359,7 +398,7 @@ export function mount(element, options) {
     onClose: () => closeSheet(),
     onToggleMore: () => setSheet("toggle"),
     onSeeGauge: (stationId) => { setSheet("collapse"); gauges.select(stationId, { scroll: true, focus: true }); },
-    onToggleHazard: () => { S.layers.hazard = !S.layers.hazard; updateMapVisibility(); renderLegend(); renderSheet(); },
+    onToggleHazard: () => { S.layers.hazard = !S.layers.hazard; updateHazardTiles(); updateMapVisibility(); renderLegend(); renderSheet(); },
     onCoastalDetails: () => status.openAt("coastal"),
     onListOpen: () => openArrivals()
   });
@@ -500,7 +539,9 @@ export function mount(element, options) {
   const elSheetGrip = h("div", { class: "tsu-sheet-grip", "aria-hidden": "true" });
   const elSheet = h("section", { class: "tsu-sheet", "data-mode": "hint", "aria-label": "Selected place" }, elSheetGrip, elFindMsg, elSheetBody);
   const elHazardNote = h("p", { class: "tsu-hazard-cap", hidden: true });
-  const elMapFoot = h("div", { class: "tsu-mapfoot" }, elHazardNote, elWavePanel, elSheet);
+  // The building outlines' credit: on screen whenever the outlines are (ODbL).
+  const elBldCredit = h("p", { class: "tsu-bld-credit", hidden: true });
+  const elMapFoot = h("div", { class: "tsu-mapfoot" }, elHazardNote, elBldCredit, elWavePanel, elSheet);
 
   // The stage. The cues, the read-out and the cross are added by the map code.
   const elMapContainer = h("div", { class: "tribal-map-container" },
@@ -554,7 +595,7 @@ export function mount(element, options) {
     if (to && to.getClientRects().length) to.focus({ preventScroll: true });
   }
   if (resizeObserver) {
-    for (const el of [elLocal, elConn, elNamed, elMapFoot, status.el, elShell, elCtl, elLegend, status.panel, elWavePanel, elSheet, elHazardNote]) resizeObserver.observe(el);
+    for (const el of [elLocal, elConn, elNamed, elMapFoot, status.el, elShell, elCtl, elLegend, status.panel, elWavePanel, elSheet, elHazardNote, elBldCredit]) resizeObserver.observe(el);
   }
   measure();
 
@@ -704,7 +745,7 @@ export function mount(element, options) {
   // Everything that sits on the map, for the map code to measure the part a
   // reader can see. Hidden and off-map elements are skipped there.
   function mapOverlays() {
-    return [status.el, elCtl, elWavePanel, elSheet, elHazardNote, elLegend, status.panel];
+    return [status.el, elCtl, elWavePanel, elSheet, elHazardNote, elBldCredit, elLegend, status.panel];
   }
 
   // A hovered mark lights its row in the arrival list.
@@ -915,6 +956,7 @@ export function mount(element, options) {
         takeState(peek.value);
         applyData();
         loadCoastalZones();
+        loadBuildings();
       }
       // The place list and the gauge readings of that build.
       const missing = [];
@@ -961,6 +1003,26 @@ export function mount(element, options) {
       S.data.coastal_zones = next;
       applyData();
     });
+  }
+
+  // The building outlines' index (optional, a context layer). Asked for until one
+  // has been read, whatever it says (an "unavailable" index is an answer). A
+  // failed request reports nothing: it is never one of the page's missing files.
+  function loadBuildings() {
+    if (opts.data || S.data.buildings) return Promise.resolve();
+    return fetchOne("buildings").then((r) => {
+      if (S.destroyed || S.data.buildings) return;
+      const next = r.ok && r.value && typeof r.value === "object" && !Array.isArray(r.value) ? r.value : null;
+      if (!next) return;
+      S.data.buildings = next;
+      renderLegend();
+      renderSections();
+    });
+  }
+
+  // The index the map may draw from: none with preloaded data (no request of any kind).
+  function buildingsIndex() {
+    return opts.data ? null : S.data.buildings || null;
   }
 
   async function firstLoad() {
@@ -1022,6 +1084,7 @@ export function mount(element, options) {
     setClock(first.state);
     applyData();
     loadCoastalZones();
+    loadBuildings();
     // Places as soon as they are read; a slow gauge file does not hold them.
     Object.assign(S.data, await take(["sites"]));
     if (S.destroyed) return;
@@ -1065,6 +1128,7 @@ export function mount(element, options) {
       loadCoastalZones();
       Object.assign(S.data, await rest);
       if (S.destroyed) return;
+      loadBuildings();
       const key = solutionKey(S.data.state, S.data.sites);
       if (key !== S.solutionKey) {
         S.solutionKey = key;
@@ -1312,7 +1376,9 @@ export function mount(element, options) {
       views: S.views,
       sites: d.sites || null,
       sitesMeta: d.sites && d.sites.metadata ? d.sites.metadata : null,
-      basemap: d.basemap || null
+      basemap: d.basemap || null,
+      buildings: S.data.buildings || null,
+      apiBase: opts.apiBase
     });
   }
 
@@ -1802,9 +1868,18 @@ export function mount(element, options) {
           text: "Thin grey line at sea: the outer edge of this page's model lines for this earthquake. Outside it there are no model lines or times." });
       }
     }
+    const bldIndex = buildingsIndex();
+    const bldReady = buildingsReady(bldIndex) && !S.buildingsFailed;
+    if (!bldReady) S.layers.buildings = false;
+    // After a failed load the switch stays usable (turning it on tries again); it is
+    // locked only when nothing is loaded or this browser cannot draw the outlines.
+    const bldLocked = !buildingsReady(bldIndex) || S.buildingsFailed === ARCHIVE_BROWSER;
+    S.tiltCan = tiltAvailable();
     const extras = [
       S.layers.areas ? ["tsu-sw-area", "Outline: Tribal lands"] : null,
       S.layers.hazard ? ["tsu-sw-hazard", "Dashed outline: official hazard zone (" + HAZARD_ZONE_CAVEAT + ")"] : null,
+      ...(S.layers.buildings ? buildingsLegend(bldIndex).map((r) => [r.cls, r.text]) : []),
+      ...(S.tilted && buildingsTiltLegend(bldIndex) ? [buildingsTiltLegend(bldIndex)].map((r) => [r.cls, r.text]) : []),
       S.me ? ["tsu-sw-me", "Blue dot: your location (kept in this browser)"] : null
     ].filter(Boolean);
     const sig = JSON.stringify([rows.map((r) => [r.key, r.text, r.countText]), extras, weightSet]);
@@ -1841,10 +1916,13 @@ export function mount(element, options) {
       const toggle = (key, text, disabled) => {
         const id = uid("layer");
         const box = h("input", { type: "checkbox", id, "data-fk": "layer-" + key, disabled: disabled ? true : null });
-        box.checked = !!S.layers[key];
+        box.checked = key === "tilt" ? S.tilted : !!S.layers[key];
         box.addEventListener("change", () => {
           if (key === "wavefront") { setWaveLines(box.checked); return; }
+          if (key === "tilt") { setTilt(box.checked); return; }
           S.layers[key] = box.checked;
+          if (key === "buildings") updateBuildings();
+          if (key === "hazard") updateHazardTiles();
           updateMapVisibility();
           renderLegend();
           renderSheet();
@@ -1856,7 +1934,11 @@ export function mount(element, options) {
         toggle("wavefront", "Wave lines and timeline (modelled)"),
         toggle("areas", "Tribal lands"),
         toggle("gauges", "Gauges and buoys"),
-        toggle("hazard", "Official hazard zones (" + HAZARD_ZONE_CAVEAT + ")" + (hazardCount === 0 ? " - not loaded" : ""), hazardCount === 0));
+        toggle("hazard", "Official hazard zones (" + HAZARD_ZONE_CAVEAT + ")" + (hazardCount === 0 ? " - not loaded" : ""), hazardCount === 0),
+        toggle("buildings", buildingsToggleText(bldIndex, S.buildingsFailed), bldLocked),
+        // The 3D view: hidden while the outlines are not loaded; usable only while they
+        // are on and drawn (street-level zoom).
+        bldReady ? toggle("tilt", TILT_TOGGLE_TEXT, !S.tiltCan) : null);
     });
     renderMapCaption();
   }
@@ -1875,14 +1957,30 @@ export function mount(element, options) {
       for (const f of (hazard && hazard.features) || []) {
         const p = f.properties || {};
         const scenario = fmtText(p.scenario, "not reported");
+        const published = fmtText(p.published, "");
         const text = "scenario " + (scenario.length > 70 ? scenario.slice(0, scenario.indexOf(":") > 0 ? scenario.indexOf(":") : 70) : scenario) +
-          ", publisher " + fmtText(p.publisher, "not reported");
+          ", publisher " + fmtText(p.publisher, "not reported") + (published ? ", published " + published : "");
         if (!seen.has(text)) { seen.add(text); names.push(text); }
       }
       parts.push("Official hazard zones shown (" + names.slice(0, 4).join("; ") + (names.length > 4 ? "; and more" : "") + "): " + HAZARD_ZONE_CAVEAT + ".");
     }
     elHazardNote.hidden = parts.length === 0;
     setKids(elHazardNote, parts);
+    // The building outlines' credit, whenever they are on: whether or not the key
+    // is open, at every zoom, and on paper too (ODbL 4.3).
+    const bld = buildingsIndex();
+    const showCredit = !!S.layers.buildings && buildingsReady(bld);
+    const readme = showCredit && bld.package && bld.package.readme && typeof bld.package.readme.url === "string" ? relativeToBase(opts.apiBase, bld.package.readme.url) : null;
+    elBldCredit.hidden = !showCredit;
+    // One short line naming OpenStreetMap, with a link to the README that carries every
+    // source's credit and licence (the full credit is also in Data sources). Rebuilt only
+    // when its words change, so a focused link keeps its focus.
+    const credit = showCredit ? buildingsMapCreditParts(bld, readme) : [];
+    const creditSig = JSON.stringify(credit);
+    if (creditSig !== S.bldCreditSig) {
+      S.bldCreditSig = creditSig;
+      setKids(elBldCredit, credit.map((p) => (typeof p === "string" ? p : link(p.href, p.text))));
+    }
     measure();
   }
 
@@ -1949,7 +2047,7 @@ export function mount(element, options) {
         center: [-150, 52],
         zoom: 2,
         minZoom: 0,
-        maxZoom: 13,
+        maxZoom: MAP_MAX_ZOOM,
         renderWorldCopies: true,
         attributionControl: false,
         dragRotate: false,
@@ -1970,7 +2068,24 @@ export function mount(element, options) {
     map.keyboard.disableRotation();
     map.addControl(new lib.ScaleControl({ maxWidth: 100, unit: "metric" }), "bottom-right");
     map.getCanvas().setAttribute("aria-label", MAP_LABEL);
-    map.on("error", (e) => { win.console.warn("tsunami map:", e && e.error ? e.error.message : e); });
+    map.on("error", (e) => {
+      win.console.warn("tsunami map:", e && e.error ? e.error.message : e);
+      // A tile of an archive failed. The archive itself was read before its source was
+      // added (openArchive), so one tile's error is ignored: the next move asks for it
+      // again. Only repeated errors (lib/buildings.js tileErrorStep) switch the layer off,
+      // as "could not be loaded"; the rest of the map is unaffected.
+      if (e && e.sourceId === BUILDINGS_SOURCE && S.layers.buildings) {
+        const step = tileErrorStep(S.bldTileErrors, Date.now());
+        S.bldTileErrors = step.times;
+        if (step.fail) failBuildings(step.fail);
+      }
+      // The same for Washington's zone archive: Washington is drawn from the GeoJSON again.
+      if (e && e.sourceId === HAZARD_TILE_SOURCE) {
+        const step = tileErrorStep(S.hazardTileErrors, Date.now());
+        S.hazardTileErrors = step.times;
+        if (step.fail) failHazardTiles(step.fail);
+      }
+    });
     map.on("load", () => {
       if (S.destroyed) return;
       addLayers();
@@ -1995,7 +2110,7 @@ export function mount(element, options) {
       S.moved = true;
       if (S.tapText) { S.tapText = null; renderFindMsg(); }
     });
-    map.on("moveend", () => { updateEpiCue(); syncResetState(); });
+    map.on("moveend", () => { syncTilt(); updateEpiCue(); syncResetState(); });
     map.on("mousemove", onMapHover);
     map.on("resize", onMapResize);
     elMap.addEventListener("mouseleave", () => { if (!S.cross && S.hoverFrom === "pointer") setHover(null, null); }, { signal: abort.signal });
@@ -2150,6 +2265,8 @@ export function mount(element, options) {
     set("domain-edge", [S.domain, S.domainFrom], () => (S.domainFrom === "lines" ? domainOutline(S.domain) : EMPTY_FC));
     updateMe();
     updateBathymetry();
+    updateBuildings();
+    updateHazardTiles();
     updateEpicentreLabel();
     updateMapVisibility();
     updateMapTime();
@@ -2196,6 +2313,194 @@ export function mount(element, options) {
       map.addLayer({ id, type: "raster", source: id, paint: Object.assign({}, SHELF_PAINT) }, "domain-edge-case");
       S.bathyIds.push(id);
     });
+  }
+
+  // Building outlines (lib/buildings.js): the archive source and its layers, added the
+  // first time the reader turns the outlines on. The archive must be on the page's own
+  // host; the vendored reader is loaded then, not before. Layers go under the Tribal
+  // land outlines ("areas-fill"), above the hazard and coastal zone fills, under the
+  // wave and the marks. Any failure leaves the rest of the map as it is; only a browser
+  // that cannot read archives is told "in this browser" (ARCHIVE_BROWSER); anything else
+  // is ARCHIVE_LOAD, and the switch, turned on again, tries again.
+  async function updateBuildings() {
+    if (!S.mapReady || !S.layers.buildings || S.buildingsAdding) return;
+    // On again after the archive could not be loaded: try again from the start.
+    if (S.buildingsFailed === ARCHIVE_LOAD) S.buildingsFailed = false;
+    if (S.buildingsFailed) return;
+    const index = buildingsIndex();
+    if (!buildingsReady(index) || S.map.getSource(BUILDINGS_SOURCE)) return;
+    const rel = relativeToBase(opts.apiBase, index.tiles.url);
+    if (!ownHost(rel)) { failBuildings(ARCHIVE_LOAD); return; }
+    if (!canReadArchives(win)) { failBuildings(ARCHIVE_BROWSER); return; }
+    S.buildingsAdding = true;
+    S.bldTileErrors = [];
+    let why = ARCHIVE_LOAD;
+    try {
+      const mod = await loadArchiveReader();
+      if (S.destroyed || !S.mapReady) return;
+      why = ARCHIVE_BROWSER;
+      registerArchiveReader(S.lib, mod);
+      why = ARCHIVE_LOAD;
+      const url = new URL(rel, doc.baseURI).href;
+      await openArchive(mod, url);
+      if (S.destroyed || !S.mapReady) return;
+      const map = S.map;
+      if (!map.getSource(BUILDINGS_SOURCE)) {
+        map.addSource(BUILDINGS_SOURCE, buildingsSourceSpec(index, url));
+        for (const spec of buildingLayerSpecs(index)) map.addLayer(spec, "areas-fill");
+      }
+    } catch (err) {
+      if (!S.destroyed) failBuildings(why);
+      return;
+    } finally {
+      S.buildingsAdding = false;
+    }
+    updateMapVisibility();
+  }
+
+  // Read an archive's header and root directory (one range request) before its source
+  // is added, so an archive that cannot be read fails at once, as a whole; the map's
+  // reader then uses this copy. A later try opens a fresh copy (a failed read is kept).
+  async function openArchive(mod, url) {
+    const protocol = archiveProtocol(S.lib);
+    if (!protocol || typeof mod.PMTiles !== "function") throw new Error("the tile archive reader did not load");
+    const archive = new mod.PMTiles(url);
+    await archive.getHeader();
+    protocol.add(archive);
+  }
+
+  // The outlines go off; the switch says why (lib/buildings.js buildingsToggleText).
+  // `why`: ARCHIVE_BROWSER only when this browser cannot read the archive.
+  function failBuildings(why) {
+    S.buildingsFailed = why === ARCHIVE_BROWSER ? ARCHIVE_BROWSER : ARCHIVE_LOAD;
+    S.layers.buildings = false;
+    S.bldTileErrors = [];
+    // The next try adds the source again, from a fresh copy of the archive.
+    dropBuildings();
+    updateMapVisibility();
+    renderLegend();
+  }
+
+  function dropBuildings() {
+    const map = S.map;
+    if (!map) return;
+    try {
+      for (const id of BUILDINGS_LAYERS) if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource(BUILDINGS_SOURCE)) map.removeSource(BUILDINGS_SOURCE);
+    } catch (err) { /* the map is gone */ }
+  }
+
+  // The 3D view of the outlines ("Show heights from the source in 3D", owner Q4 (b)): the map
+  // tilts and only outlines with a reported height are raised; the rest stay flat. It is
+  // offered only while the outlines are on, loaded and drawn (their zoom and closer).
+  // Every frame of lib/mapview.js (Reset, Basin, the opening view, the epicentre cue)
+  // assumes a flat map, so the view ends, at pitch 0, before any of them is used and
+  // whenever the outlines go off or the reader zooms out past them.
+  function tiltAvailable() {
+    if (!S.mapReady || !S.layers.buildings || S.buildingsFailed) return false;
+    const index = buildingsIndex();
+    return buildingsReady(index) && S.map.getZoom() >= buildingsMinZoom(index) - 0.01;
+  }
+
+  function setTilt(on) {
+    if (!S.mapReady) return;
+    S.tilted = !!on && tiltAvailable();
+    updateMapVisibility();
+    if (S.tilted) {
+      if (reducedMotion) S.map.jumpTo({ pitch: BUILDINGS_TILT_PITCH });
+      else S.map.easeTo({ pitch: BUILDINGS_TILT_PITCH, duration: 500 });
+    } else {
+      flatten(reducedMotion);
+    }
+    renderLegend();
+  }
+
+  // Pitch 0. `jump`: at once (the outlines went off, or the reader zoomed out past them).
+  function flatten(jump) {
+    if (!S.mapReady || S.map.getPitch() === 0) return;
+    if (jump) S.map.jumpTo({ pitch: 0 });
+    else S.map.easeTo({ pitch: 0, duration: 400 });
+  }
+
+  // After every move: zoomed out past the outlines, the 3D view ends; the switch is
+  // drawn again when it becomes usable or not.
+  function syncTilt() {
+    if (!S.mapReady) return;
+    if (S.tilted && !tiltAvailable()) {
+      S.tilted = false;
+      updateMapVisibility();
+      flatten(true);
+      renderLegend();
+    } else if (tiltAvailable() !== S.tiltCan) {
+      renderLegend();
+    }
+  }
+
+  // Washington's official hazard zones at full resolution (lib/hazardtiles.js): from zoom
+  // 13 drawn from the archive the build made of the published polygons, below 13 from the
+  // simplified GeoJSON ("hazard-wa-lo-*"); other states from the GeoJSON at every zoom.
+  // Added the first time the reader turns the zones on, only when the payload names an
+  // archive on the page's own host, and never with preloaded data (no request then). The
+  // GeoJSON layers are narrowed to the other states only once the archive layers are in;
+  // any failure leaves them as they are, so Washington is still drawn.
+  async function updateHazardTiles() {
+    if (!S.mapReady || S.hazardTilesAdding) return;
+    // Zones turned off after the archive could not be loaded: the next turn on tries again.
+    if (!S.layers.hazard && S.hazardTilesFailed === ARCHIVE_LOAD) S.hazardTilesFailed = false;
+    if (S.hazardTilesFailed) return;
+    const fc = S.data.hazard_zones;
+    const ready = !opts.data && hazardTilesReady(fc);
+    // A newer payload that no longer names the archive: Washington from the GeoJSON again.
+    if (!ready && S.map.getSource(HAZARD_TILE_SOURCE)) { dropHazardTiles(); return; }
+    if (!S.layers.hazard || !ready || S.map.getSource(HAZARD_TILE_SOURCE)) return;
+    const tiles = hazardTiles(fc);
+    const rel = relativeToBase(opts.apiBase, tiles.url);
+    if (!ownHost(rel)) { S.hazardTilesFailed = ARCHIVE_LOAD; return; }
+    if (!canReadArchives(win)) { S.hazardTilesFailed = ARCHIVE_BROWSER; return; }
+    S.hazardTilesAdding = true;
+    S.hazardTileErrors = [];
+    let why = ARCHIVE_LOAD;
+    try {
+      const mod = await loadArchiveReader();
+      if (S.destroyed || !S.mapReady) return;
+      why = ARCHIVE_BROWSER;
+      registerArchiveReader(S.lib, mod);
+      why = ARCHIVE_LOAD;
+      const url = new URL(rel, doc.baseURI).href;
+      await openArchive(mod, url);
+      if (S.destroyed || !S.mapReady) return;
+      const map = S.map;
+      if (!map.getSource(HAZARD_TILE_SOURCE)) {
+        map.addSource(HAZARD_TILE_SOURCE, hazardTileSourceSpec(tiles, url));
+        for (const spec of hazardTileLayerSpecs(tiles, C)) map.addLayer(spec, "czone-fill");
+        for (const spec of hazardLoLayerSpecs(tiles, C)) map.addLayer(spec, "czone-fill");
+        map.setFilter("hazard-fill", HAZARD_SPLIT.gj);
+        map.setFilter("hazard-line", HAZARD_SPLIT.gj);
+      }
+    } catch (err) {
+      if (!S.destroyed) failHazardTiles(why);
+      return;
+    } finally {
+      S.hazardTilesAdding = false;
+    }
+    updateMapVisibility();
+  }
+
+  // Take the archive layers out and give Washington back to the GeoJSON layers.
+  function dropHazardTiles() {
+    const map = S.map;
+    if (!map) return;
+    for (const id of HAZARD_TILE_LAYERS.concat(HAZARD_LO_LAYERS)) if (map.getLayer(id)) map.removeLayer(id);
+    if (map.getSource(HAZARD_TILE_SOURCE)) map.removeSource(HAZARD_TILE_SOURCE);
+    for (const id of ["hazard-fill", "hazard-line"]) if (map.getLayer(id)) map.setFilter(id, null);
+  }
+
+  // `why`: ARCHIVE_BROWSER when this browser cannot read the archive, else ARCHIVE_LOAD.
+  function failHazardTiles(why) {
+    if (S.hazardTilesFailed) return;
+    S.hazardTilesFailed = why === ARCHIVE_BROWSER ? ARCHIVE_BROWSER : ARCHIVE_LOAD;
+    S.hazardTileErrors = [];
+    try { dropHazardTiles(); } catch (err) { /* the map is gone */ }
   }
 
   // The epicentre: an ink cross (A-calm s4, A1's .tsu-epi) in three sizes by the
@@ -2278,7 +2583,15 @@ export function mount(element, options) {
     vis(["areas-fill", "areas-line"], S.layers.areas);
     vis(["mk-gauge", "mk-gauge-dot", "mk-gauge-hover"], S.layers.gauges);
     vis(["iso-context", "iso-passed", "iso-now", "iso-front-case", "iso-front", "rupture-fill", "rupture-line", "domain-edge-case", "domain-edge"], S.layers.wavefront);
-    vis(["hazard-fill", "hazard-line"], S.layers.hazard);
+    vis(["hazard-fill", "hazard-line", "hazard-wa-lo-fill", "hazard-wa-lo-line", "hazard-wa-fill", "hazard-wa-line"], S.layers.hazard);
+    // The 3D view ends with the outlines (switched off, failed or no longer loaded):
+    // the map goes flat again (pitch 0).
+    if (S.tilted && !tiltAvailable()) { S.tilted = false; flatten(true); }
+    const bld = buildingLayerVisibility(S.layers.buildings, S.tilted);
+    for (const id of Object.keys(bld)) vis([id], bld[id]);
+    // Street-level zoom only while the outlines are shown; off, the camera goes back to 13.
+    const maxZoom = S.layers.buildings && buildingsReady(buildingsIndex()) ? BUILDINGS_MAP_MAX_ZOOM : MAP_MAX_ZOOM;
+    if (map.getMaxZoom() !== maxZoom) map.setMaxZoom(maxZoom);
   }
 
   // ---- the free area, the view limit and the camera --------------------------------------
@@ -2354,9 +2667,11 @@ export function mount(element, options) {
   }
 
   // Move to a camera computed by lib/mapview.js, with the free area as the padding.
+  // Its frames assume a flat map: the move goes to pitch 0 and the 3D view ends.
   function moveCamera(cam, M, animate, duration) {
     const go = cameraWithPadding(cam, M.size, M.free.safe);
-    const o = { center: go.center, zoom: go.zoom, padding: go.padding };
+    const o = { center: go.center, zoom: go.zoom, padding: go.padding, pitch: 0 };
+    if (S.tilted) { S.tilted = false; updateMapVisibility(); renderLegend(); }
     if (animate && !reducedMotion) S.map.easeTo(Object.assign(o, { duration: duration || 600 }));
     else S.map.jumpTo(o);
   }
@@ -2622,13 +2937,18 @@ export function mount(element, options) {
     return pickMark(candidatesAt(point, PICK_REACH[pointer] || PICK_REACH.mouse), point, { pointer, zoom: S.map.getZoom() });
   }
 
-  // A rupture patch or an official hazard zone under the point (their popups).
+  // A rupture patch, a building outline or an official hazard zone under the point
+  // (their popups).
   function fillAt(point) {
     const map = S.map;
-    const layers = ["rupture-fill", "hazard-fill", "czone-fill"].filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
+    const ids = ["rupture-fill"].concat(S.tilted ? ["buildings-3d"] : [], ["buildings-fill", "hazard-wa-fill", "hazard-wa-lo-fill", "hazard-fill", "czone-fill"]);
+    const layers = ids.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none");
     if (!layers.length) return null;
     const f = map.queryRenderedFeatures([[point.x - 2, point.y - 2], [point.x + 2, point.y + 2]], { layers })[0];
-    return f ? { kind: f.layer.id === "rupture-fill" ? "rupture" : f.layer.id === "czone-fill" ? "czone" : "hazard", props: f.properties || {} } : null;
+    if (!f) return null;
+    const id = f.layer.id;
+    const kind = id === "rupture-fill" ? "rupture" : id === "czone-fill" ? "czone" : id.indexOf("buildings-") === 0 ? "building" : "hazard";
+    return { kind, props: f.properties || {} };
   }
 
   // One mousemove listener: the mark under a mouse lights (feature-state) and the read-out
@@ -2890,7 +3210,9 @@ export function mount(element, options) {
       const ev = eventView(S.data.state || null);
       if (ev && ev.lon !== null) openPopup([ev.lon, ev.lat], epicentrePopup(), "other");
     } else if (plan.do === "fill" && fill && lngLat) {
-      openPopup(lngLat, fill.kind === "rupture" ? rupturePopup(fill.props) : fill.kind === "czone" ? czonePopup(fill.props) : hazardPopup(fill.props), "other");
+      const node = fill.kind === "rupture" ? rupturePopup(fill.props) : fill.kind === "czone" ? czonePopup(fill.props)
+        : fill.kind === "building" ? buildingPopup(fill.props) : hazardPopup(fill.props);
+      openPopup(lngLat, node, "other");
     } else if (plan.do === "close-popup") {
       closePopup();
     } else if (plan.do === "deselect") {
@@ -2999,10 +3321,30 @@ export function mount(element, options) {
     closePopup();
     const popupOptions = { closeButton: true, closeOnClick: false, focusAfterOpen: false, maxWidth: "320px", offset: 12 };
     if (anchor) popupOptions.anchor = anchor;
+    // On a narrow map the popup is kept inside it (lib/mapview.js narrowPopupPlace),
+    // and its sideways shift follows the point while the map moves.
+    const narrow = () => {
+      const box = S.map.getContainer();
+      const pt = S.map.project(lngLat);
+      return narrowPopupPlace({ x: pt.x, y: pt.y }, { w: box.clientWidth, h: box.clientHeight });
+    };
+    const place = anchor ? null : narrow();
+    if (place) Object.assign(popupOptions, { anchor: place.anchor, maxWidth: place.maxWidth + "px", offset: place.offset });
     const popup = new S.lib.Popup(popupOptions);
     popup.setLngLat(lngLat).setDOMContent(node).addTo(S.map);
     S.popup = popup;
-    popup.on("close", () => { if (S.popup === popup) S.popup = null; });
+    let follow = null;
+    if (place) {
+      follow = () => {
+        const next = narrow();
+        if (next) popup.setOffset([next.offset[0], place.offset[1]]);
+      };
+      S.map.on("move", follow);
+    }
+    popup.on("close", () => {
+      if (follow) S.map.off("move", follow);
+      if (S.popup === popup) S.popup = null;
+    });
   }
 
   // A gauge's popup, in the same words as its row in the gauge section.
@@ -3053,12 +3395,20 @@ export function mount(element, options) {
   function hazardPopup(p) {
     return h("div", { class: "tsu-pop" },
       h("p", { class: "tsu-pop-title" }, "Official hazard zone"),
-      h("dl", { class: "tsu-pop-facts" },
-        fact("Zone", fmtText(p.zone)),
-        fact("Scenario", fmtText(p.scenario)),
-        fact("Publisher", fmtText(p.publisher)),
-        fact("Citation", fmtText(p.citation))),
+      h("dl", { class: "tsu-pop-facts" }, hazardFacts(p).map((x) => fact(x.label, x.value))),
       h("p", { class: "tsu-pop-label" }, "Published planning zone: " + HAZARD_ZONE_CAVEAT + "."));
+  }
+
+  // One building outline: its zone mark in words, its height as reported (or not
+  // reported), where the outline came from, and the layer's caveats.
+  function buildingPopup(p) {
+    // While the 3D view is offered, a reported height says what it does not show.
+    const f = buildingFacts(p, buildingsIndex(), tiltAvailable());
+    return h("div", { class: "tsu-pop" },
+      h("p", { class: "tsu-pop-title" }, f.title),
+      h("p", { class: "tsu-pop-sub" }, f.sub),
+      h("dl", { class: "tsu-pop-facts" }, f.facts.map((x) => fact(x.label, x.value))),
+      f.notes.map((n) => h("p", { class: "tsu-pop-label" }, n)));
   }
 
   // ---- start and stop ----------------------------------------------------------

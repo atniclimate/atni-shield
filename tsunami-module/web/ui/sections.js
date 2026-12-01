@@ -9,7 +9,9 @@
 //                    els.alerts; placed as the first child of .tsu-pg instead,
 //                    it leaves the section and spans the whole row.
 //   sec.update({ state, region, loading, loadErrors, conn, coastalIndex, resources, resourcesState,
-//                resourceRegion, views, sites, sitesMeta, basemap })
+//                resourceRegion, views, sites, sitesMeta, basemap, buildings, apiBase })
+//   buildings: the /buildings payload (Data sources and the footer credit);
+//   apiBase: the page's data folder, which the database's file links are relative to.
 //
 // Every link that opens a new tab says so to a screen reader. Closed
 // disclosures print open (the print sheet, and beforeprint for engines
@@ -33,7 +35,7 @@ import { EMERGENCY_LINE, SHAKING_LINE, resourcesView } from "../lib/resources.js
 import { regionLabel } from "../lib/sites.js";
 import {
   SOURCE_LINKS, alertSegmentsView, areaParts, coastalLinkNames, compareTableView, contactLinkNames, footerView,
-  loadErrorView, mapLayerLines, regionWords, secondMessageView, slug, sourceRowsView, uniqueKeys
+  buildingsSourceView, loadErrorView, mapLayerLines, regionWords, secondMessageView, slug, sourceRowsView, uniqueKeys
 } from "../lib/sectionviews.js";
 
 const CHEVRON = "M6 9l6 6 6-6";
@@ -729,7 +731,8 @@ export function createSections(ctx) {
     const errs = loadErrorView(m.loadErrors);
     const modelError = modelErrorText(m.state);
     const conn = m.conn;
-    const sig = JSON.stringify([rows, errs, modelError, conn.lost, conn.everLoaded, conn.error, m.loading, !!m.state]);
+    const bld = buildingsSourceView(m.buildings, m.apiBase);
+    const sig = JSON.stringify([rows, errs, modelError, conn.lost, conn.everLoaded, conn.error, m.loading, !!m.state, bld]);
     patch("sources", dBody, sig, () => {
       const out = [];
       if (modelError) {
@@ -764,6 +767,17 @@ export function createSections(ctx) {
       } else {
         out.push(h("p", { class: "tsu-pg-empty" }, m.loading && !m.state ? "Loading source status..." : "No source status received."));
       }
+      // Building outlines: a separate database under the ODbL, with its credit,
+      // its sources and their licences, and its own files.
+      const bldKids = [h("h3", { class: "tsu-pg-h3" }, "Building outlines")];
+      if (bld.credit.length) {
+        bldKids.push(h("p", null, bld.credit.map((p) => (typeof p === "string" ? p : link(p.href, p.text, "lk-bld-osm")))));
+      }
+      bldKids.push(h("ul", { class: "tsu-pg-plain", role: "list" }, bld.lines.map((l) => h("li", null, l))));
+      if (bld.links.length) {
+        bldKids.push(h("p", { class: "tsu-pg-links" }, bld.links.map((l, i) => link(l.href, l.text, "lk-bld-file-" + i))));
+      }
+      out.push(h("div", { class: "tsu-pg-bld", "data-ready": bld.ready ? "true" : "false" }, bldKids));
       if (errs) {
         out.push(h("div", { class: "tsu-pg-note is-problem" }, glyph("struck", "amber"),
           h("div", null, h("p", null, errs.lead), h("ul", { class: "tsu-pg-plain", role: "list" }, errs.lines.map((l) => h("li", null, l))))));
@@ -779,7 +793,7 @@ export function createSections(ctx) {
   put(F.el, [fBody]);
 
   function renderFooter(m) {
-    const f = footerView(m.state, { views: m.views, sitesMeta: m.sitesMeta, basemap: m.basemap });
+    const f = footerView(m.state, { views: m.views, sitesMeta: m.sitesMeta, basemap: m.basemap, buildings: m.buildings });
     patch("footer", fBody, JSON.stringify(f), () => [
       h("nav", { class: "tsu-pg-foot-nav", "aria-label": "Official and data sources" },
         h("ul", { role: "list" }, SOURCE_LINKS.map((l) => h("li", null, link(l.url, l.text, "lk-ft-" + l.key))))),
@@ -824,7 +838,9 @@ export function createSections(ctx) {
       views: Array.isArray(m.views) ? m.views : [],
       sites: m.sites && Array.isArray(m.sites.features) ? m.sites : null,
       sitesMeta: m.sitesMeta || (m.sites && m.sites.metadata) || null,
-      basemap: m.basemap || null
+      basemap: m.basemap || null,
+      buildings: m.buildings && typeof m.buildings === "object" ? m.buildings : null,
+      apiBase: typeof m.apiBase === "string" ? m.apiBase : null
     };
   }
 

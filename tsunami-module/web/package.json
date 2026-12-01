@@ -14,6 +14,12 @@
       "license": "BSD-3-Clause",
       "integrity": "sha512-L7U9y9TyPJ3P/JJbW+eH+A3FzdPq+3fnZFqqeCwf/S6cRGganHwVI5b/C8/zOYzreUzsloDPZVVaMQA94wOt4A==",
       "files": "vendor/maplibre-gl/"
+    },
+    "pmtiles": {
+      "version": "4.5.0",
+      "license": "BSD-3-Clause",
+      "integrity": "sha512-CBeD4SoUluFziGdy/8k7FOjQxQy486n+929W/tWophauvMICpkZ26vGBWhDt/6b1FZQWNaf4jFdT/5+q0Wii5w==",
+      "files": "vendor/pmtiles/"
     }
   }
 }

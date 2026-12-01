@@ -552,6 +552,21 @@ export function readoutPlace(mark, box, rect, gap = 10) {
   return { x: best.x, y: best.y, side: best.side, fits: false, maxW: best.maxW, maxH: best.maxH, options: options.filter((o) => o.share > 0) };
 }
 
+// A popup on a narrow map. MapLibre anchors a popup by its side when the point
+// is near an edge, and on a map narrower than two popups that side then runs
+// past the other edge (a phone, QA-3). On such a map the popup is centred above
+// or below the point (below in the top half), as wide as the map allows, and
+// shifted sideways so it stays inside: the tip is not drawn, so the shift hides
+// nothing. p: the point in map pixels; map: { w, h }. Returns null when the map
+// is wide enough for MapLibre's own placement, else { anchor, maxWidth, offset }.
+export function narrowPopupPlace(p, map, maxW = 320, margin = 8, gap = 12) {
+  if (!p || !map || !(map.w > 0) || map.w >= 2 * (maxW + margin)) return null;
+  const w = Math.max(0, Math.min(maxW, map.w - 2 * margin));
+  const anchor = p.y < map.h / 2 ? "top" : "bottom";
+  const left = Math.max(margin, Math.min(p.x - w / 2, map.w - margin - w));
+  return { anchor, maxWidth: w, offset: [Math.round(left + w / 2 - p.x), anchor === "top" ? gap : -gap] };
+}
+
 // Where a popup goes: the first MapLibre anchor whose box fits the free rect
 // ("bottom" = the popup above the point), else the best one and a pan.
 export function popupAnchor(p, box, rect, offset = 12) {
@@ -621,10 +636,10 @@ export function wheelPolicy(s) {
 // What a click or tap on the map does.
 //   s: { pointer: "mouse" | "touch" | "pen", detail: event.detail,
 //        pick: pickMark() result or null, selectedId, popupOpen,
-//        fill: { kind: "rupture" | "hazard", id } | null (a fill under the pointer) }
+//        fill: { kind: "rupture" | "hazard" | "czone" | "building", id } | null (a fill under the pointer) }
 // Returns { do, kind, id, delay }:
 //   do "select" (a place), "gauge" (its popup), "epicentre" (its popup),
-//      "fill" (rupture, hazard or coastal zone popup), "close-popup", "deselect",
+//      "fill" (rupture, hazard, coastal zone or building outline popup), "close-popup", "deselect",
 //      "nothing-near" (touch: say nothing is in reach), "none".
 //   delay > 0: wait that long and drop the action if a double click comes.
 // A mouse click on open water lets go of the place (click-away); a finger
