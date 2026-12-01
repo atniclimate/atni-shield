@@ -32,6 +32,31 @@ def _cmd_build(args) -> int:
     return build.main([])
 
 
+def _cmd_build_buildings(args) -> int:
+    from .foundation import build, buildings
+    from .ingest.buildings import SourceUnavailable
+    try:
+        res = buildings.build(source_key=args.source, release=args.release, refresh=args.refresh,
+                              offline=args.offline)
+    except ImportError as exc:
+        print(f"optional packages missing ({exc.name}); install them with: uv pip install -e \".[buildings]\"")
+        return 2
+    except SourceUnavailable as exc:
+        print(f"building source unavailable: {exc}")
+        return 1
+    print(f"buildings -> {res['buildings']} kept ({res['with_reported_height']} with a reported height), "
+          f"release {res['release']}, {res['cells']} cells ({res['cells_fetched']} fetched), "
+          f"tiles {res['tiles_bytes'] / 1e6:.1f} MB")
+    for st, row in res["by_state"].items():
+        z = row["in_official_zone"]
+        zone = f"in an official zone {z['low']} to {z['high']}" if z else "official zones not loaded"
+        print(f"  {st}: {row['buildings']} buildings, {row['with_reported_height']} with a reported height, {zone}")
+    print(f"database files -> {buildings.paths.BUILDINGS} ({', '.join(res['files'])})")
+    m = build.write_manifest()
+    print(f"manifest -> {len(m['entries'])} entries")
+    return 0
+
+
 def _cmd_serve(args) -> int:
     from .api import server
     server.serve(mode="live", event_id=args.event_id, port=args.port)
@@ -66,7 +91,7 @@ def _cmd_export_static(args) -> int:
     else:
         hub = server.Hub(mode="replay", fixture=args.name)
         hub.start()
-    for p in server.export_static(hub, Path(args.dir)):
+    for p in server.export_static(hub, Path(args.dir), buildings=not args.no_buildings):
         print(p)
     return 0
 
@@ -86,6 +111,14 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("build-data", help="fetch public inputs and build the grids and the site layer")
     p.set_defaults(fn=_cmd_build)
+
+    p = sub.add_parser("build-buildings",
+                       help="fetch public building outlines near Tribal locations and build the map layer")
+    p.add_argument("--source", default="overture", help="building source adapter (default: overture)")
+    p.add_argument("--release", help="source release to pin (default: the newest, or the cached one offline)")
+    p.add_argument("--refresh", action="store_true", help="fetch every cell again instead of using the cache")
+    p.add_argument("--offline", action="store_true", help="rebuild from the cache only; no network")
+    p.set_defaults(fn=_cmd_build_buildings)
 
     p = sub.add_parser("eta", help="run the travel-time model for a recorded event and write out/eta_sites.csv")
     p.add_argument("--fixture", help="event fixture JSON (default: the 2026-11-30 Rat Islands event)")
@@ -113,6 +146,8 @@ def main(argv=None) -> int:
     p.add_argument("--dir", default="web/fixtures")
     p.add_argument("--live", action="store_true", help="poll the live sources once instead of replaying")
     p.add_argument("--event-id", help="USGS event id to model (live mode)")
+    p.add_argument("--no-buildings", action="store_true",
+                   help="leave the building layer and its tile file out of the export")
     p.set_defaults(fn=_cmd_export_static)
 
     args = ap.parse_args(argv)

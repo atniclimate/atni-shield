@@ -21,7 +21,14 @@ site must be stamped T0, the state must carry the unofficial-model label, and
 no payload may be missing. An open earthquake with no model result is refused unless
 the state says why (model_status "out_of_domain" or "failed"); such a copy publishes the
 official status, coastal alerts and gauges and must carry no model value of any kind
-(no arrival time, wave line, source patch, band or amplitude). This module only writes files. Publishing them is
+(no arrival time, wave line, source patch, band or amplitude). The building database (a context
+layer) stops the build only when it breaks a rule (tier, including every loaded zones.by_state entry,
+site_ids, licence); a missing or mismatched building file publishes the layer as "unavailable" with a
+warning (check_buildings). Hazard zones and their tile archives are checked the same way
+(check_hazard_tiles): a feature, a metadata tier or an archive entry other than T0, or a file under
+hazard/ that is not an allowed archive, stops the build; a missing or mismatched archive is left out,
+and those zones draw from the GeoJSON.
+This module only writes files. Publishing them is
 the caller's step (a workflow run by the repository owner's automation).
 
 Official ledger (S1): the build starts with an empty cache, so --previous-data names the folder
@@ -49,7 +56,9 @@ SKIP_FILES = {"package.json", "package-lock.json", ".gitignore"}
 LEDGER = "ledger"
 # ledger.json is required whenever the state carries official_ledger (every copy built since S1).
 PAYLOADS = ("state", "sites", "isochrones", "source", "observations", "site_areas", "land",
-            "hazard_zones", "basemap", "coastal_zones", LEDGER)
+            "hazard_zones", "basemap", "coastal_zones", "buildings", LEDGER)
+BUILDINGS = "buildings"
+OSM_CREDIT = "(c) OpenStreetMap contributors"
 PROJECT_NOTE = ("This public copy is rebuilt about every %d minutes from official sources; "
                 "the page shows its own data-as-of time.")
 _OLD_NOTE = re.compile(r"This public copy (?:does not update by itself: data as of [^.<]*\.|"
@@ -311,6 +320,186 @@ def check_ledger(data_dir: Path, state: dict, sites: dict) -> dict:
     return ledger
 
 
+def _file_sha256(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_buildings(data_dir: Path, log=None) -> dict:
+    """The building database beside the copy (docs/CONTRACT.md section 7f). Returns the payload as published.
+
+    "unavailable" passes, with a warning in the run log when a built layer was left out because a file
+    is missing from the cache (owner Q9 (b)). For "ok", a broken rule stops the build: a tier other than T0, a site_ids
+    column in the Parquet copy, a licence text other than the ODbL 1.0 text, or a first credit other
+    than OpenStreetMap's. The layer is context and the official status must keep publishing, so any
+    other problem (a missing file, or one whose sha256 differs from the index) does not stop the build:
+    the copy publishes buildings "unavailable", with no buildings/ folder, and a warning in the run log.
+    The column check reads the index (pyarrow is not installed here); the sha256 binds the index to
+    the file.
+    """
+    from ..foundation import buildings as bld
+
+    path = data_dir / f"{BUILDINGS}.json"
+    try:
+        idx = json.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        raise PublishError(f"payload missing: {BUILDINGS}.json") from None
+    except ValueError as exc:
+        raise PublishError(f"{BUILDINGS}.json is not JSON: {exc}") from None
+    if not isinstance(idx, dict) or idx.get("tier") != "T0":
+        raise PublishError(f"{BUILDINGS}.json is not stamped T0")
+    status = idx.get("status")
+    if status == "unavailable":
+        # Owner Q9 (b): a built layer left out because one of its files is missing from the cache
+        # (load_index answered MISSING_FILE) is said in the run log. A layer never built stays silent.
+        if idx.get("error") == bld.MISSING_FILE:
+            why = bld.missing_files() or ["one of the files the building index names is missing"]
+            (log or (lambda m: print(m, file=sys.stderr)))(
+                "WARNING: building outlines published as unavailable: " + "; ".join(why))
+        return idx
+    if status != "ok":
+        raise PublishError(f"{BUILDINGS}.json has an unknown status: {status!r}")
+    # Rule 4: every official zone layer the buildings were marked against is stamped T0.
+    by_state = (idx.get("zones") or {}).get("by_state") if isinstance(idx.get("zones"), dict) else None
+    for st, row in (by_state or {}).items() if isinstance(by_state, dict) else ():
+        if isinstance(row, dict) and row.get("loaded") and row.get("tier") != "T0":
+            raise PublishError(f"{BUILDINGS}.json zones.by_state {st!r} is loaded but not stamped T0")
+    credits = (idx.get("source") or {}).get("credits")
+    first = credits[0] if isinstance(credits, list) and credits and isinstance(credits[0], dict) else {}
+    if first.get("dataset") != "OpenStreetMap" or first.get("text") != OSM_CREDIT:
+        raise PublishError(f"{BUILDINGS}.json does not credit OpenStreetMap first ({OSM_CREDIT!r})")
+    pkg = idx.get("package") if isinstance(idx.get("package"), dict) else {}
+    columns = (pkg.get("copy") or {}).get("columns")
+    if not isinstance(columns, list):
+        raise PublishError(f"{BUILDINGS}.json does not list the Parquet copy's columns")
+    if "site_ids" in columns:
+        raise PublishError("the building database carries a site_ids column; it must not be published")
+    if (pkg.get("license") or {}).get("sha256") != bld.ODBL_SHA256:
+        raise PublishError("the building database names a licence text other than the ODbL 1.0 text")
+
+    folder = data_dir / BUILDINGS
+    names = bld.file_names(idx)
+    problems = []
+    if names is None:
+        problems.append("the index does not name all four files")
+    else:
+        archive, readme, licence, copy = names
+        want = {archive: (idx.get("tiles") or {}).get("sha256"), readme: (pkg.get("readme") or {}).get("sha256"),
+                licence: bld.ODBL_SHA256, copy: (pkg.get("copy") or {}).get("sha256")}
+        for name, sha in want.items():
+            f = folder / name
+            if not f.is_file():
+                problems.append(f"{name} is missing")
+                continue
+            got = _file_sha256(f)
+            if name == licence and got != bld.ODBL_SHA256:
+                raise PublishError(f"{name} is not the ODbL 1.0 text (sha256 {got})")
+            if got != sha:
+                problems.append(f"{name} differs from the index (sha256 {got}, index {sha})")
+            elif name == readme:
+                try:
+                    f.read_bytes().decode("ascii")
+                except UnicodeDecodeError:
+                    problems.append(f"{name} is not plain ASCII")
+    if not problems:
+        return idx
+    out = bld.unavailable()
+    path.write_text(json.dumps(out), encoding="utf-8")
+    shutil.rmtree(folder, ignore_errors=True)
+    (log or (lambda m: print(m, file=sys.stderr)))(
+        "WARNING: building outlines published as unavailable: " + "; ".join(problems))
+    return out
+
+
+def check_hazard_tiers(fc) -> None:
+    """Rule 4 for the hazard_zones payload: every feature, and the metadata tier of every state that has
+    features, is stamped T0. A payload with no features (none built) passes. Raises PublishError."""
+    if not isinstance(fc, dict):
+        raise PublishError("hazard_zones.json is not a feature collection")
+    feats = fc.get("features") or []
+    meta = fc.get("metadata") if isinstance(fc.get("metadata"), dict) else {}
+    states = set()
+    for i, f in enumerate(feats):
+        props = (f or {}).get("properties") if isinstance(f, dict) else None
+        props = props if isinstance(props, dict) else {}
+        if props.get("tier") != "T0":
+            raise PublishError(f"hazard_zones.json feature {i} ({props.get('state')}) is not stamped T0")
+        states.add(props.get("state"))
+    if not feats:
+        return
+    tier = meta.get("tier")
+    if not isinstance(tier, dict) or any(v != "T0" for v in tier.values()):
+        raise PublishError("hazard_zones.json metadata.tier is not T0 for every state")
+    unstamped = sorted(str(s) for s in states if tier.get(s) != "T0")
+    if unstamped:
+        raise PublishError("hazard_zones.json metadata.tier does not stamp T0 for " + ", ".join(unstamped))
+
+
+def check_hazard_tiles(data_dir: Path, log=None) -> dict:
+    """The hazard-zone tile archives named in hazard_zones.json metadata.tiles. Returns the payload as published.
+
+    A feature or a metadata tier that is not T0 (check_hazard_tiers), an entry whose tier is not T0, or a
+    file under hazard/ that is not on server.HAZARD_TILE_ALLOWLIST stops the build (rule 4). An entry whose
+    url names an archive not on the allowlist is dropped. An archive that is missing under hazard/, or whose
+    sha256 differs from the entry, does not stop it (owner Q9 (b): the official status keeps publishing):
+    the entry and its file are dropped, so the page draws those zones from the GeoJSON, with a warning in
+    the run log. A payload without metadata.tiles passes unchanged.
+    """
+    from ..api import server
+
+    path = data_dir / "hazard_zones.json"
+    fc = json.loads(path.read_text(encoding="utf-8"))
+    meta = fc.get("metadata") if isinstance(fc, dict) else None
+    check_hazard_tiers(fc)
+    folder = data_dir / "hazard"
+    # Rule 4: nothing but the allowed archives may sit under hazard/ in a published copy (the DS-22 zip,
+    # wa_wgs/ and the raw files never travel). export_static copies only allowed names.
+    if folder.exists():
+        stray = sorted(p.name for p in folder.iterdir() if p.name not in server.HAZARD_TILE_ALLOWLIST)
+        if stray:
+            raise PublishError("hazard/ holds files that are not allowed archives: " + ", ".join(stray))
+    tiles = meta.get("tiles") if isinstance(meta, dict) else None
+    if tiles is None:
+        return fc
+    if not isinstance(tiles, dict):
+        raise PublishError("hazard_zones.json metadata.tiles is not an object")
+    for key, entry in tiles.items():
+        if not isinstance(entry, dict) or entry.get("tier") != "T0":
+            raise PublishError(f"hazard zone tiles {key!r} are not stamped T0")
+    problems, keep = [], {}
+    for key, entry in tiles.items():
+        names = server.hazard_tile_names({"metadata": {"tiles": {key: entry}}})
+        if not names:
+            problems.append(f"{key}: url {entry.get('url')!r} is not a file under hazard/ on the allowlist "
+                            f"({', '.join(server.HAZARD_TILE_ALLOWLIST)})")
+            continue
+        f = folder / names[0]
+        if not f.is_file():
+            problems.append(f"{key}: {names[0]} is missing")
+            continue
+        got = _file_sha256(f)
+        if got != entry.get("sha256"):
+            problems.append(f"{key}: {names[0]} differs from the payload (sha256 {got}, payload {entry.get('sha256')})")
+            f.unlink()
+            continue
+        keep[key] = entry
+    if not problems:
+        return fc
+    if keep:
+        meta["tiles"] = keep
+    else:
+        del meta["tiles"]
+        shutil.rmtree(folder, ignore_errors=True)
+    path.write_text(json.dumps(fc), encoding="utf-8")
+    (log or (lambda m: print(m, file=sys.stderr)))(
+        "WARNING: hazard zone tiles left out (zones drawn from the GeoJSON): " + "; ".join(problems))
+    return fc
+
+
 def check_payloads(data_dir: Path) -> dict:
     """The rules a published copy may not break. Returns the state payload.
 
@@ -334,6 +523,8 @@ def check_payloads(data_dir: Path) -> dict:
     zones = json.loads((data_dir / "coastal_zones.json").read_text(encoding="utf-8"))
     if zones.get("tier") != "T0":
         raise PublishError("coastal zone outlines are not stamped T0")
+    check_buildings(data_dir)
+    check_hazard_tiles(data_dir)
     status = model_status_of(state)
     if status is not None and status not in MODEL_STATUSES:
         raise PublishError(f"unknown model status: {status!r}")
@@ -424,6 +615,9 @@ def build_site(out: Path, *, event_id: str | None = None, project_page: Path | N
         "model_error": state.get("model_error"),
         # A failed run's full message, for the build log only; never written into the site.
         "model_error_detail": getattr(hub, "model_error_detail", None),
+        "buildings": json.loads((data / f"{BUILDINGS}.json").read_text(encoding="utf-8")).get("status"),
+        "hazard_tiles": sorted(((json.loads((data / "hazard_zones.json").read_text(encoding="utf-8"))
+                                 .get("metadata") or {}).get("tiles") or {})),
         "web_files": copied,
         "project_page_note_updated": page_ok,
     }

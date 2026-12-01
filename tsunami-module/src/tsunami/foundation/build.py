@@ -54,7 +54,7 @@ def download(force: bool = False) -> None:
 def write_manifest() -> dict:
     entries = []
 
-    def add(path: Path, url, license_, role, derived_from=None, note=None):
+    def add(path: Path, url, license_, role, derived_from=None, note=None, tier_basis=None):
         if not path.exists():
             return
         e = {"path": path.relative_to(paths.ROOT).as_posix() if path.is_relative_to(paths.ROOT) else str(path),
@@ -63,11 +63,20 @@ def write_manifest() -> dict:
              "built_at": _mtime_utc(path) if derived_from else None,
              "sha256": _sha256(path), "bytes": path.stat().st_size,
              "license": license_, "tier": "T0"}
+        if tier_basis:
+            e["tier_basis"] = tier_basis
         if derived_from:
             e["derived_from"] = derived_from
         if note:
             e["note"] = note
         entries.append(e)
+
+    from . import hazard
+    ds22 = hazard.ds22_record()
+    ds22_edition = ds22.get("edition") or "edition not reported"
+    ds22_licence = (f"Washington Geological Survey DS-22 {ds22_edition}: free to use with citation "
+                    "(WGS use guideline, read 2026-12-01)")
+    ds22_input = "ger_portal_tsunami_hazard.zip (TSU_HAZARD_AREAS)"
 
     for n, u in grids.RAW_FILES.items():
         add(paths.BATHY / n, u, grids.ETOPO_LICENSE, "raw bathymetry subset",
@@ -87,12 +96,50 @@ def write_manifest() -> dict:
     add(hz / "dogami_distant_raw.geojson",
         "https://services8.arcgis.com/8PAo5HGmvRMlF2eU/arcgis/rest/services/DOGAMI_Tsunami_Evacuation_Zones_2013/FeatureServer/0",
         "Oregon DOGAMI Open-File Report O-13-19, public", "official hazard zones, Oregon distant (AKMax) evacuation zone",
-        note="generalized by the service to about 40 m; context layer only")
-    add(hz / "hazard_zones.geojson", None, "Oregon DOGAMI Open-File Report O-13-19, public",
-        "official hazard-zone context layer", derived_from=["dogami_distant_raw.geojson"])
+        note="generalized by the service to about 40 m; context layer only", tier_basis=hazard.TIER_BASIS["OR"])
+    add(hz / "hazard_zones.geojson", None, "Oregon DOGAMI Open-File Report O-13-19, public; " + ds22_licence,
+        "official hazard-zone context layer", derived_from=["dogami_distant_raw.geojson", ds22_input],
+        tier_basis=f"OR {hazard.TIER_BASIS['OR']}; WA {hazard.TIER_BASIS['WA']}")
+    add(hz / hazard.WA_TILES.name, None, ds22_licence,
+        "official hazard zones, Washington at full resolution as vector tiles for the map (PMTiles version 3, "
+        "zoom 13; the .gz ending is part of the name only)", derived_from=[ds22_input],
+        tier_basis=hazard.TIER_BASIS["WA"] + "; TSU_HAZARD_AREAS polygons only")
     for n in ("bathy_a_west.png", "bathy_a_east.png", "bathy_b_pnw.png"):
         add(paths.BASEMAP / n, None, grids.ETOPO_LICENSE, "offline basemap shaded depth image",
             derived_from=["grid_a_basin_2min.nc" if "_a_" in n else "grid_b_pnw_15s.nc"])
+    from . import buildings as bld
+    bidx = bld.load_index()      # "ok" only when every file the index names is present
+    if bidx.get("status") == "ok":
+        src = bidx["source"]
+        lic = (f"Open Database License 1.0 (database; {src['name']}, release {src['release']}). "
+               f"Attribution: {src['attribution']}; credits in README.txt")
+        archive, readme, licence, copy = bld.file_names(bidx)
+        add(paths.BUILDINGS / copy, None, lic,
+            "building outlines near Tribal locations (context layer; the whole database as one table)",
+            derived_from=[src["source_url"], "sites/tribal_sites.geojson", "sites/tribal_site_areas.geojson",
+                          "hazard/hazard_zones.geojson", "hazard/" + ds22_input,
+                          "bathy/grid_a_basin_2min.nc", "bathy/grid_b_pnw_15s.nc"],
+            note=f"source retrieved_at {src['retrieved_at_earliest']} to {src['retrieved_at']}; heights as "
+                 "reported by the source, none estimated; no inundation computed")
+        add(paths.BUILDINGS / archive, None, lic,
+            "building outlines, vector tiles for the map (PMTiles version 3; the .gz ending is part of the name only)",
+            derived_from=[copy])
+        add(paths.BUILDINGS / "buildings.json", None, lic, "building layer index (the /api/buildings payload)",
+            derived_from=[copy])
+        add(paths.BUILDINGS / readme, None, lic, "readme of the building database (sources, credits, changes)",
+            derived_from=["buildings.json"])
+        add(paths.BUILDINGS / licence, None, "Open Database License 1.0",
+            "licence text of the building database", derived_from=["src/tsunami/foundation/licenses/ODbL-1.0.txt"],
+            note=f"the ODbL 1.0 text ({bidx['package']['license']['uri']}), sha256 checked by the build")
+        raw_dir = paths.BUILDINGS / src["key"] / str(src["release"])
+        cells = list(raw_dir.glob("cell_*.parquet")) if raw_dir.exists() else []
+        if cells:
+            entries.append({"path": raw_dir.relative_to(paths.ROOT).as_posix() + "/",
+                            "role": "raw building cells as fetched (one file per 0.1 degree cell)",
+                            "source_url": src["source_url"], "retrieved_at": src["retrieved_at"],
+                            "built_at": None, "files": len(cells), "bytes": sum(p.stat().st_size for p in cells),
+                            "license": lic, "tier": "T0",
+                            "note": "each file carries its own source_url and retrieved_at in its metadata"})
     upstream = []
     for p, url in ((paths.RAW_AIANNH, sites.SOURCE["url"]),
                    (paths.RAW_COUNTIES, "https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_500k.zip")):
@@ -113,12 +160,18 @@ def write_manifest() -> dict:
     wa = paths.CACHE / "hazard" / "ger_portal_tsunami_hazard.zip"
     if wa.exists():
         entries.append({"path": wa.relative_to(paths.ROOT).as_posix(),
-                        "role": "official hazard zones, Washington (not yet processed)",
+                        "role": ("official hazard zones, Washington (DS-22; only TSU_HAZARD_AREAS is read, "
+                                 "the rest of the download is not used)"),
                         "source_url": "https://fortress.wa.gov/dnr/geologydata/publications/data_download/ger_portal_tsunami_hazard.zip",
                         "retrieved_at": _mtime_utc(wa), "built_at": None, "sha256": _sha256(wa),
                         "bytes": wa.stat().st_size,
-                        "license": "Washington Geological Survey, Digital Data Series 22, version 2.2 (public)",
-                        "tier": "T0"})
+                        # Rule 4: the owner ruling covers the hazard-zone polygons only, so the
+                        # download as a whole is not stamped T0. It is never bundled or drawn.
+                        "license": ds22_licence, "tier": "mixed",
+                        "tier_detail": ("TSU_HAZARD_AREAS polygons T0 (" + hazard.TIER_BASIS["WA"] + "); "
+                                        "all other DS-22 layers (TSU_RASTERS, routes, arrival time, facilities, "
+                                        "min depth, publications) not ruled; the zip is never bundled or drawn"),
+                        "note": ds22.get("credits") or "dataset citation not reported"})
     manifest = {"manifest_version": 1,
                 "written_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "note": "data/cache is git-ignored; this manifest records what it should contain",

@@ -535,6 +535,37 @@ def create_app(hub: Hub):
     def hazard_zones():
         return cached("hazard", lambda: assemble.read_json(paths.CACHE / "hazard" / "hazard_zones.geojson", EMPTY_FC))
 
+    @app.get("/api/hazard/{name}")
+    def hazard_file(name: str):
+        # Only the tile archives the hazard_zones payload names in metadata.tiles (the map reads them with
+        # HTTP range requests, which FileResponse answers). Same payload object as /api/hazard_zones.
+        names = hazard_tile_names(cached("hazard", lambda: assemble.read_json(
+            paths.CACHE / "hazard" / "hazard_zones.geojson", EMPTY_FC)))
+        folder = (paths.CACHE / "hazard").resolve()
+        path = (folder / name).resolve()
+        if name not in names or path.parent != folder or not path.is_file():
+            raise HTTPException(status_code=404)
+        return FileResponse(path, media_type="application/vnd.pmtiles")
+
+    @app.get("/api/buildings")
+    def buildings():
+        # Read each time: the layer can be rebuilt while the server runs. "unavailable" when not built.
+        from ..foundation import buildings as bld
+        return JSONResponse(bld.load_index())
+
+    @app.get("/api/buildings/{name}")
+    def buildings_file(name: str):
+        # Only the files the built index names: the tile archive (the map reads it with HTTP range
+        # requests, which FileResponse answers), README.txt, the licence and the Parquet copy.
+        from ..foundation import buildings as bld
+        names = bld.file_names(bld.load_index()) or []
+        types = dict(zip(names, ("application/vnd.pmtiles", "text/plain; charset=utf-8",
+                                 "text/plain; charset=utf-8", "application/vnd.apache.parquet")))
+        path = (paths.BUILDINGS / name).resolve()
+        if name not in types or path.parent != paths.BUILDINGS.resolve() or not path.is_file():
+            raise HTTPException(status_code=404)
+        return FileResponse(path, media_type=types[name])
+
     @app.get("/api/basemap")
     def basemap():
         return cached("basemap", lambda: assemble.read_json(
@@ -553,9 +584,46 @@ def create_app(hub: Hub):
     return app
 
 
-def export_static(hub: Hub, out_dir: Path) -> list[Path]:
-    """Write every API payload as <name>.json, for the UI's static mode and for tests."""
+# The only hazard-zone tile archives that may ever be served, copied or bundled (CLAUDE.md rule 4): the WA
+# hazard-area tiles the build writes (foundation/hazard.py WA_TILES). Nothing else in data/cache/hazard (the
+# DS-22 zip, wa_wgs/, the raw files) can be named by a payload into the route, the export or the bundle.
+HAZARD_TILE_ALLOWLIST = ("wa_hazard_zones.pmtiles.gz",)
+
+
+def hazard_tile_names(fc) -> list[str]:
+    """Basenames of the tile archives a hazard_zones payload names in metadata.tiles (url "hazard/<name>"),
+    kept only when the name is in HAZARD_TILE_ALLOWLIST."""
+    tiles = ((fc or {}).get("metadata") or {}).get("tiles") if isinstance(fc, dict) else None
+    names = []
+    for entry in (tiles or {}).values() if isinstance(tiles, dict) else ():
+        url = str((entry or {}).get("url") or "") if isinstance(entry, dict) else ""
+        name = url.rsplit("/", 1)[-1]
+        if url == f"hazard/{name}" and name in HAZARD_TILE_ALLOWLIST:
+            names.append(name)
+    return names
+
+
+def export_static(hub: Hub, out_dir: Path, *, buildings: bool = True) -> list[Path]:
+    """Write every API payload as <name>.json, for the UI's static mode and for tests.
+
+    The building layer travels as buildings.json plus its database files under buildings/: the tile
+    archive, README.txt, the licence and the Parquet copy. With buildings=False the export says the
+    layer was left out, and no building file is copied. The hazard-zone tile archives named in
+    hazard_zones metadata.tiles are copied to hazard/.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
+    from ..foundation import buildings as bld
+    building_index = bld.load_index() if buildings else bld.unavailable("the building layer was left out of this export")
+    if building_index.get("status") == "ok":
+        import shutil
+        for name in bld.file_names(building_index):
+            src = paths.BUILDINGS / name
+            dest = out_dir / "buildings" / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            # The files are large and change only when the layer is rebuilt: copy one when it differs.
+            if not dest.exists() or dest.stat().st_size != src.stat().st_size \
+                    or dest.stat().st_mtime < src.stat().st_mtime:
+                shutil.copyfile(src, dest)
     payloads = {
         "state": hub.state_payload(), "sites": hub.sites_payload(), "isochrones": hub.isochrones,
         "source": hub.source, "observations": hub.observations_payload(),
@@ -564,7 +632,20 @@ def export_static(hub: Hub, out_dir: Path) -> list[Path]:
         "land": assemble.land_geojson("50m"),
         "hazard_zones": assemble.read_json(paths.CACHE / "hazard" / "hazard_zones.geojson", EMPTY_FC),
         "basemap": {"land": "land", "bathymetry": [], "attribution": "NOAA NCEI ETOPO 2022; Natural Earth"},
+        "buildings": building_index,
     }
+    # The hazard-zone tile archives travel under hazard/, beside the payload that names them. One that is
+    # absent is not copied; the publish check then drops it from the payload (the page draws the GeoJSON).
+    for name in hazard_tile_names(payloads["hazard_zones"]):
+        import shutil
+        src = paths.CACHE / "hazard" / name
+        if not src.is_file():
+            continue
+        dest = out_dir / "hazard" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists() or dest.stat().st_size != src.stat().st_size \
+                or dest.stat().st_mtime < src.stat().st_mtime:
+            shutil.copyfile(src, dest)
     # Shaded-depth images travel with the payloads; their urls are relative to the data folder.
     meta = assemble.read_json(paths.BASEMAP / "basemap.json", None)
     if meta and meta.get("bathymetry"):

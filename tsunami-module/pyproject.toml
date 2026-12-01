@@ -25,6 +25,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 hazard = ["pyogrio>=0.9", "pyproj>=3.6"]
+buildings = ["overturemaps>=2.1", "pyarrow>=17", "pyogrio>=0.9", "pyproj>=3.6"]
 
 
 [project.scripts]
@@ -32,6 +33,9 @@ tsunami = "tsunami.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+tsunami = ["foundation/licenses/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

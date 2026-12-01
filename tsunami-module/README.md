@@ -155,7 +155,42 @@ What it does: writes every API payload from the recorded event as a JSON file,
 so the map can be opened without the server:
 `http://127.0.0.1:8765/index.html?api=./fixtures&static=1` after
 `.venv\Scripts\python.exe -m http.server 8765 --bind 127.0.0.1 --directory web`.
-Expected output: nine file paths.
+Expected output: four lines from the model run for the recorded event
+(`travel-time run for ...`, `grid A solved ...`, `grid B solved ...` and
+`wrote ...\out\eta_sites.csv ...`; about 40 seconds), then one path per JSON
+payload written: `state`, `sites`, `isochrones`, `source`, `observations`,
+`coastal_zones`, `site_areas`, `land`, `hazard_zones`, `basemap`, `buildings`
+and `ledger` (12 paths; `ledger.json` only when the run holds an official
+ledger, as the recorded event does). The files that travel beside them are
+copied without a line of output: when the building layer is built, its four
+database files under `buildings\`; when `hazard_zones` names the Washington
+zone tile archive, that archive under `hazard\`; and the shaded-depth images
+under `basemap\`. Add `--no-buildings` to leave the building layer out
+(`buildings.json` then says it is unavailable and nothing is copied to
+`buildings\`).
+
+```powershell
+uv pip install --python .venv\Scripts\python.exe -e ".[buildings]"
+.venv\Scripts\python.exe -m tsunami.cli build-buildings --offline
+```
+
+What it does: builds the optional building-outline layer from Overture Maps
+Foundation buildings near each Tribal location (within about 2 km of tidal
+water, or in or at the edge of an official hazard zone). Each outline is
+marked only against the official published hazard-zone polygons; no
+flooding is computed and no height is estimated. `--offline` rebuilds from
+the cached cells with no network; leave it off to fetch missing cells, or
+add `--refresh` to fetch every cell again (about 3 minutes). Writes
+`data\cache\buildings\`: `buildings.pmtiles.gz` (map tiles),
+`buildings.parquet` (the whole database), `buildings.json` (the index the
+map reads), `README.txt` and `LICENSE-ODbL-1.0.txt`. Expected output: the
+number of buildings kept with the release and the tile size (about 2.5 MB),
+one line per region with the count, how many carry a reported height and the
+in-zone range (low to high), the database files, then the manifest entry
+count. The building database is under the Open Database License 1.0, not
+the code licence. The map reads the tiles with HTTP range requests, so serve
+a static copy with a server that answers them (the module's own server and
+GitHub Pages do; `python -m http.server` does not).
 
 ```powershell
 .venv\Scripts\python.exe -m pytest
@@ -313,7 +348,9 @@ Cascadia Nation registry (contains information licensed under the Open
 Government Licence - Canada); Province of British Columbia, Emergency
 Management and Climate Readiness response regions (Open Government Licence -
 British Columbia); Oregon DOGAMI Open-File Report O-13-19; Washington
-Geological Survey Digital Data Series 22.
+Geological Survey Digital Data Series 22; Overture Maps Foundation buildings
+(OpenStreetMap contributors, Microsoft Global ML Building Footprints, Esri
+Community Maps contributors, City of Vancouver, USGS 3D Elevation Program).
 
 ## Acknowledgements
 
@@ -322,3 +359,5 @@ Background photograph on the map page: Patrick Freeland.
 ## License
 
 PolyForm Noncommercial License 1.0.0. See `LICENSE.md` in the repository root.
+The building database published beside the page (`tsunami/data/buildings/`) is under
+the Open Database License 1.0; see the README.txt in that folder.
