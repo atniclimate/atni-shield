@@ -243,6 +243,8 @@ class Cache:
                 except Exception as exc:
                     error = "invalid response: %s" % (str(exc)[:200],)
         if error is None:
+            # error is None only when the transport answered 200 and text passed the empty check above.
+            assert text is not None
             return self.store(key, text, source_url=url, retrieved_at=iso_z(self.now()),
                               http_status=status, history=history)
         if stored is not None:

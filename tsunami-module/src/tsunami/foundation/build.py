@@ -169,7 +169,9 @@ def write_manifest() -> dict:
         src = bidx["source"]
         lic = (f"Open Database License 1.0 (database; {src['name']}, release {src['release']}). "
                f"Attribution: {src['attribution']}; credits in README.txt")
-        archive, readme, licence, copy = bld.file_names(bidx)
+        names = bld.file_names(bidx)
+        assert names is not None    # load_index answers "ok" only when file_names names all four files
+        archive, readme, licence, copy = names
         add(paths.BUILDINGS / copy, None, lic,
             "building outlines near Tribal locations (context layer; the whole database as one table)",
             derived_from=[src["source_url"], "sites/tribal_sites.geojson", "sites/tribal_site_areas.geojson",

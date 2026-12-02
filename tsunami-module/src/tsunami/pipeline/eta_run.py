@@ -15,6 +15,7 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import netCDF4
@@ -80,7 +81,9 @@ def local_text(dt: datetime, zone: str, country: str | None) -> str:
     """
     loc = dt.astimezone(ZoneInfo(zone))
     if country == "CA":
-        off = loc.utcoffset().total_seconds() / 3600.0
+        utc_offset = loc.utcoffset()
+        assert utc_offset is not None  # loc comes from astimezone(ZoneInfo), so it is never naive
+        off = utc_offset.total_seconds() / 3600.0
         sign = "+" if off >= 0 else "-"
         hours = f"{abs(off):g}"
         return loc.strftime("%Y-%m-%d %H:%M") + f" UTC{sign}{hours}"
@@ -151,8 +154,10 @@ def solve_event(event: dict, log=print) -> dict:
     """Solve Grid A from the rupture patch, then the Grid B nest from Grid A."""
     t0 = time.time()
     ga, gb = load_grid("A"), load_grid("B")
+    raw_lat: Any = event.get("latitude")   # may be None: float(None) raises TypeError, handled below
+    raw_lon: Any = event.get("longitude")
     try:
-        lat, lon = float(event.get("latitude")), float(event.get("longitude"))
+        lat, lon = float(raw_lat), float(raw_lon)
     except (TypeError, ValueError):
         lat = lon = float("nan")
     if not (np.isfinite(lat) and np.isfinite(lon)):
@@ -268,9 +273,11 @@ def validate(sol: dict, event: dict, fixture: Path | None = None) -> dict | None
             if np.isfinite(v):
                 model = origin + timedelta(minutes=v)
                 r["model_utc"] = iso(model)
-                r["error_min"] = round((model - official).total_seconds() / 60.0, 1)
+                # official is None when the fixture has no arrival time: that raises TypeError today, unchanged
+                error_min = round((model - official).total_seconds() / 60.0, 1)  # ty: ignore[unsupported-operator]
+                r["error_min"] = error_min
                 kind = "sheltered" if s["group"] in SHELTERED_GROUPS else "open"
-                r["inside_stated_range"] = bool(abs(r["error_min"]) <= eta_uncertainty_min(v, kind))
+                r["inside_stated_range"] = bool(abs(error_min) <= eta_uncertainty_min(v, kind))
         rows.append(r)
         if r["error_min"] is not None:
             groups.setdefault(s["group"], []).append(r["error_min"])

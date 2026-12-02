@@ -73,7 +73,7 @@ def official_level_for_site(state: str | None, official: dict | None, zone: str 
 def relation(official_level: str | None, model_band: str | None) -> str:
     if model_band not in MODEL_BANDS:
         return "no_model"
-    if rank(official_level) is None:
+    if official_level is None or rank(official_level) is None:   # rank(None) is None: same path as before
         return "no_official"
     ro, rm = ALERT_RANK[official_level], ALERT_RANK[model_band]
     return "model_higher" if rm > ro else "model_lower" if rm < ro else "same"
@@ -86,14 +86,14 @@ def display_level(official_level: str | None, model_band: str | None) -> str:
     when the official level is under_evaluation or not_reported, and the UI then
     labels it unofficial. A model band can never replace or lower an official level.
     """
-    if rank(official_level) is not None:
+    if official_level is not None and rank(official_level) is not None:   # rank(None) is None: unchanged
         return official_level
     if model_band in MODEL_BANDS:
         return model_band
     return official_level or "not_reported"
 
 
-def ledger_floor(level: str, basis: str, reading) -> tuple:
+def ledger_floor(level: str, basis: str | None, reading) -> tuple:
     """(level, basis, series keys, carried): a site's official level raised to its region's ledger reading.
 
     `reading` is the official ledger's READING for the site's region (api/series.py), or None.

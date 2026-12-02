@@ -26,12 +26,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import shapefile  # pyshp
 import shapely
 from scipy import ndimage
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree  # ty: ignore[missing-module-member] scipy stubs omit cKDTree; it exists at runtime
 from shapely.geometry import shape
 
 from .. import paths
@@ -190,10 +191,12 @@ def _state_lookup(county_zip: Path):
     r = shapefile.Reader(str(county_zip))
     geoms, codes = [], []
     for sr in r.iterShapeRecords():
-        st = sr.record["STUSPS"]
+        record, shp = sr.record, sr.shape
+        assert record is not None and shp is not None   # iterShapeRecords yields both for every feature
+        st = record["STUSPS"]
         if st in STATES:
-            geoms.append(shape(sr.shape.__geo_interface__))
-            codes.append((st, sr.record["NAMELSAD"]))
+            geoms.append(shape(shp.__geo_interface__))
+            codes.append((st, record["NAMELSAD"]))
     tree = shapely.STRtree(geoms)
 
     def lookup(lon: float, lat: float):
@@ -235,7 +238,8 @@ def _us_sites(placer: _Placer, aiannh_zip: Path, county_zip: Path):
     r = shapefile.Reader(str(aiannh_zip))
     feats, areas, cands, n_region = [], [], {}, 0
     for sr in r.iterShapeRecords():
-        rec = sr.record.as_dict()
+        assert sr.record is not None and sr.shape is not None   # iterShapeRecords yields both for every feature
+        rec: dict[str, Any] = sr.record.as_dict()
         lat0, lon0 = float(rec["INTPTLAT"]), float(rec["INTPTLON"])
         if not placer.in_region(lat0, lon0):
             continue

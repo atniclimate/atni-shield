@@ -276,7 +276,7 @@ def _vtec_evidence(lines):
 def _text_kind(parsed):
     alerts = [lv for lv in parsed["region_levels"].values() if lv in ALERT]
     if alerts:
-        return max(alerts, key=_ALERT_ORDER.get)
+        return max(alerts, key=_ALERT_ORDER.__getitem__)
     return "cancellation" if parsed.get("cancelled") else "information"
 
 
@@ -692,7 +692,7 @@ class _History:
             sid = s.get("series_id") if isinstance(s, dict) else None
             messages = s.get("messages") if isinstance(s, dict) else None
             for m in messages.values() if isinstance(sid, str) and isinstance(messages, dict) else ():
-                if isinstance(m, dict) and isinstance(m.get("levels"), dict):
+                if isinstance(sid, str) and isinstance(m, dict) and isinstance(m.get("levels"), dict):
                     self._know(sid.lower(), _int(m.get("number")), m.get("wmo_id"))
         products = ledger.get("products") if isinstance(ledger, dict) else None
         for pid, row in products.items() if isinstance(products, dict) else ():
@@ -987,6 +987,7 @@ class _History:
             record = record_from_cap(cap, text=text, text_url=official.get("source_url"),
                                      text_retrieved_at=official.get("retrieved_at"), route=route)
             if record is not None:
+                assert cap is not None  # record_from_cap returns None unless _cap_ok(cap), so cap is a dict here
                 self._add(record)
                 caps.append((cap, _folder(cap.get("source_url")) or _folder(cap.get("web_url"))))
             else:

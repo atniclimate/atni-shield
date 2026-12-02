@@ -531,6 +531,7 @@ def check_hazard_tiles(data_dir: Path, log=None) -> dict:
         keep[key] = entry
     if not problems:
         return fc
+    assert isinstance(meta, dict)  # tiles is not None only when meta is a dict (line 507)
     if keep:
         meta["tiles"] = keep
     else:
@@ -589,8 +590,8 @@ def write_project_page(src: Path, dest: Path, cadence_minutes: int) -> bool:
 
 def ledger_summary(state: dict) -> dict:
     """Build-summary lines from state.official_ledger (all None or empty for an older copy)."""
-    led = state.get("official_ledger") if isinstance(state.get("official_ledger"), dict) else {}
-    regions = led.get("region_levels") if isinstance(led.get("region_levels"), dict) else {}
+    led = led_raw if isinstance(led_raw := state.get("official_ledger"), dict) else {}
+    regions = reg_raw if isinstance(reg_raw := led.get("region_levels"), dict) else {}
     return {
         "history_state": (led.get("history") or {}).get("state") if led else None,
         "carried_regions": sorted(r for r, x in regions.items() if isinstance(x, dict) and x.get("carried") is True),

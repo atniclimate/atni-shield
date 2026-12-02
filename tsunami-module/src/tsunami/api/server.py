@@ -307,7 +307,7 @@ class Hub:
 
     def _remember(self, st: dict | None) -> None:
         code = (st or {}).get("event_code")
-        if not code or st.get("status") == "unavailable":
+        if st is None or not code or st.get("status") == "unavailable":   # st None gave code None: same return
             return
         quake = st.get("earthquake") or {}
         if quake.get("latitude") is not None and quake.get("longitude") is not None:
@@ -691,7 +691,10 @@ def export_static(hub: Hub, out_dir: Path, *, buildings: bool = True) -> list[Pa
     building_index = bld.load_index() if buildings else bld.unavailable("the building layer was left out of this export")
     if building_index.get("status") == "ok":
         import shutil
-        for name in bld.file_names(building_index):
+        names = bld.file_names(building_index)
+        # load_index returns an index with status "ok" only after file_names found all four names
+        assert names is not None
+        for name in names:
             src = paths.BUILDINGS / name
             dest = out_dir / "buildings" / name
             dest.parent.mkdir(parents=True, exist_ok=True)

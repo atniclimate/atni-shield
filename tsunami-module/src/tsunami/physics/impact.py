@@ -326,7 +326,8 @@ def source_model(event: dict) -> dict:
             notes.append(f"Mw {mw:.1f} is outside the {kind} scaling relation's data range "
                          f"({lo_m} to {hi_m}); fault size is extrapolated.")
         fault = dict(dip_deg=p["dip"], slip=slip, length=length, width=width, nu=POISSON)
-        c = okada.displacement_summary(rake_deg=p["rake"], centroid_depth=depth, **fault)
+        c = okada.displacement_summary(rake_deg=p["rake"], centroid_depth=depth,
+                                       dip_deg=p["dip"], slip=slip, length=length, width=width, nu=POISSON)
         ups, subs = [], []
         rakes = rake_variants(p["rake"])
         for dr, f in combos:
@@ -733,6 +734,7 @@ def estimate(event: dict, eta_sites: list[dict], solution: dict | None) -> dict:
             p = band_triple(min(vals) * lo_ratio, p_c, p_c * hi_ratio)
             row["by_method"]["P"] = p
         else:
+            assert p_reason is not None  # p_reason is None only when `internal` is truthy (set above)
             notes.append("Method P not available: " + p_reason)
 
         got = [m for m in (e, p) if m is not None]

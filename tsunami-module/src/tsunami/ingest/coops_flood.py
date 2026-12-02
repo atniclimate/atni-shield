@@ -23,6 +23,7 @@ datum unusable so above-MLLW is None), "unavailable" (thresholds not available:
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from .common import to_float
 
@@ -163,7 +164,7 @@ def _read_datum(out, datums_text, url, error):
 def categories(record) -> dict:
     """Which categories a record has: {"nos": [...], "nws": [...], "action": bool}."""
     levels = record.get("levels") or {}
-    found = {"nos": [], "nws": []}
+    found: dict[str, Any] = {"nos": [], "nws": []}
     for key, issuer, name in THRESHOLDS:
         if (levels.get(key) or {}).get("station_datum_m") is not None:
             found[issuer.lower()].append(name)

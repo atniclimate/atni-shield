@@ -14,6 +14,7 @@ Data: Environment and Climate Change Canada, Open Government Licence - Canada.
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 from .. import paths
 from .common import BULLETIN_STALE_S, age_seconds, iso_z, parse_iso
@@ -49,7 +50,7 @@ def _title(text):
 def parse_alerts(text: str) -> list:
     """Grouped coastal alerts, each with its areas and polygons (key "_geometries", for site matching)."""
     data = json.loads(text)
-    groups = {}
+    groups: dict[Any, dict[str, Any]] = {}
     for feature in data.get("features") or []:
         props = (feature or {}).get("properties") or {}
         name = str(props.get("alert_name_en") or "").strip()
@@ -79,10 +80,11 @@ def parse_alerts(text: str) -> list:
                 "zones": [], "site_ids": [], "source_url": PUBLIC_URL, "_geometries": [],
             }
         area = str(props.get("feature_name_en") or "").strip()
-        if area and area not in g["areas"]:
-            g["areas"].append(area)
+        seen = cast("list[str]", g["areas"])
+        if area and area not in seen:
+            seen.append(area)
         if feature.get("geometry"):
-            g["_geometries"].append(feature["geometry"])
+            cast("list[Any]", g["_geometries"]).append(feature["geometry"])
     out = []
     for g in groups.values():
         g["areas"].sort()
@@ -98,7 +100,8 @@ def match_sites(alerts: list, sites_path=None) -> None:
     try:
         from shapely.geometry import Point, shape
 
-        fc = json.loads(open(sites_path, encoding="utf-8").read())
+        with open(sites_path, encoding="utf-8") as fh:
+            fc = json.loads(fh.read())
     except (OSError, ValueError, ImportError):
         return
     points = []

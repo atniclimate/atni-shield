@@ -346,8 +346,9 @@ def _parse_areas(lines, notes):
     while i < len(lines):
         head = _AREA_HEAD_RE.match(lines[i])
         cancel = None if head else _CANCEL_HEAD_RE.match(lines[i])
-        if head or cancel:
-            level = (head or cancel).group(1).lower()
+        matched = head or cancel
+        if matched:
+            level = matched.group(1).lower()
             bullets, nxt = _bullet_block(lines, i + 1)
             if not bullets:
                 notes.append("alert heading without a readable area list: %s" % lines[i].strip())

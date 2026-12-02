@@ -420,7 +420,7 @@ def _clean_message(raw, rejected):
     def bad(field):
         _reject(rejected, "message field %s not understood; read as not reported" % field, url)
 
-    out = {"number": None, "sent": None, "sent_basis": None, "kind": None, "headline": None, "wmo_id": None,
+    out: dict = {"number": None, "sent": None, "sent_basis": None, "kind": None, "headline": None, "wmo_id": None,
            "vtec": [], "levels": None, "end": {k: None for k in END_KEYS},
            "test": {"cap_status": None, "vtec_class": None, "wording": False},
            "source_url": None, "retrieved_at": None, "sha256": None, "sha_of": None,
@@ -1050,7 +1050,8 @@ def history_state(sources) -> dict:
         state = "incomplete"
         reason = ("Neither the previous ledger (%s) nor both NWS message lists (TSU %s, TIB %s) were read."
                   % (ledger, lists["nws_tsu"], lists["nws_tib"]))
-    if not ledger_read and state_row != "read":
+    # reason is None only when the ledger was read, which the first test excludes
+    if reason is not None and not ledger_read and state_row != "read":
         reason += " No previous copy of this page was read, so no level is carried from one."
     errors = []
     for name in sorted(rows, key=str):
@@ -1185,7 +1186,8 @@ def summary(ledger) -> dict:
     """
     ledger = ledger if isinstance(ledger, dict) else {}
     held, lists = _usable(ledger.get("series"), ledger.get("list_readings"))
-    table = ledger.get("levels") if isinstance(ledger.get("levels"), dict) else {}
+    table_raw = ledger.get("levels")
+    table: dict = table_raw if isinstance(table_raw, dict) else {}
     levels = {r: _clean_reading(table.get(r)) or _blank_reading() for r in REGIONS}
     history = ledger.get("history")
     if not isinstance(history, dict) or history.get("state") not in HISTORY_STATES:
@@ -1213,7 +1215,8 @@ def summary(ledger) -> dict:
         more = newest_first(k for k in held if states[k]["state"] == state and k not in listed)[:limit]
         listed += more
         rows += [_row(k, held[k], states[k]) for k in more]
-    zones = ledger.get("zones") if isinstance(ledger.get("zones"), dict) else {}
+    zones_raw = ledger.get("zones")
+    zones: dict = zones_raw if isinstance(zones_raw, dict) else {}
     return {"schema": 1, "data": "ledger.json",
             "max_level": highest(levels[r]["level"] for r in REGIONS),
             "region_levels": levels,
@@ -1244,6 +1247,7 @@ def raise_official(official, ledger, blank=None):
     for region in REGIONS:
         reading = _clean_reading(table.get(region))
         held[region] = reading["level"] if reading else "not_reported"
+    out: dict
     if official is None:
         if not any(level in GUARDED for level in held.values()):
             return None
@@ -1255,7 +1259,8 @@ def raise_official(official, ledger, blank=None):
     else:
         return copy.deepcopy(official)
 
-    own_regions = out.get("region_levels") if isinstance(out.get("region_levels"), dict) else {}
+    own_regions_raw = out.get("region_levels")
+    own_regions: dict = own_regions_raw if isinstance(own_regions_raw, dict) else {}
     own_max = out.get("max_level")
     regions = dict(own_regions)
     raised = False

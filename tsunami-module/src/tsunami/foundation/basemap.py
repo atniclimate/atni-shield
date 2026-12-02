@@ -43,6 +43,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -73,7 +74,7 @@ PRODUCT_CITE = ("NOAA National Centers for Environmental Information. 2022: ETOP
 # zoom 7). Its edges in degrees are computed from these rows (set_bounds), never typed.
 COAST_Z6 = (0, 16, 18, 30)          # x0, y0, x1, y1, inclusive, at zoom 6
 
-SETS = {
+SETS: dict[str, dict[str, Any]] = {
     "depth": {"minzoom": 0, "maxzoom": 5, "rect_z": 0, "rect": (0, 0, 0, 0), "source": "60s"},
     "depth-coast": {"minzoom": 6, "maxzoom": 7, "rect_z": 6, "rect": COAST_Z6, "source": "mosaic"},
 }
@@ -279,7 +280,8 @@ class GridSource:
     def __init__(self, lat0, dlat, nlat, lon0, dlon, nlon, depth=None, have=None):
         self.lat0, self.dlat, self.nlat = float(lat0), float(dlat), int(nlat)
         self.lon0, self.dlon, self.nlon = float(lon0), float(dlon), int(nlon)
-        self._depth, self._have = depth, have
+        self._depth: Any = depth
+        self._have: Any = have
 
     def read(self, i0, i1, j0, j1):
         h = None if self._have is None else self._have[i0:i1, j0:j1]
@@ -324,6 +326,7 @@ class Etopo15Mosaic(GridSource):
         self.files: dict[tuple[int, int], Path] = {}
         for p in self.list_files(self.folder):
             m = self._NAME.match(p.name)
+            assert m is not None        # list_files keeps only names that match _NAME
             north, west = int(m.group(1)), -int(m.group(2))
             self.files[(north - 15, west)] = p                      # key: (south edge, west edge)
         if not self.files:
@@ -497,6 +500,7 @@ def _init_worker(p60, p15):
 def _stage1_task(task):
     set_id, z, x, y, cache = task
     out = cache_path(Path(cache), set_id, z, x, y)
+    assert _W is not None       # _init_worker runs in every pool worker before any task
     depth = _W.depth(set_id, z, x, y)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".part.npz")

@@ -14,6 +14,7 @@ import json
 import re
 import time
 from pathlib import Path
+from typing import Any, cast
 
 from .. import paths
 from .common import BULLETIN_STALE_S, age_seconds, higher, iso_z, parse_iso
@@ -195,7 +196,7 @@ def fetch_active_coastal_alerts(*, cache) -> dict:
     """
     from . import eccc
 
-    parts = [("nws", "US National Weather Service", fetch_nws_coastal_alerts(cache=cache))]
+    parts: list[tuple[str, str, dict[str, Any]]] = [("nws", "US National Weather Service", fetch_nws_coastal_alerts(cache=cache))]
     try:
         parts.append(("eccc", "Environment Canada", eccc.fetch_coastal_alerts(cache=cache)))
     except Exception as exc:  # one issuer must not take the other down
@@ -209,8 +210,8 @@ def fetch_active_coastal_alerts(*, cache) -> dict:
                                a.get("area_text") or ""))
     statuses = [got.get("status") for _id, _label, got in parts]
     status = "ok" if "ok" in statuses else "stale" if "stale" in statuses else "unavailable"
-    times = [got.get("record_time") for _id, _label, got in parts if got.get("record_time")]
-    fetched = [got.get("retrieved_at") for _id, _label, got in parts if got.get("retrieved_at")]
+    times = [t for _id, _label, got in parts if (t := got.get("record_time"))]
+    fetched = [t for _id, _label, got in parts if (t := got.get("retrieved_at"))]
     return {"alerts": alerts, "status": status,
             "record_time": max(times) if times else None,
             "retrieved_at": max(fetched) if fetched else None,
@@ -440,8 +441,9 @@ def site_zones(sites: list, *, cache, store_path=None, delay_s: float = POLITE_D
         if lat is None or lon is None:
             out[site_id] = None
             continue
-        record = {"zone": None, "marine_zone": None, "basis": None,
-                  "shore_lat": lat, "shore_lon": lon, "source_url": None, "retrieved_at": None}
+        # cast: the type checker would otherwise treat record["zone"] as always None (record.update() fills it).
+        record = cast("dict[str, Any]", {"zone": None, "marine_zone": None, "basis": None,
+                  "shore_lat": lat, "shore_lon": lon, "source_url": None, "retrieved_at": None})
         entry, conclusive = ask(point_key(site_id), lat, lon)
         zone = zone_from_point(entry.text) if entry is not None else None
         if zone and not is_marine_zone(zone):
