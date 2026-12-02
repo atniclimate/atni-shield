@@ -51,6 +51,60 @@ def download(force: bool = False) -> None:
             tmp.replace(dest)
 
 
+ETOPO_DISPLAY_PREFIXES = ("data/cache/bathy/ETOPO_2022_v1_60s_", "data/cache/bathy/etopo15s/")
+
+
+def _etopo_files_on_disk() -> list[Path]:
+    """The ETOPO 2022 files the depth tiles are sampled from that are on disk: the 60 arc-second file and
+    the 15 arc-second tiles."""
+    found = sorted(paths.BATHY.glob("ETOPO_2022_v1_60s_*")) + sorted((paths.BATHY / "etopo15s").glob("*.nc"))
+    return [p for p in found if p.is_file()]
+
+
+def _etopo_display_rows() -> list[dict]:
+    """The rows of the ETOPO 2022 files the depth tiles are sampled from (the 60 arc-second file and the
+    15 arc-second tiles), carried over from the manifest on disk.
+
+    They are fetched by hand, not by download(), so write_manifest cannot rebuild them: the manifest holds
+    the only record of their source_url, retrieved_at, product and citation. A row is kept as it is; a file
+    that is on disk with a different sha256 than its row stops the run (the row would no longer be true).
+
+    Losing the manifest is an error, never an empty list: a missing manifest, or a file on disk with no row,
+    stops the run with the reason. With no manifest and no ETOPO file on disk (a fresh machine) there is
+    nothing to carry and the list is empty."""
+    files = _etopo_files_on_disk()
+    if not paths.MANIFEST.exists():
+        if files:
+            raise RuntimeError(f"{paths.MANIFEST} is missing, and it holds the only record of where the "
+                               f"{len(files)} ETOPO files on disk came from (source_url, retrieved_at, citation); "
+                               "restore it before building the manifest")
+        return []
+    old = json.loads(paths.MANIFEST.read_text(encoding="utf-8")).get("entries") or []
+    rows = [e for e in old if str(e.get("path", "")).startswith(ETOPO_DISPLAY_PREFIXES)]
+    have = {e["path"] for e in rows}
+    unrowed = [p.relative_to(paths.ROOT).as_posix() for p in files if p.relative_to(paths.ROOT).as_posix() not in have]
+    if unrowed:
+        raise RuntimeError(f"{len(unrowed)} ETOPO files on disk have no manifest row (first: {unrowed[0]}); "
+                           "add their source_url, retrieved_at and citation before building the manifest")
+    for e in rows:
+        f = paths.ROOT / e["path"]
+        if f.is_file() and _sha256(f) != e["sha256"]:
+            raise RuntimeError(f"{e['path']} differs from its manifest row (sha256); refusing to carry a false row")
+    return rows
+
+
+def _depth_tile_rows(source_rows: dict) -> list[dict]:
+    """One row per depth tile set, written from the set's receipt and the source rows (count, bytes, sha256
+    over the set, ramp, sources). A set that is short or has no receipt gets no row, with a warning."""
+    import sys
+    from . import basemap
+    try:
+        return basemap.manifest_rows(paths.BASEMAP / "tiles", source_rows)
+    except RuntimeError as exc:
+        print(f"WARNING: no manifest rows for the depth tile sets: {exc}", file=sys.stderr)
+        return []
+
+
 def write_manifest() -> dict:
     entries = []
 
@@ -104,9 +158,9 @@ def write_manifest() -> dict:
         "official hazard zones, Washington at full resolution as vector tiles for the map (PMTiles version 3, "
         "zoom 13; the .gz ending is part of the name only)", derived_from=[ds22_input],
         tier_basis=hazard.TIER_BASIS["WA"] + "; TSU_HAZARD_AREAS polygons only")
-    for n in ("bathy_a_west.png", "bathy_a_east.png", "bathy_b_pnw.png"):
-        add(paths.BASEMAP / n, None, grids.ETOPO_LICENSE, "offline basemap shaded depth image",
-            derived_from=["grid_a_basin_2min.nc" if "_a_" in n else "grid_b_pnw_15s.nc"])
+    etopo_rows = _etopo_display_rows()
+    entries.extend(etopo_rows)
+    entries.extend(_depth_tile_rows({e["path"]: e for e in etopo_rows}))
     from . import buildings as bld
     bidx = bld.load_index()      # "ok" only when every file the index names is present
     if bidx.get("status") == "ok":
@@ -198,8 +252,11 @@ def main(argv=None) -> int:
         print(f"sites  -> {meta['feature_count']} coastal features "
               f"(of {meta['features_in_region_before_coastal_filter']} in the region)")
     from . import basemap, hazard
-    if args.grids or everything or not (paths.BASEMAP / "basemap.json").exists():
-        print("basemap ->", len(basemap.build()["bathymetry"]), "shaded depth images")
+    bm_json = paths.BASEMAP / "basemap.json"
+    if not bm_json.exists() or not (json.loads(bm_json.read_text(encoding="utf-8")).get("depth")):
+        # The depth tiles are baked from the ETOPO 2022 files (data/cache/bathy), which this build does not
+        # fetch: run the bake on its own (python -m tsunami.foundation.basemap).
+        print("basemap -> no depth tile sets yet; run: python -m tsunami.foundation.basemap")
     try:
         if not hazard.RAW_DOGAMI.exists():
             hazard.download()

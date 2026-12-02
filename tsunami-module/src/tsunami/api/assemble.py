@@ -224,18 +224,22 @@ def build_state(*, mode: str, event: dict | None, official: dict | None, observa
     }
 
 
-def land_geojson(resolution: str = "50m", digits: int = 3) -> dict:
-    """Natural Earth land clipped to the North Pacific, for the offline basemap."""
+def land_geojson(resolution: str = "50m", digits: int = 3, clip: bool = True) -> dict:
+    """Natural Earth land for the offline basemap.
+
+    clip=True (the default, every caller but the export) cuts it to the North Pacific, 140E to 100W and
+    15N to 75N. clip=False is the global form the published page carries: every polygon whole, rounded to
+    `digits` decimal places and nothing else done to it."""
     src = paths.BASEMAP / f"ne_{resolution}_land.geojson"
     fc = json.loads(src.read_text(encoding="utf-8"))
-    windows = [box(140.0, 15.0, 180.0, 75.0), box(-180.0, 15.0, -100.0, 75.0)]
+    windows = [box(140.0, 15.0, 180.0, 75.0), box(-180.0, 15.0, -100.0, 75.0)] if clip else [None]
     feats = []
     for f in fc["features"]:
         g = shape(f["geometry"])
         if not g.is_valid:
             g = shapely.make_valid(g)
         for w in windows:
-            part = g.intersection(w)
+            part = g if w is None else g.intersection(w)
             if part.is_empty:
                 continue
             part = shapely.set_precision(part, 10 ** -digits)
@@ -245,6 +249,35 @@ def land_geojson(resolution: str = "50m", digits: int = 3) -> dict:
                           "geometry": json.loads(shapely.to_geojson(part))})
     return {"type": "FeatureCollection",
             "metadata": {"source": "Natural Earth land polygons, public domain", "resolution": resolution},
+            "features": feats}
+
+
+HOME_WINDOWS = ((140.0, 15.0, 180.0, 75.0), (-180.0, 15.0, -100.0, 75.0))     # the clip of land_geojson
+
+
+def land_world_geojson(digits: int = 3) -> dict:
+    """Land for the whole world in one collection, for the local server: Natural Earth 10m inside the two home
+    windows (as land_geojson("10m") gives it) and 50m outside them (the complement of the windows), so the local
+    page has land under the whole of its widened view. The published pages carry the global 50m form instead."""
+    inside = land_geojson("10m", digits)
+    src = paths.BASEMAP / "ne_50m_land.geojson"
+    fc = json.loads(src.read_text(encoding="utf-8"))
+    cover = shapely.union_all([box(*w) for w in HOME_WINDOWS])
+    feats = list(inside["features"])
+    for f in fc["features"]:
+        g = shape(f["geometry"])
+        if not g.is_valid:
+            g = shapely.make_valid(g)
+        part = g.difference(cover)
+        if part.is_empty:
+            continue
+        part = shapely.set_precision(part, 10 ** -digits)
+        if part.is_empty:
+            continue
+        feats.append({"type": "Feature", "properties": {}, "geometry": json.loads(shapely.to_geojson(part))})
+    return {"type": "FeatureCollection",
+            "metadata": {"source": "Natural Earth land polygons, public domain", "resolution": "10m inside "
+                         "140E-100W 15N-75N, 50m outside"},
             "features": feats}
 
 

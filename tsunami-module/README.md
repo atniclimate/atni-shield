@@ -68,13 +68,64 @@ Expected output: a list of installed packages ending with `atni-shield-tsunami`.
 
 What it does: downloads the public inputs into `data\cache` (about 65 MB:
 ETOPO 2022 bathymetry subsets, Natural Earth land, Oregon's tsunami evacuation
-zones), builds the two bathymetry grids and the shaded basemap images, builds
+zones), builds the two bathymetry grids, builds
 the Tribal location layer, builds the hazard-zone layer, and writes
 `data\cache\MANIFEST.json` with the source, retrieval time, checksum, licence
 and data tier of every file.
 Expected output: a `have` or `fetch` line per download, `grid A`, `grid B`,
-`sites -> 217 coastal features`, `basemap -> 3 shaded depth images`,
+`sites -> 217 coastal features`, `basemap -> no depth tile sets yet; run: ...` until the
+basemap command below has been run,
 `hazard zones -> ...`, and `manifest -> ...`. Takes one to two minutes.
+
+### The shaded sea-floor tiles (display only)
+
+```powershell
+.venv\Scripts\python.exe -m tsunami.foundation.basemap
+```
+
+What it does: samples ETOPO 2022 depth into Web Mercator tiles (512 px, standard
+XYZ addressing) and colours them with one ramp. Two tile sets, written as WebP
+files (quality 90) under `data\cache\basemap\tiles\`: `depth` (zoom 0 to 5, the whole
+world, 1365 tiles, from the 60 arc-second global file) and `depth-coast` (zoom 6 and
+7, one rectangle from 180W to 73.125W and 5.6N to 66.5N, 1425 tiles, from the 15
+arc-second tiles where one is on disk and the 60 arc-second file elsewhere). It then
+writes `data\cache\basemap\basemap.json` (what the page reads: both sets with tile
+counts and bytes, the credit, the colour swatch for the Key) and refreshes the tile-set
+rows of `data\cache\MANIFEST.json`. The tiles are opaque, every tile of a set is
+present, and nothing here is model input: the grids and the physics never read them.
+The command does not fetch the sea-floor files it reads: save
+`ETOPO_2022_v1_60s_N90W180_surface.nc` in `data\cache\bathy\` and the 15 arc-second tiles
+(`ETOPO_2022_v1_15s_N45W135_surface.nc` and the rest) in `data\cache\bathy\etopo15s\`,
+each with a row in `MANIFEST.json`.
+
+It runs in two stages. Stage 1 samples depth per tile into
+`data\cache\bathy\tilecache\` (raw data, never bundled). Stage 2 colours and encodes from
+that cache, so a colour change is a re-encode of a few minutes, not a re-sample:
+
+```powershell
+.venv\Scripts\python.exe -m tsunami.foundation.basemap --stage 2 --ramps path\to\ramps.json
+```
+
+`--ramps` names a file listing ramps (id, transfer, stops, land cell colour; one marked
+`"default": true`). The default goes to `data\cache\basemap\tiles\`; each other ramp
+goes to `tiles-<id>` beside the file with a `basemap-<id>.json`, for a side by side
+comparison. `--ramp ID` encodes one of them; `--stage 1` runs the sampling alone;
+`--workers N` sets the processes (default 8).
+
+The bake keeps its own state, so nothing is labelled by hand. Stage 1 records in the cache which source
+files it sampled (the 60 arc-second file with its sha256, the 15 arc-second tile names and sizes). A later
+stage 1 refuses a cache whose record is missing or differs from the files now on disk (a 15 arc-second tile
+added or replaced, say) and says so; `--force` resamples every tile of the affected set. Stage 2 writes a
+receipt beside each set (`tiles\depth.receipt.json`, `tiles\depth-coast.receipt.json`: the ramp, the
+sources, tile count, bytes, sha256). `basemap.json`'s colour swatch and the manifest rows for the tile sets
+(ramp id, source list, citation with its accessed date) are read from those receipts and from the manifest
+rows of the sources, never typed. `build-data` carries the ETOPO source rows over from the existing
+`MANIFEST.json` and stops with a message if that file is missing while ETOPO files are on disk.
+Expected output: `stage 1: 2790 of 2790 tiles to sample`, a progress line per 100 tiles,
+then `stage 1 done in <seconds> s` (about 3 minutes on 8 workers); then per set a line
+`stage 2 ramp E depth: 1365 tiles, <bytes> bytes, <bytes/pixel> bytes/pixel, smallest ...,
+largest ...` and `basemap.json written (2790 tiles, <bytes> bytes, ...)`. The whole pyramid is
+about 4 MB with the current ramp.
 
 Inputs read in place, never copied (set the environment variable to point
 elsewhere):
@@ -164,8 +215,9 @@ and `ledger` (12 paths; `ledger.json` only when the run holds an official
 ledger, as the recorded event does). The files that travel beside them are
 copied without a line of output: when the building layer is built, its four
 database files under `buildings\`; when `hazard_zones` names the Washington
-zone tile archive, that archive under `hazard\`; and the shaded-depth images
-under `basemap\`. Add `--no-buildings` to leave the building layer out
+zone tile archive, that archive under `hazard\`; and the two shaded-depth tile
+sets under `basemap\tiles\` (the copy stops with an error when a set holds fewer
+files than `basemap.json` counts). Add `--no-buildings` to leave the building layer out
 (`buildings.json` then says it is unavailable and nothing is copied to
 `buildings\`).
 

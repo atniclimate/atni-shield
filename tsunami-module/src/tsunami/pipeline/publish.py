@@ -194,18 +194,60 @@ def check_no_model_payloads(data_dir: Path, state: dict, sites: dict) -> None:
             raise PublishError(f"no-model copy ({status}) still carries a model band for {r.get('region')}")
 
 
+DEPTH_SETS = ("depth", "depth-coast")
+
+
 def required_inputs() -> list[Path]:
-    """Built public inputs the model and the map need. They are not in the repository."""
+    """Built public inputs the model and the map need. They are not in the repository.
+
+    The land files: the page reads ne_50m_land.geojson, and the snapshot step reads ne_10m_land.geojson
+    (pipeline/static_map.py), so a bundle without either fails here and not half way through the build.
+    The depth tiles: basemap.json and the folder of each tile set (check_depth_inputs counts the files)."""
     return [paths.GRID_A, paths.GRID_B, paths.SITES_GEOJSON, paths.SITES_CANDIDATES,
             paths.SITES / "tribal_site_areas.geojson", paths.SITES / "site_zones.json",
             paths.BASEMAP / "basemap.json", paths.BASEMAP / "ne_50m_land.geojson",
+            paths.BASEMAP / "ne_10m_land.geojson",
+            *(paths.BASEMAP / "tiles" / s for s in DEPTH_SETS),
             paths.CACHE / "hazard" / "hazard_zones.geojson"]
+
+
+def check_depth_sets(basemap_json: Path, tiles_root: Path, where: str) -> None:
+    """Every depth tile set that basemap.json names is whole: the files under tiles_root/<id> are .webp,
+    their number equals "count" and their bytes equal "bytes". A short set stops the build."""
+    try:
+        meta = json.loads(Path(basemap_json).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PublishError(f"basemap.json cannot be read in {where}: {exc}") from None
+    for entry in meta.get("depth") or []:
+        sid = entry.get("id")
+        if not isinstance(sid, str) or entry.get("tiles") != f"basemap/tiles/{sid}/{{z}}/{{x}}/{{y}}.webp" \
+                or not re.match(r"^[a-z][a-z0-9-]*$", sid):
+            raise PublishError(f"basemap.json in {where} names a depth tile set with an unexpected url: {entry.get('tiles')!r}")
+        folder = Path(tiles_root) / sid
+        files = [p for p in folder.rglob("*") if p.is_file()] if folder.is_dir() else []
+        if any(p.suffix != ".webp" for p in files):
+            raise PublishError(f"depth tile set {sid} in {where} holds files that are not .webp tiles")
+        if len(files) != entry.get("count"):
+            raise PublishError(f"depth tile set {sid} in {where} holds {len(files)} tiles, basemap.json says "
+                               f"{entry.get('count')}: the set is short, nothing is published")
+        if sum(p.stat().st_size for p in files) != entry.get("bytes"):
+            raise PublishError(f"depth tile set {sid} in {where} has a different byte total than basemap.json")
+
+
+def check_depth_inputs() -> None:
+    """The built inputs carry whole tile sets: basemap.json names both, each with every tile present."""
+    path = paths.BASEMAP / "basemap.json"
+    check_depth_sets(path, paths.BASEMAP / "tiles", "the model inputs")
+    named = [e.get("id") for e in (json.loads(path.read_text(encoding="utf-8")).get("depth") or [])]
+    if sorted(named) != sorted(DEPTH_SETS):
+        raise PublishError(f"basemap.json names depth tile sets {named}, the page needs {list(DEPTH_SETS)}")
 
 
 def check_inputs() -> None:
     missing = [str(p) for p in required_inputs() if not p.exists()]
     if missing:
         raise PublishError("model inputs missing: " + "; ".join(missing))
+    check_depth_inputs()
 
 
 def load_hub(event_id: str | None, log=print, previous_data_url: str | None = None):
@@ -525,6 +567,8 @@ def check_payloads(data_dir: Path) -> dict:
         raise PublishError("coastal zone outlines are not stamped T0")
     check_buildings(data_dir)
     check_hazard_tiles(data_dir)
+    if (data_dir / "basemap.json").exists():
+        check_depth_sets(data_dir / "basemap.json", data_dir / "basemap" / "tiles", "the published copy")
     status = model_status_of(state)
     if status is not None and status not in MODEL_STATUSES:
         raise PublishError(f"unknown model status: {status!r}")
@@ -572,7 +616,10 @@ def build_site(out: Path, *, event_id: str | None = None, project_page: Path | N
     # The previous public copy is where the message history continues from (empty cache here).
     hub = load_hub(event_id, log=log, **({"previous_data_url": previous_data} if previous_data else {}))
     status = check_model_gate(hub)
-    server.export_static(hub, data)
+    try:
+        server.export_static(hub, data)
+    except server.BasemapError as exc:
+        raise PublishError(str(exc)) from None
 
     state = check_payloads(data)
     if getattr(hub, "ledger", None) is not None and "official_ledger" not in state:

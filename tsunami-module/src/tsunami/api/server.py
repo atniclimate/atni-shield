@@ -10,6 +10,7 @@ the ingest adapters' GET requests to the public sources.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import traceback
@@ -529,7 +530,9 @@ def create_app(hub: Hub):
 
     @app.get("/api/land")
     def land():
-        return cached("land", lambda: assemble.land_geojson("10m", digits=3))
+        # The whole world: the page's view box is wide (basemap.view), so land outside the home windows is
+        # needed here too. 10m inside the windows as before, 50m outside.
+        return cached("land", lambda: assemble.land_world_geojson(digits=3))
 
     @app.get("/api/hazard_zones")
     def hazard_zones():
@@ -572,16 +575,88 @@ def create_app(hub: Hub):
             paths.BASEMAP / "basemap.json",
             {"land": "land", "bathymetry": [], "attribution": "NOAA NCEI ETOPO 2022; Natural Earth"}))
 
-    @app.get("/api/basemap/{name}")
+    @app.get("/api/basemap/{name:path}")
     def basemap_file(name: str):
-        path = (paths.BASEMAP / name).resolve()
-        if path.parent != paths.BASEMAP.resolve() or path.suffix != ".png" or not path.exists():
+        path = basemap_file_path(name)
+        if path is None:
             raise HTTPException(status_code=404)
-        return FileResponse(path, media_type="image/png")
+        return FileResponse(path, media_type=BASEMAP_TYPES[path.suffix])
 
     if paths.WEB.exists():
         app.mount("/", StaticFiles(directory=str(paths.WEB), html=True), name="web")
     return app
+
+
+BASEMAP_TYPES = {".png": "image/png", ".webp": "image/webp"}
+
+
+def basemap_file_path(name: str) -> Path | None:
+    """The file a /api/basemap/<name> request may read, or None. Nothing outside data/cache/basemap is
+    ever served: a .png directly in that folder (the older images), or a .webp under its tiles/ folder
+    (the depth tile sets; the page asks for tiles/<set>/<z>/<x>/<y>.webp)."""
+    folder = paths.BASEMAP.resolve()
+    try:
+        path = (folder / name).resolve()
+    except (OSError, ValueError):
+        return None
+    if not path.is_relative_to(folder) or not path.is_file():
+        return None
+    if path.suffix == ".png" and path.parent == folder:
+        return path
+    if path.suffix == ".webp" and path.is_relative_to(folder / "tiles"):
+        return path
+    return None
+
+
+class BasemapError(RuntimeError):
+    """A depth tile set is short of its files: nothing built from it may be published."""
+
+
+_DEPTH_ID = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
+def depth_set_folder(entry: dict) -> Path:
+    """The folder under data/cache/basemap that a basemap.json "depth" entry names, checked against its
+    id and tile template (basemap/tiles/<id>/{z}/{x}/{y}.webp). Raises BasemapError for any other form."""
+    sid = str(entry.get("id") or "")
+    if not _DEPTH_ID.match(sid) or entry.get("tiles") != f"basemap/tiles/{sid}/{{z}}/{{x}}/{{y}}.webp":
+        raise BasemapError(f"depth tile set {sid!r} names a tile template that is not "
+                           "basemap/tiles/<id>/{z}/{x}/{y}.webp")
+    return paths.BASEMAP / "tiles" / sid
+
+
+def copy_depth_sets(meta: dict, out_dir: Path) -> dict:
+    """Copy each tile set named in meta["depth"] to out_dir/basemap/tiles/<id>/, then check the copy against
+    the set's "count" and "bytes". Returns {id: files copied}.
+
+    Every tile file is copied every time, whatever the times and sizes of an older copy: a tile of another
+    ramp can have the same size (a uniform tile is 546 bytes in every ramp) and an older time, so a copy
+    that skipped it would leave a stale tile behind. The set is 4 MB. Raises BasemapError for a set that is
+    short at the source or in the copy, or whose bytes differ from basemap.json; a partial set never ships."""
+    import shutil
+    copied = {}
+    for entry in meta.get("depth") or []:
+        src_dir = depth_set_folder(entry)
+        want, want_bytes = entry.get("count"), entry.get("bytes")
+        src_files = sorted(p for p in src_dir.rglob("*.webp") if p.is_file()) if src_dir.is_dir() else []
+        if not isinstance(want, int) or len(src_files) != want:
+            raise BasemapError(f"depth tile set {entry['id']} holds {len(src_files)} tiles, basemap.json says {want}")
+        if not isinstance(want_bytes, int) or sum(p.stat().st_size for p in src_files) != want_bytes:
+            raise BasemapError(f"depth tile set {entry['id']} holds {sum(p.stat().st_size for p in src_files)} bytes, "
+                               f"basemap.json says {want_bytes}")
+        dest_dir = out_dir / "basemap" / "tiles" / entry["id"]
+        for src in src_files:
+            dest = dest_dir / src.relative_to(src_dir)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+        got_files = [p for p in dest_dir.rglob("*.webp") if p.is_file()]
+        if len(got_files) != want:
+            raise BasemapError(f"depth tile set {entry['id']}: {len(got_files)} tiles in the export, basemap.json says {want}")
+        got_bytes = sum(p.stat().st_size for p in got_files)
+        if got_bytes != want_bytes:
+            raise BasemapError(f"depth tile set {entry['id']}: {got_bytes} bytes in the export, basemap.json says {want_bytes}")
+        copied[entry["id"]] = len(src_files)
+    return copied
 
 
 # The only hazard-zone tile archives that may ever be served, copied or bundled (CLAUDE.md rule 4): the WA
@@ -629,7 +704,7 @@ def export_static(hub: Hub, out_dir: Path, *, buildings: bool = True) -> list[Pa
         "source": hub.source, "observations": hub.observations_payload(),
         "coastal_zones": hub.coastal_zones_payload(),
         "site_areas": assemble.read_json(paths.SITES / "tribal_site_areas.geojson", EMPTY_FC),
-        "land": assemble.land_geojson("50m"),
+        "land": assemble.land_geojson("50m", clip=False),
         "hazard_zones": assemble.read_json(paths.CACHE / "hazard" / "hazard_zones.geojson", EMPTY_FC),
         "basemap": {"land": "land", "bathymetry": [], "attribution": "NOAA NCEI ETOPO 2022; Natural Earth"},
         "buildings": building_index,
@@ -646,14 +721,11 @@ def export_static(hub: Hub, out_dir: Path, *, buildings: bool = True) -> list[Pa
         if not dest.exists() or dest.stat().st_size != src.stat().st_size \
                 or dest.stat().st_mtime < src.stat().st_mtime:
             shutil.copyfile(src, dest)
-    # Shaded-depth images travel with the payloads; their urls are relative to the data folder.
+    # The shaded-depth tile sets travel under basemap/tiles/, beside the payload that names them (its urls are
+    # relative to the data folder). Each set is copied whole and counted; a short set raises BasemapError.
     meta = assemble.read_json(paths.BASEMAP / "basemap.json", None)
-    if meta and meta.get("bathymetry"):
-        import shutil
-        (out_dir / "basemap").mkdir(parents=True, exist_ok=True)
-        for im in meta["bathymetry"]:
-            name = Path(im["url"]).name
-            shutil.copyfile(paths.BASEMAP / name, out_dir / "basemap" / name)
+    if meta and meta.get("depth"):
+        copy_depth_sets(meta, out_dir)
         payloads["basemap"] = meta
     # The official ledger, read back by the next publish build. A hub that holds none writes none.
     ledger_payload = getattr(hub, "ledger_payload", None)
