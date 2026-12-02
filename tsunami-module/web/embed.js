@@ -136,6 +136,20 @@ function missingNames(obj, names) {
 // critic: from 6 one bar is true within about 1 percent across the visible face).
 const SCALE_CURVED_FROM_ZOOM = 6;
 
+// How long a page that starts on the globe waits for lib/globeview.js before the map
+// starts flat (with the note); a module that arrives later brings the switch. A stalled
+// request never holds the map back longer than this, and ?map=flat never waits.
+const GLOBE_WAIT_MS = 4000;
+
+// { mod } when `promise` resolves within `ms`, { failed } when it rejects, { pending }
+// when the time runs out first (the promise itself is left to finish).
+function settleWithin(promise, ms) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve({ pending: true }), ms);
+    promise.then((mod) => { clearTimeout(t); resolve({ mod }); }, (err) => { clearTimeout(t); resolve({ failed: err || new Error("failed") }); });
+  });
+}
+
 // A copy that does not match is most likely a cached one: it is asked for once more past
 // the cache (a query the cache has not seen), and only a second mismatch fails.
 let globeModulePromise = null;
@@ -236,7 +250,10 @@ export function mount(element, options) {
     // the map's rings use (places in a drawn zone carry no ring).
     czones: { fc: EMPTY_FC, drawn: new Set(), counts: { warning: 0, other: 0 } },
     // The zones' corners the globe's opening view holds (zoneHold), and what they were made for.
-    zoneHold: [], zoneHoldFor: null, zoneHoldWant: null, appliedZones: null, appliedZonesRead: null,
+    // appliedHold: the zones' corners the opening view on screen was framed with (openingView
+    // writes it, syncResetState compares against it); zones that arrive or change later never
+    // move the map and never change what Reset reads.
+    zoneHold: [], zoneHoldFor: null, zoneHoldWant: null, appliedHold: [],
     ringIndex: new Map(),
     stations: [],
     isoIndex: isochroneIndex(null),
@@ -546,6 +563,8 @@ export function mount(element, options) {
   const globeBtn = offer.offered ? ctlBtn("tsu-ctl-globe", "Globe", "Globe view when zoomed out", ICON.globe,
     { "aria-pressed": offer.mode === "globe" ? "true" : "false" }) : null;
   if (globeBtn) globeBtn.addEventListener("click", () => toggleGlobe());
+  // On a flat start the switch waits, hidden, for the globe's rules (startMap, globeArrived).
+  if (globeBtn && offer.mode !== "globe") globeBtn.hidden = true;
   const elCtl = h("div", { class: "tsu-ctl", role: "group", "aria-label": "Map controls" },
     listBtn, meBtn, keyBtn, centerBtn, globeBtn, h("div", { class: "tsu-ctl-zoom" }, zoomInBtn, zoomOutBtn));
 
@@ -2136,25 +2155,26 @@ export function mount(element, options) {
     }
     if (S.destroyed) return;
     S.lib = lib;
-    // The globe's rules, only when it is offered. If they cannot be loaded, or do not
-    // match this page (GLOBE_NEEDS, GLOBE_CONTROLLER_NEEDS), the page is the flat page
-    // and the switch goes; the note says so only to a reader who was shown the globe
-    // (?map=flat asked for the flat map).
+    // The globe's rules, only when it is offered. A page that starts on the globe waits for
+    // them at most GLOBE_WAIT_MS; ?map=flat never waits (the map starts at once and the
+    // switch appears when they arrive). If they cannot be loaded, do not match this page
+    // (GLOBE_NEEDS, GLOBE_CONTROLLER_NEEDS) or have not arrived in time, the map starts
+    // flat; the note says so only to a reader who was to be shown the globe. Rules that
+    // arrive later leave the map flat and bring the switch (globeArrived).
     if (S.globeOffered && !G) {
-      try { G = await (globeLoad || loadGlobeModule()); } catch (err) { G = null; win.console.warn("tsunami map:", err && err.message ? err.message : err); }
+      const wanted = S.mapMode === "globe";
+      const load = globeLoad || loadGlobeModule();
+      const got = await settleWithin(load, wanted ? GLOBE_WAIT_MS : 0);
       if (S.destroyed) return;
-      if (G) {
-        GC = makeGlobeController();
-        const gone = missingNames(GC, GLOBE_CONTROLLER_NEEDS);
-        if (gone.length) { win.console.warn("tsunami map: the globe controller does not match this page (no " + gone.join(", ") + ")"); G = null; GC = null; }
-      }
+      if (got.failed) win.console.warn("tsunami map:", got.failed.message || got.failed);
+      if (got.mod && !adoptGlobe(got.mod)) got.failed = true;
       if (!G) {
-        const wanted = S.mapMode === "globe";
-        S.globeOffered = false;
         S.mapMode = "flat";
         if (globeBtn) { globeBtn.hidden = true; globeBtn.setAttribute("aria-pressed", "false"); }
+        if (got.failed) S.globeOffered = false;
+        else load.then((mod) => globeArrived(mod), () => { S.globeOffered = false; });
         if (wanted) showMapNote(MAP_MODE_WORDS.failed);
-      }
+      } else if (globeBtn) globeBtn.hidden = false;
     }
     // The listeners that belong to this map (a flat rebuild drops them with it).
     S.mapAbort = new AbortController();
@@ -2249,6 +2269,29 @@ export function mount(element, options) {
   }
 
   // ---- the globe (lib/globeview.js; only while it is offered) ---------------------------
+
+  // The globe's rules taken in: G, and its controller GC, checked against this page.
+  // False (and neither kept) when the controller lacks a name this page calls.
+  function adoptGlobe(mod) {
+    G = mod;
+    GC = makeGlobeController();
+    const gone = missingNames(GC, GLOBE_CONTROLLER_NEEDS);
+    if (!gone.length) return true;
+    win.console.warn("tsunami map: the globe controller does not match this page (no " + gone.join(", ") + ")");
+    G = null;
+    GC = null;
+    return false;
+  }
+
+  // The globe's rules arriving after the map started flat (?map=flat, or the wait ran
+  // out): the map stays flat and the switch appears (not pressed), for the reader to use.
+  // The control column grows on the desktop, so the free area is measured again.
+  function globeArrived(mod) {
+    if (S.destroyed || G || !S.globeOffered || S.mapMode !== "flat") return;
+    if (!adoptGlobe(mod)) { S.globeOffered = false; return; }
+    if (globeBtn) { globeBtn.setAttribute("aria-pressed", "false"); globeBtn.hidden = false; }
+    onMapResize();
+  }
 
   // The switch, the fallback rebuild and the far side run in lib/globeview.js
   // globeController (tested there with a fake map), on this page's parts.
@@ -2346,12 +2389,13 @@ export function mount(element, options) {
     return S.zoneHold;
   }
 
-  // On the globe the frame also holds the official alert zones in effect (zoneHold),
-  // as long as it stays within SAFE_FIT_COST of the flat frame's zoom (G3b round 2).
-  function placesFrameNow(places, epi, size, free) {
+  // On the globe the frame also holds `hold`, official alert zones' corners, as long as it
+  // stays within SAFE_FIT_COST of the flat frame's zoom (G3b round 2). openingView passes
+  // the zones known now and keeps them (S.appliedHold); syncResetState passes that same
+  // snapshot, so a zone that arrives or changes later never changes what Reset reads.
+  function placesFrameNow(places, epi, size, free, hold) {
     const flat = placesFrame(places, epi, size, free, { domain: S.domain });
     if (!globeMaths(flat.camera ? flat.camera.zoom : null)) return flat;
-    const hold = zoneHold();
     const holdFloor = flat.camera ? flat.camera.zoom - 0.25 : null;
     const key = JSON.stringify([size, free.insets, free.safe, free.partial, epi, S.domain, places.map((v) => v.id), hold, holdFloor]);
     const memo = S.globeFitMemo;
@@ -2550,13 +2594,6 @@ export function mount(element, options) {
       S.fitted = true;
       if (!S.moved && (!S.applied || frameState(camNow(), S.applied))) openingView(false);
     }
-    // The official zones are read on their own, after the places (loadCoastalZones): a
-    // globe opening view framed before they were first read is framed again with them
-    // (placesFrameNow holds them), once, for a view still untouched and at rest (as
-    // refitOnLines does for the lines), so the first view holds them and Reset still
-    // reads it as the opening view. A refresh never moves the map.
-    if (S.fitted && S.appliedZonesRead === false && S.data.coastal_zones && G && S.mapMode === "globe" && S.applied && !S.moved
-      && !map.isMoving() && JSON.stringify(zoneHold()) !== S.appliedZones && frameState(camNow(), S.applied)) openingView(false);
     // A refresh changes words in place: a read-out on screen follows the new data, and
     // is not announced again (the subject did not change).
     refreshReadout();
@@ -3016,15 +3053,16 @@ export function mount(element, options) {
     const ev = eventView(S.data.state || null);
     const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
     const places = filterSites(S.views, { region: S.region, text: "", area: S.area });
-    const res = placesFrameNow(places, epi, M.size, M.free);
+    // The official zones known now, on the globe (never waited for, never framed again
+    // when they arrive later: Reset brings them in).
+    const hold = zoneHold();
+    const res = placesFrameNow(places, epi, M.size, M.free, hold);
     if (!res.camera) return;
     S.applied = { center: res.camera.center, zoom: res.camera.zoom };
     // What this view was framed with (refitOnLines reads it when the lines' box arrives).
     S.appliedOn = { from: S.domainFrom, event: eventIdOf(S.data.state) };
-    // And the official zones it held on the globe, and whether they had been read yet
-    // (updateMapData frames again, once, when they first arrive).
-    S.appliedZones = JSON.stringify(zoneHold());
-    S.appliedZonesRead = !!S.data.coastal_zones;
+    // And the zones it held (syncResetState compares against this same snapshot).
+    S.appliedHold = hold;
     applyViewLimit(res.camera.zoom);
     moveCamera(res.camera, M, animate);
     if (!animate || reducedMotion) { updateEpiCue(); syncResetState(); }
@@ -3077,7 +3115,7 @@ export function mount(element, options) {
       const ev = eventView(S.data.state || null);
       const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
       const places = filterSites(S.views, { region: S.region, text: "", area: S.area });
-      const fresh = placesFrameNow(places, epi, size, free);
+      const fresh = placesFrameNow(places, epi, size, free, S.appliedHold);
       opening = !!fresh.camera && frameState(fresh.camera, S.applied);
     }
     centerBtn.setAttribute("data-state", opening ? "opening" : "moved");
