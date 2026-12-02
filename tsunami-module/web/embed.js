@@ -249,11 +249,6 @@ export function mount(element, options) {
     // NWS zone outlines of the coastal alerts in force, and the coastal index
     // the map's rings use (places in a drawn zone carry no ring).
     czones: { fc: EMPTY_FC, drawn: new Set(), counts: { warning: 0, other: 0 } },
-    // The zones' corners the globe's opening view holds (zoneHold), and what they were made for.
-    // appliedHold: the zones' corners the opening view on screen was framed with (openingView
-    // writes it, syncResetState compares against it); zones that arrive or change later never
-    // move the map and never change what Reset reads.
-    zoneHold: [], zoneHoldFor: null, zoneHoldWant: null, appliedHold: [],
     ringIndex: new Map(),
     stations: [],
     isoIndex: isochroneIndex(null),
@@ -2367,40 +2362,16 @@ export function mount(element, options) {
   }
 
   // lib/mapview.js placesFrame, or its globe twin (memoised: syncResetState asks on every
-  // moveend, and the globe's search costs more than the flat sum).
-  // The corners of each official alert zone in effect (the coastal products' zones the
-  // map draws, S.czones) for the current filter: every zone, a chosen region's own (the
-  // zone id starts with its code), none for a chosen area. Kept per collection.
-  function zoneHold() {
-    const fc = S.czones ? S.czones.fc : null;
-    const want = S.area ? "none" : S.region;
-    if (S.zoneHoldFor !== fc || S.zoneHoldWant !== want) {
-      const out = [];
-      for (const f of (want !== "none" && fc && fc.features) || []) {
-        const zone = f && f.properties ? String(f.properties.zone || "") : "";
-        if (want !== "all" && zone.slice(0, 2).toUpperCase() !== String(want).toUpperCase()) continue;
-        const b = bounds360(collectionPoints({ features: [f] }));
-        if (b) out.push([b[0][0], b[0][1]], [b[1][0], b[0][1]], [b[1][0], b[1][1]], [b[0][0], b[1][1]]);
-      }
-      S.zoneHoldFor = fc;
-      S.zoneHoldWant = want;
-      S.zoneHold = out;
-    }
-    return S.zoneHold;
-  }
-
-  // On the globe the frame also holds `hold`, official alert zones' corners, as long as it
-  // stays within SAFE_FIT_COST of the flat frame's zoom (G3b round 2). openingView passes
-  // the zones known now and keeps them (S.appliedHold); syncResetState passes that same
-  // snapshot, so a zone that arrives or changes later never changes what Reset reads.
-  function placesFrameNow(places, epi, size, free, hold) {
+  // moveend, and the globe's search costs more than the flat sum). Framed from the places
+  // (and the epicentre's rule) only: the alert zones are read on their own and later, so a
+  // frame that held them would depend on which arrived first (G3b round 4).
+  function placesFrameNow(places, epi, size, free) {
     const flat = placesFrame(places, epi, size, free, { domain: S.domain });
     if (!globeMaths(flat.camera ? flat.camera.zoom : null)) return flat;
-    const holdFloor = flat.camera ? flat.camera.zoom - 0.25 : null;
-    const key = JSON.stringify([size, free.insets, free.safe, free.partial, epi, S.domain, places.map((v) => v.id), hold, holdFloor]);
+    const key = JSON.stringify([size, free.insets, free.safe, free.partial, epi, S.domain, places.map((v) => v.id)]);
     const memo = S.globeFitMemo;
     if (memo && memo.key === key && memo.views === S.views) return memo.value;
-    const g = G.globePlacesFrame(places, epi, size, free, { domain: S.domain, padding: free.safe, hold, holdFloor });
+    const g = G.globePlacesFrame(places, epi, size, free, { domain: S.domain, padding: free.safe });
     const value = g.camera ? Object.assign(g, { camera: pageCamera(g.camera, size) }) : flat;
     S.globeFitMemo = { key, views: S.views, value };
     return value;
@@ -3053,16 +3024,11 @@ export function mount(element, options) {
     const ev = eventView(S.data.state || null);
     const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
     const places = filterSites(S.views, { region: S.region, text: "", area: S.area });
-    // The official zones known now, on the globe (never waited for, never framed again
-    // when they arrive later: Reset brings them in).
-    const hold = zoneHold();
-    const res = placesFrameNow(places, epi, M.size, M.free, hold);
+    const res = placesFrameNow(places, epi, M.size, M.free);
     if (!res.camera) return;
     S.applied = { center: res.camera.center, zoom: res.camera.zoom };
     // What this view was framed with (refitOnLines reads it when the lines' box arrives).
     S.appliedOn = { from: S.domainFrom, event: eventIdOf(S.data.state) };
-    // And the zones it held (syncResetState compares against this same snapshot).
-    S.appliedHold = hold;
     applyViewLimit(res.camera.zoom);
     moveCamera(res.camera, M, animate);
     if (!animate || reducedMotion) { updateEpiCue(); syncResetState(); }
@@ -3115,7 +3081,7 @@ export function mount(element, options) {
       const ev = eventView(S.data.state || null);
       const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
       const places = filterSites(S.views, { region: S.region, text: "", area: S.area });
-      const fresh = placesFrameNow(places, epi, size, free, S.appliedHold);
+      const fresh = placesFrameNow(places, epi, size, free);
       opening = !!fresh.camera && frameState(fresh.camera, S.applied);
     }
     centerBtn.setAttribute("data-state", opening ? "opening" : "moved");
