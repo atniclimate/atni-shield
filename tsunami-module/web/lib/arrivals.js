@@ -13,7 +13,9 @@
 // sends it (eta_local: "2026-11-29 19:25 AKST", "UTC-7" for British Columbia),
 // or in UTC. The device's time zone is never used.
 
-import { UNOFFICIAL_LABEL, levelKey, levelLong, levelRank, levelShort } from "./levels.js";
+import {
+  MODEL_LABEL_LEAD, MODEL_MARK_ALT, UNOFFICIAL_LABEL, levelClassOf, levelKey, levelLong, levelRank, levelShort, modelBandLabel, modelLabel
+} from "./levels.js";
 import { NOT_ESTIMATED, fmtAmplitudeMethods, isNumber } from "./format.js";
 import { parseTime } from "./time.js";
 import { REGIONS, filterSites, regionLabel } from "./sites.js";
@@ -456,10 +458,13 @@ export function rowBadge(view, regionLevel) {
   return { key, short: levelShort(lvl), long: levelLong(lvl) };
 }
 
-// "Model ADVISORY band, unofficial": never a bare level word beside a model value.
+// "Model: middle": the model's own band by class, never an official level's name
+// (lib/levels.js MODEL_CLASS_WORDS; the row carries a mark in the class's colour
+// and the panel one footnote, MODEL_FOOTNOTE). A band with no class is said as
+// lib/levels.js modelBandLabel says it.
 export function modelWords(view) {
   if (!isModelHigher(view)) return null;
-  return "Model " + levelShort(view.modelBand) + " band, unofficial";
+  return modelLabel(view.modelBand) || MODEL_LABEL_LEAD + modelBandLabel(view.modelBand);
 }
 
 // "Coastal Flood Warning (NWS)", by event and issuer; "+1 more" when more than
@@ -482,7 +487,10 @@ export function rowBase(view, props, ctx) {
   // visible words to a screen reader (nothing that contradicts them).
   const notes = [];
   const model = modelWords(view);
-  if (model) notes.push({ kind: "model", key: view.modelKey, text: model, more: "Higher than official " + String(view.officialShort) });
+  if (model) {
+    const cls = levelClassOf(view.modelBand);
+    notes.push({ kind: "model", key: view.modelKey, cls, mark: cls === null ? null : MODEL_MARK_ALT[cls], text: model, more: "Higher than official " + String(view.officialShort) });
+  }
   const coastal = coastalWords(c.coastalEntry || null);
   if (coastal) {
     notes.push({ kind: "coastal", sub: String(c.coastalEntry.kind || "alert"), cz: c.coastalEntry.product || null, text: coastal,
@@ -808,13 +816,13 @@ export function placeCardView(site, props, ctx) {
     model = {
       key: site.modelKey,
       // One wording and one colour rule everywhere (art-21): the dashed badge
-      // "Model ADVISORY" (only the level word in capitals, as the API sends
-      // it), amber when the model is higher than official or stands in for
-      // it, ink when it is the same or lower.
-      badge: "Model " + levelShort(site.modelBand),
+      // "Model: middle" (the band by class, never an official level's name;
+      // lib/levels.js MODEL_CLASS_WORDS), amber when the model is higher than
+      // official or stands in for it, ink when it is the same or lower.
+      badge: modelLabel(site.modelBand) || MODEL_LABEL_LEAD + site.modelBandText,
       tone: higher ? "amber" : "ink",
       band: site.modelBandText.charAt(0).toUpperCase() + site.modelBandText.slice(1),
-      words: "band, " + relation + ".",
+      words: relation + ".",
       relation,
       higher,
       range: "Wave height range " + range + (range === NOT_ESTIMATED ? "." + (problem ? " " + problem : "")

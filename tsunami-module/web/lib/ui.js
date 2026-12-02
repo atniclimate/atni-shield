@@ -6,7 +6,7 @@
 // computes, raises or lowers a level. Every model number is a range with its
 // method and the unofficial label. Missing values are said in words.
 
-import { UNOFFICIAL_LABEL } from "./levels.js";
+import { MODEL_LABEL_LEAD, UNOFFICIAL_LABEL, modelLabel } from "./levels.js";
 import { isNumber } from "./format.js";
 import { countdown, fmtUtc, fmtUtcShort, parseTime } from "./time.js";
 import {
@@ -209,7 +209,8 @@ export function placeView(site, { nowMs = null, hazardCount = 0 } = {}) {
     const lower = site.modelLower === true;
     model = {
       key: site.modelKey,
-      short: "MODEL " + String(site.modelBand).toUpperCase(),
+      // The band by class, never an official level's name (lib/levels.js MODEL_CLASS_WORDS).
+      short: modelLabel(site.modelBand) || MODEL_LABEL_LEAD + site.modelBandText,
       band: site.modelBandText,
       range: site.hasAmplitude ? site.amplitudeText + " (" + site.amplitudeMethodText + ")" : "range not estimated",
       higher,

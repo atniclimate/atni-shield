@@ -85,9 +85,16 @@
 @container tsu (min-width: 721px) { .tsu-root > * { --tsu-radius-sm: 0px; --tsu-radius-md: 0px; --tsu-radius-lg: 0px; --tsu-gutter: 18px; } }
 /* The wave-front line by strength (W5, palette D2; lib/frontstrength.js FRONT_COLOURS,
    which the map uses): 2 higher (head, rose), 1 middle, 0 lower (grey-rose), and its
-   casing. Outside the frozen block: they replace --tsu-wave for the line and its swatches.
+   casing. Outside the frozen block (the A-calm token block is pinned word for word by
+   tests/web/status-ui.test.mjs): they replace --tsu-wave, which no rule uses any more.
    Print has its own values (section 18). */
 .tsu-root { --tsu-front-2: #FF6890; --tsu-front-1: #C98A99; --tsu-front-0: #B0909B; --tsu-front-casing: #09141E; }
+/* The model's mark beside its words ("Model: middle", lib/levels.js): a dot in the
+   wave-front line's colour of the band's class, on the line's casing. */
+.tsu-root .tsu-model-mark { flex: none; display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 50%; background: var(--tsu-front-1);
+  box-shadow: 0 0 0 1px var(--tsu-front-casing), 0 0 0 2px var(--tsu-ink-faint); }
+.tsu-root .tsu-model-mark[data-cls="2"] { background: var(--tsu-front-2); }
+.tsu-root .tsu-model-mark[data-cls="0"] { background: var(--tsu-front-0); }
 
 /* ---- 3. Base inside the root -------------------------------------------- */
 .tsu-root { display: block; position: relative; box-sizing: border-box; text-align: left; }
@@ -822,12 +829,12 @@
 .tsu-root .wave-clock .tsu-wave-what { font-weight: 400; font-size: var(--tsu-fs-12); color: var(--tsu-ink-soft); }
 .tsu-root .wave-clock .tsu-wave-at { white-space: nowrap; }
 .tsu-root .tsu-slider-wrap { grid-area: track; position: relative; min-width: 0; height: var(--tsu-touch); }
-/* The slider: a 2 px track, red up to the thumb (--tsu-fill, 0 to 1, set by
-   the conductor), a 16 px white thumb on a dark ring, the "now" tick. */
+/* The slider: a 2 px track, the wave front's head colour up to the thumb (--tsu-fill,
+   0 to 1, set by the conductor), a 16 px white thumb on a dark ring, the "now" tick. */
 .tsu-root .tsu-slider { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: var(--tsu-touch); margin: 0; background: transparent; cursor: pointer; }
-.tsu-root .tsu-slider::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, var(--tsu-wave) 0 calc(var(--tsu-fill, 0) * 100%), var(--tsu-glass-edge) 0); }
+.tsu-root .tsu-slider::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, var(--tsu-front-2) 0 calc(var(--tsu-fill, 0) * 100%), var(--tsu-glass-edge) 0); }
 .tsu-root .tsu-slider::-moz-range-track { height: 2px; background: var(--tsu-glass-edge); }
-.tsu-root .tsu-slider::-moz-range-progress { height: 2px; background: var(--tsu-wave); }
+.tsu-root .tsu-slider::-moz-range-progress { height: 2px; background: var(--tsu-front-2); }
 .tsu-root .tsu-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -7px; border-radius: 50%; background: var(--tsu-ink-strong); border: 2px solid #010B13; }
 .tsu-root .tsu-slider::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--tsu-ink-strong); border: 2px solid #010B13; }
 .tsu-root .tsu-slider:disabled { opacity: var(--tsu-pending-opacity); cursor: default; }

@@ -33,6 +33,7 @@ import {
 } from "../lib/arrivals.js";
 import { parseTime } from "../lib/time.js";
 import { REGIONS } from "../lib/sites.js";
+import { MODEL_FOOTNOTE } from "../lib/levels.js";
 
 let instances = 0;
 const MODEL_KEYS = ["views", "rawById", "coastalIndex", "state", "region", "area", "selectedId", "clock", "loading",
@@ -145,10 +146,13 @@ export function createArrivals(ctx) {
   const nowLi = h("li", { class: "tsu-arr-now", "aria-hidden": "true", hidden: true }, nowLabel, " ", nowText);
   const list = h("ol", { class: "tsu-arr-list", "aria-label": LIST_LABEL, "aria-describedby": labelId }, nowLi);
   const emptyP = h("p", { class: "tsu-arr-empty", hidden: true });
+  // One footnote for the panel: the rose marks and the wave-front line are the
+  // model's (lib/levels.js MODEL_FOOTNOTE), after the rows.
+  const footP = h("p", { class: "tsu-arr-foot", "data-fk": "arr-model-foot" }, MODEL_FOOTNOTE);
   // The bar and the label line sit between the head and the scrolling rows:
   // outside the scroll box when only the rows scroll ("split"), sticky when
   // the whole component scrolls ("flow").
-  const body = h("div", { class: "tsu-arr-body" }, list, emptyP);
+  const body = h("div", { class: "tsu-arr-body" }, list, emptyP, footP);
   const root = h("section", { class: "tsu-arr", "aria-labelledby": titleId, "data-fit": "split", "data-pin": "all" }, head, bar, sticky, body);
 
   // ---- rows -----------------------------------------------------------------------
@@ -186,7 +190,12 @@ export function createArrivals(ctx) {
 
   function extraNode(n) {
     if (n.kind === "badge") return h("span", { class: "tsu-arr-lvl tsu-arr-lvl-" + n.key }, n.text);
-    const glyph = n.kind === "model" ? h("span", { class: "tsu-arr-g tsu-arr-g-dashed", "aria-hidden": "true" })
+    // The model's words carry a mark in the wave-front line's colour of the band's
+    // class (tsunami.css .tsu-model-mark), with its own text alternative; the words
+    // beside it say the same, so the colour is never the only carrier.
+    const glyph = n.kind === "model" && n.cls !== null && n.cls !== undefined
+      ? h("span", { class: "tsu-model-mark", "data-cls": String(n.cls), role: "img", "aria-label": n.mark || "model mark" })
+      : n.kind === "model" ? h("span", { class: "tsu-arr-g tsu-arr-g-dashed", "aria-hidden": "true" })
       : n.kind === "coastal" ? h("span", { class: "tsu-arr-disc", "data-cz": n.cz || null, "aria-hidden": "true" })
         : n.kind === "warn" ? h("span", { class: "tsu-arr-g tsu-arr-g-struck", "aria-hidden": "true" })
           : h("span", { class: "tsu-arr-g", "aria-hidden": "true" });
@@ -205,7 +214,7 @@ export function createArrivals(ctx) {
     const items = [];
     if (b.badge) items.push({ kind: "badge", key: b.badge.key, text: b.badge.short });
     for (const n of b.notes) items.push(n);
-    const sig = items.map((n) => n.kind + "/" + (n.key || n.sub || "") + "/" + (n.cz || "") + "/" + n.text).join("|");
+    const sig = items.map((n) => n.kind + "/" + (n.key || n.sub || "") + "/" + (n.cz || "") + "/" + (n.cls === undefined ? "" : n.cls) + "/" + n.text).join("|");
     if (r.c.extras !== sig) {
       r.c.extras = sig;
       for (const e of r.extras) e.remove();

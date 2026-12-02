@@ -324,7 +324,7 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
         amplitudeText: x.amplitudeText,
         methodText,
         rangeText,
-        text: x.regionLabel + ": official " + x.officialShort + ", model " + x.modelText + " (unofficial). " + rangeText + " The official level stands."
+        text: x.regionLabel + ": official " + x.officialShort + ", model: " + x.modelText + " (unofficial). " + rangeText + " The official level stands."
       };
     });
     notes.push({

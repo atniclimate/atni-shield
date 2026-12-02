@@ -45,7 +45,7 @@
 // Pure: no DOM, no map object, no clock. Computed once per payload.
 
 import { LEDGER_REGIONS, ledgerRank, ledgerView, regionWords, shownReading } from "./status.js";
-import { levelRank } from "./levels.js";
+import { LEVEL_CLASS, MODEL_CLASS_WORDS, levelRank } from "./levels.js";
 import { tsunamiNamedView } from "./ui.js";
 import { lon360 } from "./wavefront.js";
 
@@ -77,7 +77,8 @@ export const DESK_MAP_MIN_PX = 768;
 const KM_PER_DEG = 6371.0088 * Math.PI / 180;
 const RAD = Math.PI / 180;
 
-const CLASS_OF = { warning: 2, advisory: 1, watch: 1, information: 0, no_threat: 0 };
+// The one class table (lib/levels.js), shared with the model's words in the place list.
+const CLASS_OF = LEVEL_CLASS;
 const has = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 
@@ -372,11 +373,8 @@ export function frontStrength(isochrones, views, state) {
 
 // The Key's swatch words name the model's estimate, never an official level
 // (rule 1): the class mixes the official level with the model's own band.
-const KEY_SWATCHES = [
-  { cls: 2, text: "more" },
-  { cls: 1, text: "middle" },
-  { cls: 0, text: "less" }
-];
+// The same three words as the model labels in the place list (lib/levels.js MODEL_CLASS_WORDS).
+const KEY_SWATCHES = [2, 1, 0].map((cls) => ({ cls, text: MODEL_CLASS_WORDS[cls] }));
 const KEY_LINE2 = "Modelled wave front, unofficial: rose and wide where the model estimates more, greyer and thinner where less. " +
   "Grey-rose still means a wave may arrive.";
 const KEY_FULL = "Strength on the line: the higher of the official level for the coast that part of the line is heading to (NTWC) " +

@@ -270,6 +270,11 @@
 /* Model marks drawn faint (lib/winddown.js): the model words lose their amber.
    A colour, not an opacity, so 12 px text keeps its contrast. */
 .tsu-root .tsu-arr[data-model="faint"] .tsu-arr-x-model { color: var(--tsu-ink-muted); }
+/* The model's mark (tsunami.css .tsu-model-mark) in line with the words; faint with the marks. */
+.tsu-root .tsu-arr-x .tsu-model-mark { margin-top: 0.22em; }
+.tsu-root .tsu-arr[data-model="faint"] .tsu-model-mark { opacity: var(--tsu-pending-opacity); }
+/* The panel's one footnote: the rose marks and the wave-front line are the model's. */
+.tsu-root .tsu-arr-foot { padding: 12px var(--tsu-gutter) 16px; font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }
 .tsu-root .tsu-arr-x-warn { color: var(--tsu-amber); font-weight: 700; }
 .tsu-root .tsu-arr-x-info { color: var(--tsu-ink-soft); }
 .tsu-root .tsu-arr-x .tsu-arr-g { margin-top: 0.22em; }
@@ -289,7 +294,7 @@
    name and its window stay within one glance (art-24). The panel's face
    continues to the right. */
 @container tsu-arr (min-width: 44rem) {
-  .tsu-root .tsu-arr-head, .tsu-root .tsu-arr-bar, .tsu-root .tsu-arr-sticky, .tsu-root .tsu-arr-list, .tsu-root .tsu-arr-empty { max-width: 40rem; }
+  .tsu-root .tsu-arr-head, .tsu-root .tsu-arr-bar, .tsu-root .tsu-arr-sticky, .tsu-root .tsu-arr-list, .tsu-root .tsu-arr-empty, .tsu-root .tsu-arr-foot { max-width: 40rem; }
 }
 
 /* ---- glyphs and faces ---------------------------------------------------------- */

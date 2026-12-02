@@ -17,7 +17,7 @@
 // time in a read-out carries its range, its method and UNOFFICIAL_LABEL.
 // Rule 3: a missing time or level reads "not reported", never a stand-in.
 
-import { UNOFFICIAL_LABEL, compareLevels, levelKey, levelLong, levelRank, levelShort } from "./levels.js";
+import { UNOFFICIAL_LABEL, compareLevels, levelKey, levelLong, levelRank, modelLabel } from "./levels.js";
 import { NWS_COASTAL, coastalRowText } from "./coastal.js";
 import { fmtUtcClock } from "./time.js";
 import { WINDOW_LEAD, arrivalWindow, clockCheck, modelWords, windowOn, windowStatus } from "./arrivals.js";
@@ -280,8 +280,9 @@ export function keyRows(counts, { gauges = null, unchecked = [], coastal = null 
   const by = c.standInBy || {};
   for (const lvl of STAND_IN_ORDER) {
     if (!by[lvl]) continue;
-    rows.push(row("stand-in-" + lvl, PLACES, cap(standInForm(lvl)) + ": no official level for this place; the unofficial model " +
-      levelShort(lvl) + " band is shown in its place", by[lvl]));
+    // The band by class, never an official level's name (lib/levels.js modelLabel).
+    rows.push(row("stand-in-" + lvl, PLACES, cap(standInForm(lvl)) + ": no official level for this place; the unofficial model estimate (" +
+      (modelLabel(lvl) || "Model: " + lvl) + ") is shown in its place", by[lvl]));
   }
   if (c.evaluating) rows.push(row("evaluating", PLACES, "Purple ring: official level under evaluation", c.evaluating));
   if (c.unreported) rows.push(row("unreported", PLACES, "Hollow grey dot: official level not reported", c.unreported));

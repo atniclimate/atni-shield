@@ -10,7 +10,7 @@
 // lowers a level. Every model number is a range with its method. Missing
 // values are said in words ("not reported", "not estimated").
 
-import { UNOFFICIAL_LABEL, levelKey, levelLong, levelRank, levelShort } from "./levels.js";
+import { MODEL_LABEL_LEAD, UNOFFICIAL_LABEL, levelKey, levelLong, levelRank, levelShort, modelLabel } from "./levels.js";
 import { NOT_ESTIMATED, NOT_REPORTED, fmtAmplitudeMethods, fmtText, isNumber } from "./format.js";
 import { amplitudeText } from "./arrivals.js";
 import { fmtUtc } from "./time.js";
@@ -296,10 +296,10 @@ export function compareTableView(state, region, { sites = null, sitesState = "lo
         ? g.places + (g.places === 1 ? " place" : " places")
         : g.estimated + " of " + g.places + " places (" + (g.places - g.estimated) + " not estimated)") + ". Method: " + methodText + ".";
     }
-    // The badge reads as on the place card: "Model ADVISORY", dashed amber.
+    // The badge reads as on the place card: "Model: middle", dashed amber.
     let model = null;
     if (r.modelKey === "unknown") model = { key: "unknown", text: r.modelText };
-    else if (r.modelKey) model = { key: r.modelKey, text: "Model " + levelShort(r.modelKey) };
+    else if (r.modelKey) model = { key: r.modelKey, text: modelLabel(r.modelKey) || MODEL_LABEL_LEAD + r.modelText };
     return {
       region: r.region,
       key: "cmp-" + slug(r.region),

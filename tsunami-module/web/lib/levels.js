@@ -30,11 +30,29 @@ const LONG = {
   not_reported: "Not reported"
 };
 
-const MODEL_BAND = {
-  warning: "warning band",
-  advisory: "advisory band",
-  information: "information band"
-};
+// The class of a level, the same for an official level and for the model's own
+// band (index of MODEL_CLASS_WORDS; lib/frontstrength.js draws the wave-front
+// line's strength by it): 2 Warning, 1 Advisory or Watch, 0 below.
+export const LEVEL_CLASS = { warning: 2, advisory: 1, watch: 1, information: 0, no_threat: 0 };
+export function levelClassOf(level) {
+  return typeof level === "string" && Object.prototype.hasOwnProperty.call(LEVEL_CLASS, level) ? LEVEL_CLASS[level] : null;
+}
+
+// The model's own band in words that name no official level (rule 1; the owner's
+// answer of 2026-12-02, item 6), a colour mark in the wave-front line's colour of
+// the band's class (tsunami.css --tsu-front-0/1/2), and one footnote on the panel.
+// One place: the owner may change these words here.
+export const MODEL_CLASS_WORDS = ["lower", "middle", "higher"];
+export const MODEL_LABEL_LEAD = "Model: ";
+// The mark's text alternative, by class (the words beside it carry the meaning).
+export const MODEL_MARK_ALT = ["grey-rose mark", "dusty rose mark", "rose mark"];
+export const MODEL_FOOTNOTE = "Rose marks and the wave-front line are unofficial model estimates. Verify with tsunami.gov.";
+
+// "Model: middle" for a band with a class, else null.
+export function modelLabel(band) {
+  const c = levelClassOf(band);
+  return c === null ? null : MODEL_LABEL_LEAD + MODEL_CLASS_WORDS[c];
+}
 
 // Display order, most urgent first. Unranked values sit where a reader needs
 // them: "under evaluation" is unresolved, so it is listed above "no threat".
@@ -72,10 +90,12 @@ export function levelLong(level) {
   return LONG[key];
 }
 
-// Model bands are information, advisory, warning or null.
+// Model bands are information, advisory, warning or null: said by class
+// ("higher", "middle", "lower"), never by an official level's name.
 export function modelBandLabel(band) {
   if (band === null || band === undefined || band === "") return "not estimated";
-  if (Object.prototype.hasOwnProperty.call(MODEL_BAND, band)) return MODEL_BAND[band];
+  const c = levelClassOf(band);
+  if (c !== null) return MODEL_CLASS_WORDS[c];
   return "unrecognised band: " + String(band);
 }
 
