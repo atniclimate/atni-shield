@@ -118,11 +118,36 @@ function loadArchiveReader() {
 }
 
 // The globe's rules (lib/globeview.js), loaded only when the globe is on offer
-// (lib/data.js globeOffer), so the flat page asks for nothing more.
+// (lib/data.js globeOffer), from mount, beside the map library.
+//
+// What this page calls on that module and on its controller. The module is imported
+// on its own, so a browser can hold an older (or newer) copy from its cache beside
+// this embed.js; one that lacks any of these names is treated as a module that could
+// not be loaded (the flat map and its note), checked once here, instead of a TypeError
+// in a map listener later. tests/web/globe-page.test.mjs holds these lists to every
+// G. and GC. name in this file.
+const GLOBE_NEEDS = ["FLAT_FROM_ZOOM", "constrainView", "frameMaths", "globeBasinFrame", "globeController", "globeEdgeCue", "globeFloor",
+  "globeFrame", "globePlacesFrame", "lowestGlobeFloor", "mercatorProjector", "placeCueClearOfCell", "tapRadiusOnGlobe"];
+const GLOBE_CONTROLLER_NEEDS = ["applyMode", "curvedNow", "nearSide", "projNow", "syncCurvedKey", "syncSide", "toggle", "trouble"];
+function missingNames(obj, names) {
+  return names.filter((k) => !obj || (k === "FLAT_FROM_ZOOM" ? typeof obj[k] !== "number" : typeof obj[k] !== "function"));
+}
+// The lowest zoom at which the scale bar shows while the map is curved (G3b round 2,
+// critic: from 6 one bar is true within about 1 percent across the visible face).
+const SCALE_CURVED_FROM_ZOOM = 6;
+
+// A copy that does not match is most likely a cached one: it is asked for once more past
+// the cache (a query the cache has not seen), and only a second mismatch fails.
 let globeModulePromise = null;
 function loadGlobeModule() {
   if (!globeModulePromise) {
-    globeModulePromise = import(new URL("lib/globeview.js", HERE).href);
+    const url = new URL("lib/globeview.js", HERE).href;
+    const check = (mod) => {
+      const gone = missingNames(mod, GLOBE_NEEDS);
+      if (gone.length) throw new Error("lib/globeview.js does not match this page (no " + gone.join(", ") + ")");
+      return mod;
+    };
+    globeModulePromise = import(url).then((mod) => (missingNames(mod, GLOBE_NEEDS).length ? import(url + "?fresh=" + Date.now()).then(check) : mod));
     globeModulePromise.catch(() => { globeModulePromise = null; });
   }
   return globeModulePromise;
@@ -181,9 +206,13 @@ export function mount(element, options) {
   // The globe (lib/data.js globeOffer): offered by the `map` option or the default.
   const offer = globeOffer(opts.map);
   // lib/globeview.js once loaded (startMap), only when the globe is offered, and its
-  // controller on this page (makeGlobeController).
+  // controller on this page (makeGlobeController). The import starts here, so it runs
+  // beside the map library's instead of after it; startMap waits for it. A failure is
+  // kept for startMap (the flat map and its note), never thrown here.
   let G = null;
   let GC = null;
+  const globeLoad = offer.offered ? loadGlobeModule() : null;
+  if (globeLoad) globeLoad.catch(() => {});
 
   const S = {
     region: normalizeRegion(opts.region),
@@ -206,6 +235,8 @@ export function mount(element, options) {
     // NWS zone outlines of the coastal alerts in force, and the coastal index
     // the map's rings use (places in a drawn zone carry no ring).
     czones: { fc: EMPTY_FC, drawn: new Set(), counts: { warning: 0, other: 0 } },
+    // The zones' corners the globe's opening view holds (zoneHold), and what they were made for.
+    zoneHold: [], zoneHoldFor: null, zoneHoldWant: null, appliedZones: null, appliedZonesRead: null,
     ringIndex: new Map(),
     stations: [],
     isoIndex: isochroneIndex(null),
@@ -2105,17 +2136,24 @@ export function mount(element, options) {
     }
     if (S.destroyed) return;
     S.lib = lib;
-    // The globe's rules, only when it is offered. If they cannot be loaded the page is
-    // the flat page and the switch goes.
+    // The globe's rules, only when it is offered. If they cannot be loaded, or do not
+    // match this page (GLOBE_NEEDS, GLOBE_CONTROLLER_NEEDS), the page is the flat page
+    // and the switch goes; the note says so only to a reader who was shown the globe
+    // (?map=flat asked for the flat map).
     if (S.globeOffered && !G) {
-      try { G = await loadGlobeModule(); } catch (err) { G = null; }
+      try { G = await (globeLoad || loadGlobeModule()); } catch (err) { G = null; win.console.warn("tsunami map:", err && err.message ? err.message : err); }
       if (S.destroyed) return;
-      if (G) GC = makeGlobeController();
-      else {
+      if (G) {
+        GC = makeGlobeController();
+        const gone = missingNames(GC, GLOBE_CONTROLLER_NEEDS);
+        if (gone.length) { win.console.warn("tsunami map: the globe controller does not match this page (no " + gone.join(", ") + ")"); G = null; GC = null; }
+      }
+      if (!G) {
+        const wanted = S.mapMode === "globe";
         S.globeOffered = false;
         S.mapMode = "flat";
         if (globeBtn) { globeBtn.hidden = true; globeBtn.setAttribute("aria-pressed", "false"); }
-        showMapNote(MAP_MODE_WORDS.failed);
+        if (wanted) showMapNote(MAP_MODE_WORDS.failed);
       }
     }
     // The listeners that belong to this map (a flat rebuild drops them with it).
@@ -2287,27 +2325,55 @@ export function mount(element, options) {
 
   // lib/mapview.js placesFrame, or its globe twin (memoised: syncResetState asks on every
   // moveend, and the globe's search costs more than the flat sum).
+  // The corners of each official alert zone in effect (the coastal products' zones the
+  // map draws, S.czones) for the current filter: every zone, a chosen region's own (the
+  // zone id starts with its code), none for a chosen area. Kept per collection.
+  function zoneHold() {
+    const fc = S.czones ? S.czones.fc : null;
+    const want = S.area ? "none" : S.region;
+    if (S.zoneHoldFor !== fc || S.zoneHoldWant !== want) {
+      const out = [];
+      for (const f of (want !== "none" && fc && fc.features) || []) {
+        const zone = f && f.properties ? String(f.properties.zone || "") : "";
+        if (want !== "all" && zone.slice(0, 2).toUpperCase() !== String(want).toUpperCase()) continue;
+        const b = bounds360(collectionPoints({ features: [f] }));
+        if (b) out.push([b[0][0], b[0][1]], [b[1][0], b[0][1]], [b[1][0], b[1][1]], [b[0][0], b[1][1]]);
+      }
+      S.zoneHoldFor = fc;
+      S.zoneHoldWant = want;
+      S.zoneHold = out;
+    }
+    return S.zoneHold;
+  }
+
+  // On the globe the frame also holds the official alert zones in effect (zoneHold),
+  // as long as it stays within SAFE_FIT_COST of the flat frame's zoom (G3b round 2).
   function placesFrameNow(places, epi, size, free) {
     const flat = placesFrame(places, epi, size, free, { domain: S.domain });
     if (!globeMaths(flat.camera ? flat.camera.zoom : null)) return flat;
-    const key = JSON.stringify([size, free.insets, free.safe, free.partial, epi, S.domain, places.map((v) => v.id)]);
+    const hold = zoneHold();
+    const holdFloor = flat.camera ? flat.camera.zoom - 0.25 : null;
+    const key = JSON.stringify([size, free.insets, free.safe, free.partial, epi, S.domain, places.map((v) => v.id), hold, holdFloor]);
     const memo = S.globeFitMemo;
     if (memo && memo.key === key && memo.views === S.views) return memo.value;
-    const g = G.globePlacesFrame(places, epi, size, free, { domain: S.domain, padding: free.safe });
+    const g = G.globePlacesFrame(places, epi, size, free, { domain: S.domain, padding: free.safe, hold, holdFloor });
     const value = g.camera ? Object.assign(g, { camera: pageCamera(g.camera, size) }) : flat;
     S.globeFitMemo = { key, views: S.views, value };
     return value;
   }
 
-  // The scale bar only where one scale holds: hidden while the map is curved (below
-  // G.FLAT_FROM_ZOOM a single bar is wrong across the sphere, and at the opening view
-  // it sat over an official zone), shown from that zoom and on the flat map. The
+  // The scale bar only where one scale holds: hidden while the map is curved below
+  // SCALE_CURVED_FROM_ZOOM (a single bar is wrong across the sphere at the basin
+  // zooms, and at the opening view it sat over an official zone); shown from that
+  // zoom on the sphere (the visible face is small enough that one bar is true within
+  // about 1 percent, and it is where the official zone polygons appear), at
+  // G.FLAT_FROM_ZOOM and on the flat map. Phones never show it (tsunami.css). The
   // hidden attribute takes it out of the accessibility tree too. MapLibre's control
   // keeps measuring on every move while hidden.
   function syncScaleBar() {
     if (!S.map) return;
     const el = S.map.getContainer().querySelector(".maplibregl-ctrl-scale");
-    const hide = curvedNow();
+    const hide = curvedNow() && S.map.getZoom() < SCALE_CURVED_FROM_ZOOM;
     if (el && el.hidden !== hide) el.hidden = hide;
   }
 
@@ -2484,6 +2550,13 @@ export function mount(element, options) {
       S.fitted = true;
       if (!S.moved && (!S.applied || frameState(camNow(), S.applied))) openingView(false);
     }
+    // The official zones are read on their own, after the places (loadCoastalZones): a
+    // globe opening view framed before they were first read is framed again with them
+    // (placesFrameNow holds them), once, for a view still untouched and at rest (as
+    // refitOnLines does for the lines), so the first view holds them and Reset still
+    // reads it as the opening view. A refresh never moves the map.
+    if (S.fitted && S.appliedZonesRead === false && S.data.coastal_zones && G && S.mapMode === "globe" && S.applied && !S.moved
+      && !map.isMoving() && JSON.stringify(zoneHold()) !== S.appliedZones && frameState(camNow(), S.applied)) openingView(false);
     // A refresh changes words in place: a read-out on screen follows the new data, and
     // is not announced again (the subject did not change).
     refreshReadout();
@@ -2948,6 +3021,10 @@ export function mount(element, options) {
     S.applied = { center: res.camera.center, zoom: res.camera.zoom };
     // What this view was framed with (refitOnLines reads it when the lines' box arrives).
     S.appliedOn = { from: S.domainFrom, event: eventIdOf(S.data.state) };
+    // And the official zones it held on the globe, and whether they had been read yet
+    // (updateMapData frames again, once, when they first arrive).
+    S.appliedZones = JSON.stringify(zoneHold());
+    S.appliedZonesRead = !!S.data.coastal_zones;
     applyViewLimit(res.camera.zoom);
     moveCamera(res.camera, M, animate);
     if (!animate || reducedMotion) { updateEpiCue(); syncResetState(); }
@@ -3113,7 +3190,8 @@ export function mount(element, options) {
     // The phone's Globe cell hangs under the control row, outside the free area: a cue
     // laid out on it is laid out again in a rect cut back from it, so the layout's mark
     // test sees the final place (lib/globeview.js placeCueClearOfCell). The map's
-    // padding is not changed. No switch (the flat page): the layout as it is.
+    // padding is not changed. With no switch shown (the globe not on offer, or its
+    // module failed; ?map=flat still has the switch): the layout as it is.
     let at;
     if (globeBtn && G && !globeBtn.hidden) {
       const mr = elMap.getBoundingClientRect();

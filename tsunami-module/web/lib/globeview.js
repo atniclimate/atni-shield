@@ -708,12 +708,14 @@ export const SAFE_FIT_COST = 0.25;
 // Each frame is fitted to the safe rect when that costs at most `safeCost` zoom
 // against the frame that may leave points beside a partial overlay; when it costs
 // more, that other frame `safeCost` further out.
-//   opts: { domain, maxCost = 0.5, safeCost = SAFE_FIT_COST, padding, ...globeFrame opts }
+//   opts: { domain, maxCost = 0.5, safeCost = SAFE_FIT_COST, hold ([[lng, lat]], the
+//           official zones' bounds), holdFloor (zoom), padding, ...globeFrame opts }
 export function globePlacesFrame(views, epicentre, size, free, opts = {}) {
   const F = asFreeArea(free);
   const maxCost = opts.maxCost === undefined ? EPICENTRE_MAX_COST : opts.maxCost;
   const safeCost = opts.safeCost === undefined ? SAFE_FIT_COST : opts.safeCost;
   const pts = (views || []).filter((v) => v && finite(v.lon) && finite(v.lat)).map((v) => [v.lon, v.lat]);
+  const hold = (opts.hold || []).filter((p) => p && finite(p[0]) && finite(p[1]));
   const epi = epicentre && finite(epicentre[0]) && finite(epicentre[1]) ? epicentre : null;
   const projectorFor = opts.projectorFor || ((camera, sz) => viewProjector(camera, sz, opts));
   const fit = (points) => {
@@ -738,10 +740,26 @@ export function globePlacesFrame(views, epicentre, size, free, opts = {}) {
     const box = boxPoints(opts.domain || FALLBACK_DOMAIN);
     return result(fit(epi ? box.concat([epi]) : box), !!epi, null, "no places with a position in this filter");
   }
-  const camP = fit(pts);
+  let camP = fit(pts);
+  // The official alert zones in effect (opts.hold, their bounds' corners) join the
+  // places while the frame stays at or above opts.holdFloor (the page: its flat
+  // opening zoom less SAFE_FIT_COST), else the frame stops there, further out about
+  // its own centre, and the zones that still do not fit stay partly outside
+  // (G3b round 2, critic: at 390 the California zones touched the canvas edge).
+  let base = pts;
+  let capped = false;
+  if (camP && hold.length) {
+    const camH = fit(pts.concat(hold));
+    const limit = finite(opts.holdFloor) ? Math.min(opts.holdFloor, camP.zoom) : camP.zoom - safeCost;
+    if (camH && camH.zoom >= limit - 1e-9) { camP = camH; base = pts.concat(hold); } else if (limit < camP.zoom) {
+      camP = Object.assign({}, camP, { zoom: limit });
+      capped = true;
+    }
+  }
   placesOnly = camP;
   if (!epi || !camP) return result(camP, false, null, camP ? null : "the free area is too small");
-  const camE = fit(pts.concat([epi]));
+  let camE = fit(base.concat([epi]));
+  if (camE && capped) camE = Object.assign({}, camE, { zoom: Math.min(camE.zoom, camP.zoom) });
   const cost = camE ? Math.max(0, camP.zoom - camE.zoom) : Infinity;
   if (camE && cost <= maxCost + 1e-9) return result(camE, true, cost, null);
   return result(camP, false, finite(cost) ? cost : null, null);
