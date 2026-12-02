@@ -66,6 +66,42 @@ export function fmtEta(etaUtc, uncertaintyMinutes) {
   return fmtUtc(etaUtc) + range;
 }
 
+// The model's arrival range from its earliest and latest times (the range is
+// asymmetric since lane V's revision, 752c3ac), in the wording the Python
+// snapshot uses (PROPOSED, for the owner; one function so it changes in one place):
+//   full     "about 19:25 (earliest 19:15, latest 19:45) AKST"
+//   compact  "19:15-19:45 AKST"
+// Local times as the record gives them (eta_local, eta_earliest_local,
+// eta_latest_local, "YYYY-MM-DD HH:MM ZONE"), in one zone, else UTC from the
+// *_utc times. When the window crosses midnight every time carries its date
+// ("about 2026-11-30 00:05 (earliest 2026-11-29 23:50, latest 2026-11-30 00:30) PST").
+// A record without the new keys (an older payload: no eta_earliest_minutes or
+// eta_latest_minutes) keeps the old wording (fmtEta, "+/- N min"); no arrival is
+// "not estimated" (rule 3: nothing is filled in).
+//   p: the site record's properties; opts: { compact = false }
+export function fmtArrivalRange(p, { compact = false } = {}) {
+  const r = p || {};
+  if (parseTime(r.eta_utc) === null) return NOT_ESTIMATED;
+  const isNew = isNumber(r.eta_earliest_minutes) && isNumber(r.eta_latest_minutes);
+  const e = parseTime(r.eta_earliest_utc);
+  const l = parseTime(r.eta_latest_utc);
+  if (!isNew || e === null || l === null) return fmtEta(r.eta_utc, r.eta_uncertainty_minutes);
+  const LOCAL = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) ([A-Za-z][A-Za-z0-9+\-]*)$/;
+  const loc = [r.eta_local, r.eta_earliest_local, r.eta_latest_local].map((s) => (typeof s === "string" ? LOCAL.exec(s.trim()) : null));
+  let parts;
+  if (loc.every(Boolean) && loc[0][3] === loc[1][3] && loc[0][3] === loc[2][3]) {
+    parts = { zone: loc[0][3], t: loc.map((m) => ({ date: m[1], clock: m[2] })) };
+  } else {
+    const utc = (ms) => { const iso = new Date(ms).toISOString(); return { date: iso.slice(0, 10), clock: iso.slice(11, 16) }; };
+    parts = { zone: "UTC", t: [utc(parseTime(r.eta_utc)), utc(e), utc(l)] };
+  }
+  const [c, a, b] = parts.t;
+  const dated = !(c.date === a.date && a.date === b.date);
+  const at = (x) => (dated ? x.date + " " : "") + x.clock;
+  if (compact) return at(a) + "-" + at(b) + " " + parts.zone;
+  return "about " + at(c) + " (earliest " + at(a) + ", latest " + at(b) + ") " + parts.zone;
+}
+
 // "earliest 04:15 UTC, latest 04:35 UTC"
 export function fmtEtaWindow(earliestUtc, latestUtc) {
   if (parseTime(earliestUtc) === null || parseTime(latestUtc) === null) return NOT_ESTIMATED;

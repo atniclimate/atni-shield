@@ -11,7 +11,7 @@ import {
   UNOFFICIAL_LABEL, compareLevels, levelKey, levelRank, levelShort, levelLong, modelBandLabel
 } from "./levels.js";
 import {
-  NOT_ESTIMATED, NOT_REPORTED, fmtAmplitudeMethods, fmtAmplitudeRange, fmtDistanceM, fmtEta,
+  NOT_ESTIMATED, NOT_REPORTED, fmtAmplitudeMethods, fmtAmplitudeRange, fmtArrivalRange, fmtDistanceM,
   fmtEtaWindow, fmtText, isNumber
 } from "./format.js";
 import { countdown, fmtUtcShort, parseTime } from "./time.js";
@@ -168,19 +168,25 @@ export function siteView(props) {
     etaMs,
     etaMinutes: isNumber(p.eta_minutes) ? p.eta_minutes : null,
     etaUtc: p.eta_utc === undefined ? null : p.eta_utc,
-    etaText: fmtEta(p.eta_utc, p.eta_uncertainty_minutes),
+    // The model's arrival range from its earliest and latest times (lib/format.js
+    // fmtArrivalRange): in full, and compact where a row is short. An older payload keeps
+    // the "+/- N min" wording, an arrival with none is "not estimated".
+    etaText: fmtArrivalRange(p),
     etaShort: etaMs === null ? NOT_ESTIMATED
-      : fmtUtcShort(p.eta_utc) + (isNumber(p.eta_uncertainty_minutes)
-        ? " +/- " + Math.round(p.eta_uncertainty_minutes) + " min" : " (range not estimated)"),
+      : isNumber(p.eta_earliest_minutes) && isNumber(p.eta_latest_minutes) ? fmtArrivalRange(p, { compact: true })
+        : fmtUtcShort(p.eta_utc) + (isNumber(p.eta_uncertainty_minutes)
+          ? " +/- " + Math.round(p.eta_uncertainty_minutes) + " min" : " (range not estimated)"),
     etaWindowText: fmtEtaWindow(p.eta_earliest_utc, p.eta_latest_utc),
     etaLocalText: etaMs === null ? NOT_ESTIMATED : fmtText(p.eta_local, "local time not reported"),
     methodText: fmtText(p.method, "method not reported"),
 
     adminArea: p.admin_area ? String(p.admin_area) : null,
     adminAreaType: p.admin_area_type ? String(p.admin_area_type) : null,
-    // Tight forms for a list row: "Nov 30 04:25 UTC +/-10 min" and "11-29 19:25 AKST".
+    // Tight forms for a row: the compact range "19:15-19:45 AKST" (an older payload:
+    // "Nov 30 04:25 UTC +/-10 min"), and "11-29 19:25 AKST".
     etaRow: etaMs === null ? NOT_ESTIMATED
-      : fmtUtcShort(p.eta_utc) + (isNumber(p.eta_uncertainty_minutes) ? " +/-" + Math.round(p.eta_uncertainty_minutes) + " min" : " (range not estimated)"),
+      : isNumber(p.eta_earliest_minutes) && isNumber(p.eta_latest_minutes) ? fmtArrivalRange(p, { compact: true })
+        : fmtUtcShort(p.eta_utc) + (isNumber(p.eta_uncertainty_minutes) ? " +/-" + Math.round(p.eta_uncertainty_minutes) + " min" : " (range not estimated)"),
     etaLocalRow: etaMs === null || !p.eta_local ? null : localShort(p.eta_local),
     nwsZone: zone,
     nwsZoneAlerted: p.nws_zone_alerted === true ? true : p.nws_zone_alerted === false ? false : null,

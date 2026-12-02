@@ -15,7 +15,7 @@ import { VERIFY_TEXT, contextChipView, coastalView, liveChipView, modelChipView,
 import { COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalStatusRows, coastalStripView } from "./coastal.js";
 import {
   LEDGER_REGIONS, LEDGER_TEXT, carriedSentence, comparisonView, eventView, layerWord, ledgerText, ledgerView, missingLayersText,
-  modelErrorText, noModelView, officialContextView, officialTopLevel, regionWords, seriesLines, shownReading, statusBarView, statusKey
+  modelErrorText, noModelView, officialContextView, officialTopLevel, regionWords, seriesLines, shownReading, sourceEdgeText, statusBarView, statusKey
 } from "./status.js";
 import { normalizeRegion, regionLabel } from "./sites.js";
 import { fmtUtc, fmtUtcShort, parseTime } from "./time.js";
@@ -764,6 +764,8 @@ export function detailsView(m) {
     sourceUrl: ev ? ev.sourceUrl : null,
     about: nomodel ? [nomodel.note, nomodel.more] : [
       "The wave-front line and the arrival times come from this tool's own travel-time model.",
+      // The grid edge, only when the record says so (lib/status.js sourceEdgeText).
+      ...(sourceEdgeText(state) ? [sourceEdgeText(state)] : []),
       "The model bands come from its wave height estimate: the high end of each place's estimated range, set against " + thText + ".",
       methods.length ? "Wave height methods:" : "Wave height methods: not reported."
     ],

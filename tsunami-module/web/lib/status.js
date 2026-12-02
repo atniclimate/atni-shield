@@ -137,6 +137,22 @@ export function dropsModelFiles(prev, next) {
 export const NO_MODEL_NOTE = "No model for this earthquake: it is outside the modelled area (160E-115W, 30N-66N).";
 export const NO_MODEL_MORE = "This says nothing about the hazard. The official status shown is what counts (tsunami.gov).";
 
+// The grid edge (state.model_source_outside_grid, lane V 752c3ac): part of the
+// estimated rupture source lies outside the model grid. One plain sentence, in the
+// Details text that explains what the model is (statusnotes detailsView), PROPOSED
+// wording for the owner. No official text changes with it.
+export const SOURCE_EDGE_NOTE = "Part of the estimated earthquake source lies outside the model area, so arrival times toward that side are less certain.";
+
+// The sentence when the record says the source is clipped (or carries the note), and
+// the model ran; else null. A copy without the key says nothing (rule 3).
+export function sourceEdgeText(state) {
+  if (modelStatus(state) !== "ok") return null;
+  const g = state && state.model_source_outside_grid && typeof state.model_source_outside_grid === "object" ? state.model_source_outside_grid : null;
+  if (!g) return null;
+  const noted = typeof g.note === "string" && g.note.trim() !== "";
+  return g.clipped === true || noted ? SOURCE_EDGE_NOTE : null;
+}
+
 // Null unless the model did not run for this earthquake.
 export function noModelView(state) {
   if (modelStatus(state) !== "out_of_domain") return null;
