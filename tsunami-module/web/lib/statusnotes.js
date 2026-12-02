@@ -385,6 +385,24 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
 // kept on one line (a no-break space between the count and "more").
 export const NBSP = String.fromCharCode(160);
 
+// A stack row's sentence in the parts ui/status.js draws it in: `last` is the
+// last word, kept on one line with the chevron; a magnitude ("M 7.4") is never
+// split over two lines either (R-I12-034: at 375 and 390 px the red-line row
+// broke between "M" and "7.4"). The words are not changed: pre + keep + post +
+// last is the sentence as given. A magnitude that ends the sentence goes into
+// `last` whole; one inside it is `keep`, drawn in a nowrap span.
+export function chevronLineParts(text) {
+  const t = text === null || text === undefined ? "" : String(text);
+  let i = t.lastIndexOf(" ");
+  if (i > 0 && /(^|\s)M $/.test(t.slice(0, i + 1)) && /^\d/.test(t.slice(i + 1))) i = t.lastIndexOf(" ", i - 1);
+  const head = i < 0 ? "" : t.slice(0, i + 1);
+  const last = i < 0 ? t : t.slice(i + 1);
+  const m = /(^|\s)(M \d[\d.]*)/.exec(head);
+  if (!m) return { pre: head, keep: "", post: "", last };
+  const at = m.index + m[1].length;
+  return { pre: head.slice(0, at), keep: m[2], post: head.slice(at + m[2].length), last };
+}
+
 export function noteSlots(notes, layout) {
   const list = Array.isArray(notes) ? notes : [];
   const slots = NOTE_SLOTS[layout] || NOTE_SLOTS.narrow;

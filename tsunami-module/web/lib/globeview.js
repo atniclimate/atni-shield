@@ -760,6 +760,24 @@ export function tapRadiusOnGlobe(px, P, reachPx = 56) {
   return Math.min(300, Math.max(2, k.km * reachPx));
 }
 
+// The epicentre cue and the phone's Globe cell (g2-critic-2 CHANGES 2). On the phone
+// row the cell hangs under the row's right end, out of the row's flow, so the free
+// area (and with it the map's padding) does not know it, and a cue on the safe rect's
+// top or right edge can sit under it (44 x 24 px at 320 px wide). A cue that meets the
+// cell moves straight down until it clears the cell by `gap` px (the row's cell gap;
+// at 320 px the 24 px of overlap plus 4), held inside the safe rect. Nothing else
+// moves; the padding is untouched.
+//   at: the cue's top-left { x, y }; box: { w, h }; cell, rect: { x, y, w, h } in
+//   the map's pixels (cell null or empty: no cell). Returns { x, y }.
+export function cueClearOfCell(at, box, cell, rect, gap = 4) {
+  if (!at || !box || !cell || !(cell.w > 0) || !(cell.h > 0)) return at;
+  const meets = at.x < cell.x + cell.w && at.x + box.w > cell.x && at.y < cell.y + cell.h && at.y + box.h > cell.y;
+  if (!meets) return at;
+  let y = cell.y + cell.h + gap;
+  if (rect) y = Math.min(y, rect.y + rect.h - box.h);
+  return { x: at.x, y: Math.max(at.y, y) };
+}
+
 // ---- the switch and the fallback (the option and the words are in lib/data.js) -------
 
 // The switch and the fallback as one state machine.
@@ -801,7 +819,8 @@ export function mapModeStep(state, event) {
 //     elMap, globeBtn        the map's container (emptied on a rebuild); the switch
 //     mapSize()              { w, h } of the map
 //     camNow()               the page's camera (frameState form)
-//     startMap(resume)       a new map, flat, at { center, zoom, padding }
+//     startMap(resume, reframe)  a new map, flat, at { center, zoom, padding };
+//                            reframe: the opening view was on screen, frame it again
 //     closePopup(), hideMapChrome(), showNote(text), clearNote(), say(text),
 //     applyViewLimit(), openingView(animate), updateEpiCue(), syncResetState(),
 //     renderLegend(), placeEpiPlate()
@@ -811,6 +830,14 @@ export function globeController(h) {
 
   // Curved now: the globe is on and the map is below zoom 7 (the step projection).
   const curvedNow = () => S.mapMode === "globe" && !!S.mapReady && !!S.map && S.map.getZoom() < FLAT_FROM_ZOOM;
+
+  // The opening view is on screen: the camera, in the form the current mode gives it
+  // (h.camNow), matches S.applied, made in that same form. Asked before a mode change.
+  let openingHint = null; // the switch's answer while its projection change runs
+  let reframe = false; // the next rebuild frames the opening view again
+  function openingOnScreen() {
+    try { return !!S.applied && !!S.map && frameState(h.camNow(), S.applied); } catch (err) { return false; }
+  }
 
   // map.project and map.unproject with the hemisphere test from the camera
   // (map.project gives a far-side point a pixel on the face).
@@ -866,11 +893,16 @@ export function globeController(h) {
     const zoom = S.map.getZoom();
     const step = mapModeStep({ offered: S.globeOffered, mode: S.mapMode, rebuilding: S.rebuilding }, { type: "switch", zoom });
     if (step.mode === S.mapMode) return;
-    const opening = !!S.applied && frameState(h.camNow(), S.applied);
+    const opening = openingOnScreen();
     S.mapMode = step.mode;
     h.clearNote();
     syncButton();
-    if (!applyMode()) return;
+    // A projection change that throws rebuilds the map (trouble); the answer above, in
+    // the form the old mode made S.applied, goes with it.
+    openingHint = opening;
+    let changed;
+    try { changed = applyMode(); } finally { openingHint = null; }
+    if (!changed) return;
     h.applyViewLimit();
     S.map.jumpTo({ center: S.map.getCenter(), zoom: S.map.getZoom() });
     if (opening && zoom < FLAT_FROM_ZOOM) h.openingView(false);
@@ -888,6 +920,13 @@ export function globeController(h) {
     if (S.destroyed) return;
     const step = mapModeStep({ offered: S.globeOffered, mode: S.mapMode, rebuilding: S.rebuilding }, { type });
     if (!step.rebuild) return;
+    // Below zoom 7 the opening view was framed in the old mode's form (the globe's
+    // padded centre), which the flat map's camNow never matches: if it was on screen,
+    // the rebuilt map frames it again (as the switch does), so Reset reads Basin and a
+    // later switch still knows the opening view. Decided before the mode changes.
+    let zoom = null;
+    try { zoom = S.map ? S.map.getZoom() : null; } catch (err) { zoom = null; }
+    reframe = finite(zoom) && zoom < FLAT_FROM_ZOOM && (openingHint !== null ? openingHint : openingOnScreen());
     S.mapMode = step.mode;
     syncButton();
     h.showNote(step.note);
@@ -929,7 +968,9 @@ export function globeController(h) {
     try { old.remove(); } catch (err) { /* the context is lost already */ }
     while (h.elMap.firstChild) h.elMap.removeChild(h.elMap.firstChild);
     if (hadFocus && h.globeBtn && !h.globeBtn.hidden) h.globeBtn.focus({ preventScroll: true });
-    return Promise.resolve(h.startMap(resume)).finally(() => { S.rebuilding = false; });
+    const again = reframe;
+    reframe = false;
+    return Promise.resolve(h.startMap(resume, again)).finally(() => { S.rebuilding = false; });
   }
 
   // While the globe turns: the epicentre's cross and an open popup are hidden

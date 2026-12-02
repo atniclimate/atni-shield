@@ -557,6 +557,8 @@
 /* The chevron rides at the end of the first line, with its last word, so the
    second line keeps the full width and the chevron is never alone. */
 .tsu-root .tsu-seg-last { white-space: nowrap; }
+/* A magnitude ("M 7.4") is never split over two lines (lib/statusnotes.js chevronLineParts). */
+.tsu-root .tsu-seg-keep { white-space: nowrap; }
 .tsu-root .tsu-seg-chev { display: inline-block; width: 0.875rem; height: 0.875rem; margin-left: 0.25rem; vertical-align: -0.125em; color: var(--tsu-ink-soft); transform: rotate(-90deg); }
 .tsu-root .tsu-status-coastal .tsu-swatch-coastal { margin: 0.25rem 0.125rem 0; }
 .tsu-root .tsu-status-coastal .tsu-glyph { margin-top: 0.3em; }

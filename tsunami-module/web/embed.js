@@ -1942,10 +1942,13 @@ export function mount(element, options) {
       for (const r of rows) {
         if (r.group !== group) { group = r.group; nodes.push(h("p", { class: "tsu-legend-group" }, group)); }
         if (r.key === "weight") {
-          // Three swatches drawn at the map's own widths (FRONT_WIDTHS), heaviest first.
+          // Three swatches drawn at the map's own widths (FRONT_WIDTHS), heaviest first,
+          // and at the map's strength: faint while the red line is drawn faint (the fade
+          // row above them says why; the sig changes with that row).
+          const faint = S.fade.faint ? " tsu-sw-faint" : "";
           nodes.push(h("div", { class: "legend-item tsu-legend-weights" }, S.frontWords.keyLine1.map((s) =>
             h("span", { class: "tsu-legend-weight" },
-              h("span", { class: "legend-swatch tsu-sw-wave tsu-sw-weight", "data-set": weightSet, "data-cls": String(s.cls), "aria-hidden": "true" }),
+              h("span", { class: "legend-swatch tsu-sw-wave tsu-sw-weight" + faint, "data-set": weightSet, "data-cls": String(s.cls), "aria-hidden": "true" }),
               h("span", null, s.text)))));
           continue;
         }
@@ -2090,7 +2093,9 @@ export function mount(element, options) {
 
   // `resume`: { center, zoom, padding } of a map rebuilt flat (lib/globeview.js
   // globeController rebuild), shown again.
-  async function startMap(resume) {
+  // `resume` (a flat rebuild of the globe, lib/globeview.js): the camera to start at;
+  // `reframe`: the opening view was on screen then, so it is framed again on this map.
+  async function startMap(resume, reframe) {
     let lib;
     try {
       lib = await loadMapLibrary();
@@ -2180,7 +2185,7 @@ export function mount(element, options) {
       applyViewLimit();
       syncPadding();
       updateMapData();
-      if (!S.fitted) openingView(false);
+      if (!S.fitted || reframe) openingView(false);
     });
     bindPointer();
     bindCross();
@@ -2236,9 +2241,10 @@ export function mount(element, options) {
     return !!GC && GC.curvedNow();
   }
 
-  // The globe's projector for the camera on screen (only while curved).
+  // The globe's projector for the camera on screen; null unless curved (every caller
+  // asks only while curvedNow(), which holds only with a controller).
   function projNow() {
-    return GC.projNow();
+    return curvedNow() ? GC.projNow() : null;
   }
 
   // Where a point is on screen now: { x, y, visible }. Flat: lib/mapview.js project on
@@ -2290,6 +2296,9 @@ export function mount(element, options) {
   }
 
   // The globe controller's parts as this page calls them (no-ops without the globe).
+  // applyMapMode's true without a controller means "nothing to change": with no
+  // controller the map is flat, mercator from its start, and no caller needs more (the
+  // one caller, the map's load, asks only while the globe is offered and ignores it).
   function applyMapMode() { return GC ? GC.applyMode() : true; }
   function toggleGlobe() { if (GC) GC.toggle(); }
   function onGlobeTrouble(type) { if (GC) GC.trouble(type); }
@@ -3081,7 +3090,16 @@ export function mount(element, options) {
       const p = pos([v.lon, v.lat]);
       if (p.visible && p.x >= 0 && p.y >= 0 && p.x <= size.w && p.y <= size.h) marks.push({ x: p.x, y: p.y });
     }
-    const at = layoutCues([{ at: cue.at, side: cue.side, w: elEpiCue.offsetWidth, h: elEpiCue.offsetHeight }], free.safeRect, marks)[0];
+    const box = { w: elEpiCue.offsetWidth, h: elEpiCue.offsetHeight };
+    let at = layoutCues([{ at: cue.at, side: cue.side, w: box.w, h: box.h }], free.safeRect, marks)[0];
+    // The phone's Globe cell hangs under the control row, outside the free area: a cue
+    // that meets it steps down clear of it (lib/globeview.js cueClearOfCell). The map's
+    // padding is not changed. No switch (the flat page): nothing to clear.
+    if (globeBtn && G && !globeBtn.hidden) {
+      const mr = elMap.getBoundingClientRect();
+      const gr = globeBtn.getBoundingClientRect();
+      at = G.cueClearOfCell(at, box, { x: gr.left - mr.left, y: gr.top - mr.top, w: gr.width, h: gr.height }, free.safeRect);
+    }
     placeAt(elEpiCue, at.x, at.y);
   }
 

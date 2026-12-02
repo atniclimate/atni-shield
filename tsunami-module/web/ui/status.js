@@ -32,7 +32,7 @@
 // no request, no timer.
 
 import { COASTAL_SEPARATE } from "../lib/coastal.js";
-import { DETAIL_PARTS, PIN_RATIO, QUIET_LEVELS as QUIET_LIST, detailsView, pinWanted, stackView, statusChange } from "../lib/statusnotes.js";
+import { DETAIL_PARTS, PIN_RATIO, QUIET_LEVELS as QUIET_LIST, chevronLineParts, detailsView, pinWanted, stackView, statusChange } from "../lib/statusnotes.js";
 
 // Official levels shown as a floating button instead of a full-width band.
 const QUIET_LEVELS = new Set(QUIET_LIST);
@@ -157,16 +157,20 @@ export function createStatus(ctx) {
 
   // A first line whose last word carries the chevron, so the chevron never
   // sits alone on a line of its own.
+  // A magnitude ("M 7.4") is kept on one line the same way (plain ASCII has no
+  // no-break space, and the words stay exactly as given): its own nowrap span
+  // in the head, or in the last part with the chevron when it ends the line.
   const lineWithChevron = () => {
-    const head = h("span", null);
+    const pre = h("span", null);
+    const keep = h("span", { class: "tsu-seg-keep" });
+    const post = h("span", null);
     const last = h("span", null);
-    const el = h("span", { class: "tsu-seg-l1" }, head, h("span", { class: "tsu-seg-last" }, last, icon("chevron", "tsu-seg-chev")));
+    const el = h("span", { class: "tsu-seg-l1" }, h("span", null, pre, keep, post), h("span", { class: "tsu-seg-last" }, last, icon("chevron", "tsu-seg-chev")));
     return {
       el,
       set(text) {
-        const t = String(text || "");
-        const i = t.lastIndexOf(" ");
-        return setText(head, i < 0 ? "" : t.slice(0, i + 1)) | setText(last, i < 0 ? t : t.slice(i + 1));
+        const parts = chevronLineParts(text);
+        return setText(pre, parts.pre) | setText(keep, parts.keep) | setText(post, parts.post) | setText(last, parts.last);
       }
     };
   };
