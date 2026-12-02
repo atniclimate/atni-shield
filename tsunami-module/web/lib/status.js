@@ -800,8 +800,8 @@ export function sourceSummary(state) {
 }
 
 const RELATION_SHORT = {
-  model_higher: "model higher than official",
-  model_lower: "model lower - official stands",
+  model_higher: "model above official",
+  model_lower: "model below official - official stands",
   same: "same",
   no_model: "no model estimate",
   no_official: "no official level"

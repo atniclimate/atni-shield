@@ -6,9 +6,10 @@
 // The grammar in one line: a place whose official level is below watch is a
 // small neutral grain; level colour appears only for an official watch,
 // advisory or warning; a model band higher than a ranked official level is a
-// thin amber ring, never a filled dot; a model stand-in for an unranked
-// official level is hollow in its band's colour (and has no amber ring: there
-// is no official level for it to be higher than); an official coastal alert
+// dusty rose ring outside a dark gap, never a filled dot; a model stand-in for an
+// unranked official level is hollow in the model's colour of its band's class
+// (lib/levels.js MODEL_CLASS_COLOURS; no official colour on a model-only mark, and
+// no model ring: there is no official level for it to be above); an official coastal alert
 // is a sea-green ring; place marks carry no time state (the red front and the
 // hour lines carry time).
 //
@@ -154,7 +155,7 @@ export function modelHigher(view) {
 //           not reported or unrecognised
 //   standin 1 when the mark is a model band standing in (displayIsModel)
 //   model   1 when the model band is higher than a ranked official level
-//           (modelHigher): the thin amber ring
+//           (modelHigher): the dusty rose ring (mk-model) with its dark gap
 //   coastal the kind of the most serious official coastal alert, or ""
 //   rank    draw order inside a layer (higher on top)
 export function markProps(view, coastalEntry) {
@@ -247,11 +248,11 @@ export function uncheckedRegions(state) {
 
 // A model stand-in's form on the map, in words: hollow in the model's colour of
 // the band's class for an action band (mk-standin: rose at the top class, dusty
-// rose in the middle), a hollow grey grain below it (mk-grain).
+// rose in the middle), a small hollow ring in the class-0 grey-rose below it (mk-grain).
 const STAND_IN_ORDER = ["warning", "advisory", "watch", "information", "no_threat"];
 const COLOUR_WORD = { warning: "rose", advisory: "dusty rose", watch: "dusty rose" };
 function standInForm(lvl) {
-  return ACTION.includes(lvl) ? "hollow " + COLOUR_WORD[lvl] + " ring" : "hollow grey dot";
+  return ACTION.includes(lvl) ? "hollow " + COLOUR_WORD[lvl] + " ring" : "small hollow grey-rose ring";
 }
 
 // The map key as rows: what each mark means in words and how many are on
@@ -278,7 +279,7 @@ export function keyRows(counts, { gauges = null, unchecked = [], coastal = null 
     row("watch", PLACES, "Yellow dot: official Tsunami Watch", c.watch),
     row("advisory", PLACES, "Orange dot, one ring when zoomed in: official Tsunami Advisory", c.advisory),
     row("warning", PLACES, "Red dot, two rings when zoomed in: official Tsunami Warning", c.warning),
-    row("model", PLACES, "Thin amber ring: the model estimate is higher than the official level. Unofficial", c.model)
+    row("model", PLACES, "Dusty rose ring around the official mark: the model estimate is above the official level. Unofficial", c.model)
   ];
   // A stand-in is drawn hollow in its band's colour, so the key has one row per
   // band in use, each with that colour's swatch (swatchCircles("stand-in-<lvl>")).
@@ -360,17 +361,27 @@ function outer(r, rings) {
 // The model ring is tight and thin: at the phone opening view the 57 rings
 // were 46 percent of all mark ink (scratch/build/M/inkparts.mjs), and the
 // unofficial model must stay the quieter voice.
-const MODEL_GAP = 2.0;
+// The model-above-official ring's radius is this far outside the official mark (CSS
+// px). MapLibre draws a circle's stroke outward from its radius, so the 2.5 px ring
+// lies wholly outside it and the dark gap (mk-model-gap) between the official mark
+// and the ring is MODEL_GAP wide.
+const MODEL_GAP = 3.0;
+const MODEL_RING_W = 2.5;
+// The model ring's outer ink edge beyond the official mark: the gap and the whole stroke.
+const MODEL_EDGE = MODEL_GAP + MODEL_RING_W;
 // At basin zoom the coastal ring is single, thin and close: 49 places in the
 // Salish Sea made a bright sea-green mass with double rings (harness crop
 // crop-salish). The second ring of a warning comes with the level rings.
-const coastalGap = (rings) => ["case", MODEL, rings ? 5.2 : 4.2, rings ? 2.8 : 2.0];
+// With a model ring, the coastal ring sits 1 px (basin) or 2 px (coast band)
+// outside the model ring's outer edge.
+const coastalGap = (rings) => ["case", MODEL, rings ? MODEL_EDGE + 2 : MODEL_EDGE + 1, rings ? 2.8 : 2.0];
 const COASTAL_STEP = 3;
-const ringsOut = (rings) => ["case", HAS_COASTAL, ["+", coastalGap(rings), ["case", COASTAL_WARNING, rings ? COASTAL_STEP : 0, 0]], ["case", MODEL, MODEL_GAP, 0]];
+const ringsOut = (rings) => ["case", HAS_COASTAL, ["+", coastalGap(rings), ["case", COASTAL_WARNING, rings ? COASTAL_STEP : 0, 0]], ["case", MODEL, MODEL_EDGE, 0]];
 
 // How far a place's ink reaches from its centre (CSS px) at a zoom: the same
 // arithmetic as outer() and ringsOut() above, plus half the widest stroke of
-// the outermost ring (0.75 px), or the selected ring and its 5 px casing
+// the outermost coastal ring (0.75 px; the model ring's edge, MODEL_EDGE,
+// already counts its whole stroke), or the selected ring and its 5 px casing
 // (outer + ringsOut + 7, plus 2.5). props: markProps' kind, lvl, hollow,
 // model and coastal. Used by the earthquake's name plate to keep clear of a
 // place's rings, not only its disc.
@@ -387,10 +398,16 @@ export function markReach(zoom, coarse, props, selected = false) {
   }
   const model = p.model === 1;
   let out = 0;
-  if (p.coastal) out = (model ? (rings ? 5.2 : 4.2) : (rings ? 2.8 : 2.0)) + (p.coastal === "warning" && rings ? COASTAL_STEP : 0);
-  else if (model) out = MODEL_GAP;
+  let half = 0;
+  if (p.coastal) {
+    out = (model ? (rings ? MODEL_EDGE + 2 : MODEL_EDGE + 1) : (rings ? 2.8 : 2.0)) + (p.coastal === "warning" && rings ? COASTAL_STEP : 0);
+    half = 0.75;
+  } else if (model) {
+    // The model ring's outer edge already includes its whole stroke.
+    out = MODEL_EDGE;
+  }
   if (selected) return round2(o + out + 7 + 2.5);
-  return round2(o + out + (out > 0 ? 0.75 : 0));
+  return round2(o + out + half);
 }
 
 function levelColour(C) {
@@ -427,8 +444,8 @@ export const SELECTED_LAYERS = ["mk-sel-case", "mk-sel"];
 export const PICK_LAYERS = { place: ["mk-grain", "mk-level", "mk-level-hollow", "mk-standin"], gauge: ["mk-gauge"] };
 
 // The model marks drawn faint (lib/winddown.js fadeView): the same factor as
-// the page's --tsu-pending-opacity. The amber model-higher ring keeps its
-// zoom stops; only its outputs are scaled.
+// the page's --tsu-pending-opacity. The dusty rose model-above-official ring keeps
+// its zoom stops; only its outputs are scaled.
 export const FADE = 0.45;
 const RING_FULL = ["interpolate", ["linear"], ["zoom"], 2, 0.55, 4.5, 1];
 export const MODEL_RING_OPACITY = {
@@ -461,7 +478,10 @@ export function markLayers(opts = {}) {
   const gaugeR = ["interpolate", ["linear"], ["zoom"], 5, 3.5, 9, 4.5, 12, 5.5];
   const gaugeInk = ["match", ["get", "status"], "ok", C.ink, C.inkFaint];
   const grainFill = ["case", HOLLOW, C.base, C.grain];
-  const grainStroke = ["case", HOLLOW, ["match", ["get", "lvl"], ["not_reported", "unknown"], C.inkFaint, C.grain], C.base];
+  // A model stand-in below Watch (standin 1): a hollow ring in the model's class-0
+  // colour (lib/levels.js MODEL_CLASS_COLOURS[0]), never the official grain grey.
+  const grainStroke = ["case", HOLLOW, ["case", ["==", ["get", "standin"], 1], MODEL_CLASS_COLOURS[0],
+    ["match", ["get", "lvl"], ["not_reported", "unknown"], C.inkFaint, C.grain]], C.base];
   const grainStrokeW = coarse ? ["case", HOLLOW, 1.25, 0.75] : ["step", ["zoom"], ["case", HOLLOW, 1, 0], MARK_ZOOM.gauges, ["case", HOLLOW, 1, 0.75]];
   const over = [
     // Tide gauges: an ink ring with a dot, from the coast band only (at basin
@@ -473,18 +493,24 @@ export function markLayers(opts = {}) {
     { id: "mk-gauge-hover", type: "circle", source: "gauges", minzoom: MARK_ZOOM.gauges, metadata: role("hover"),
       paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 8, 12, 10], "circle-color": clear,
         "circle-stroke-color": C.white, "circle-stroke-width": 1.5, "circle-stroke-opacity": ["case", HOVER, 1, 0] } },
+    // Model above official: under the official mark, a dark disc out to the model ring,
+    // so a dark gap parts the official disc (drawn over it, unchanged) from the ring.
+    { id: "mk-model-gap", type: "circle", source: "sites", metadata: role("model"), filter: MODEL,
+      paint: { "circle-radius": byZoom((z, rings) => ["+", outer(R(z), rings), MODEL_GAP]), "circle-color": C.base, "circle-opacity": 0.85 } },
     // The grain: every place below an official action level.
     { id: "mk-grain", type: "circle", source: "sites", metadata: role("grain"), filter: ["==", ["get", "kind"], "grain"],
       layout: { "circle-sort-key": ["get", "model"] },
       paint: { "circle-radius": byZoom((z) => round2(R(z))), "circle-color": grainFill, "circle-stroke-color": grainStroke, "circle-stroke-width": grainStrokeW } },
-    // Model higher than official: a thin amber ring, never a filled dot
-    // (amber is Delta E 5.5 from Watch yellow: only the form tells them apart).
+    // Model above official: a ring in the model's class-1 colour (lib/levels.js
+    // MODEL_CLASS_COLOURS[1], dusty rose), 2.5 px, outside the dark gap; never a filled
+    // dot, never amber (which sat between the official Watch and Advisory colours and
+    // merged with an Advisory disc into one larger orange mark).
     { id: "mk-model", type: "circle", source: "sites", metadata: role("model"), filter: MODEL,
       paint: { "circle-radius": byZoom((z, rings) => ["+", outer(R(z), rings), MODEL_GAP]), "circle-color": clear,
-        "circle-stroke-color": C.amber,
-        // Thin and soft at basin zoom, where 57 rings would otherwise outweigh
-        // the wave and an official warning; full strength from the coast band.
-        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 2, 0.75, 4.5, 1.3],
+        "circle-stroke-color": MODEL_CLASS_COLOURS[1],
+        "circle-stroke-width": MODEL_RING_W,
+        // Softer at basin zoom, where 57 rings would otherwise outweigh the wave and an
+        // official warning; full strength from the coast band.
         "circle-stroke-opacity": MODEL_RING_OPACITY.full } },
     // Official action levels: rings by level from the coast band, so a
     // warning place is never read as a piece of the red wavefront.
@@ -514,7 +540,10 @@ export function markLayers(opts = {}) {
     { id: "mk-standin", type: "circle", source: "sites", metadata: role("standin"), filter: ["all", KIND_LEVEL, HOLLOW, ["==", ["get", "standin"], 1]],
       layout: { "circle-sort-key": ["get", "rank"] },
       paint: { "circle-radius": byZoom((z) => round2(R(z) + 2.2)), "circle-color": C.base,
-        "circle-stroke-color": standInColour(), "circle-stroke-width": 2 } },
+        // The class-2 head colour is told apart from the official Warning red only while it
+        // is wide (checks/w5-official-colour-check.md): a warning-size band's ring is 3 px,
+        // on the mark's dark centre.
+        "circle-stroke-color": standInColour(), "circle-stroke-width": ["match", ["get", "lvl"], "warning", 3, 2] } },
     // Hover (a mouse, a focused list row, the keyboard cross): feature-state,
     // paint only. A grain turns white and grows; every mark gets a thin white
     // ring outside it, so a coloured official mark keeps its colour.
@@ -653,18 +682,22 @@ export function swatchCircles(key, C = MAP_COLOURS) {
   const r = grainRadius(4, false);
   const dot = (fill, stroke, w, rad) => ({ r: rad, fill, stroke, strokeWidth: w });
   const ring = (stroke, w, rad) => ({ r: rad, fill: "none", stroke, strokeWidth: w });
-  // A stand-in, as mk-standin (an action band, in the model's colour of its class)
-  // or mk-grain (hollow grey) draws it.
+  // A stand-in, as mk-standin (an action band, in the model's colour of its class; 3 px
+  // at the top class) or mk-grain (below Watch: hollow, in the class-0 colour) draws it.
   if (typeof key === "string" && key.indexOf("stand-in-") === 0) {
     const lvl = key.slice("stand-in-".length);
-    return ACTION.includes(lvl) ? [dot(C.base, standInColourOf(lvl), 2, r + 2.2)] : [dot(C.base, C.grain, 1, r)];
+    if (ACTION.includes(lvl)) return [dot(C.base, standInColourOf(lvl), lvl === "warning" ? 3 : 2, r + 2.2)];
+    return levelClassOf(lvl) === null ? [] : [dot(C.base, MODEL_CLASS_COLOURS[0], 1, r)];
   }
   switch (key) {
     case "grain": return [dot(C.grain, C.base, 0.75, r)];
     case "watch": return [dot(C.level.watch, C.base, 1.5, r + DISC.watch)];
     case "advisory": return [ring(C.level.advisory, 1.5, r + DISC.advisory + RING1), dot(C.level.advisory, C.base, 1.5, r + DISC.advisory)];
     case "warning": return [ring(C.level.warning, 1.5, r + DISC.warning + RING2), ring(C.level.warning, 1.5, r + DISC.warning + RING1), dot(C.level.warning, C.base, 1.5, r + DISC.warning)];
-    case "model": return [ring(C.amber, 1.3, r + 0.5 + MODEL_GAP), dot(C.grain, C.base, 0.75, r)];
+    // As the map: the dark gap out to r + 0.5 + MODEL_GAP, the ring wholly outside it
+    // (an SVG stroke is centred on its radius, so the ring's radius adds half its width).
+    case "model": return [ring(MODEL_CLASS_COLOURS[1], MODEL_RING_W, r + 0.5 + MODEL_GAP + MODEL_RING_W / 2),
+      dot(C.base, "none", 0, r + 0.5 + MODEL_GAP), dot(C.grain, C.base, 0.75, r)];
     case "evaluating": return [dot(C.base, C.level.under_evaluation, 2, r + 2.2)];
     case "unreported": return [dot(C.base, C.inkFaint, 1, r)];
     case "coastal-warning": return [ring(C.coastal, 1.25, r + 0.5 + 2.8 + COASTAL_STEP), ring(C.coastal, 1.5, r + 0.5 + 2.8), dot(C.grain, C.base, 0.75, r)];
@@ -833,10 +866,11 @@ export function readoutView(subject, ctx = {}) {
       // The swatch key is the level itself: drawn in that level's colour, the
       // same colour as the status band (one level, one colour).
       lines.push({ kind: "level", swatch: mk.lvl, text: levelLong(v.displayLevel) + " (official)", lead: null, tone: null });
-      // "Higher than official" only when it is (modelHigher, the amber ring).
+      // "Above official" only when it is (modelHigher, the dusty rose ring); "above",
+      // not "higher", which is the model's own class word ("Model: higher").
       if (model) {
         const higher = mk.model === 1;
-        lines.push({ kind: "model", swatch: higher ? "model" : null, lead: higher ? "Higher than official" : "Not compared with the official level",
+        lines.push({ kind: "model", swatch: higher ? "model" : null, lead: higher ? "Above official" : "Not compared with the official level",
           text: model, tone: "amber" });
       }
     }

@@ -45,9 +45,10 @@ const BASIS_TEXT = {
 };
 
 const RELATION_TEXT = {
-  model_higher: "The model estimate is higher than the official level. Both are shown.",
-  model_lower: "The model band is lower than the official level. The official level stands.",
-  same: "The model band and the official level agree (official \"no threat\" beside a model \"information band\" also counts: neither reaches an alert level).",
+  // "above", "below", "same as": the model's band words are "higher", "middle", "lower".
+  model_higher: "The model estimate is above the official level. Both are shown.",
+  model_lower: "The model band is below the official level. The official level stands.",
+  same: "The model band is the same as the official level (official \"no threat\" beside \"Model: lower\" also counts: neither reaches an alert level).",
   no_model: "No model amplitude estimate for this site.",
   no_official: "No official level was reported for this region."
 };

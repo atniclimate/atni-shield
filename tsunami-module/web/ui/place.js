@@ -87,13 +87,13 @@ export function createPlace(ctx) {
   // Real spaces between face and words, so they read as words, not "INFORMATIONOfficial".
   const offP = h("p", { class: "tsu-pc-official" }, offBadge, " ", offLong);
   const otherP = h("p", { class: "tsu-pc-other" });
-  // Model, directly under it: "MODEL ADVISORY band, higher than official.",
+  // Model, directly under it: "Model: higher, above official ADVISORY.",
   // the range with its method, the label.
   const modBadge = h("span", { class: "tsu-pc-model" });
   const modWords = h("span", { class: "tsu-pc-words" });
   const modRange = h("p", { class: "tsu-pc-range" });
   const modBox = h("div", { class: "tsu-pc-modbox", hidden: true },
-    h("p", { class: "tsu-pc-modline" }, modBadge, " ", modWords),
+    h("p", { class: "tsu-pc-modline" }, modBadge, ", ", modWords),
     modRange,
     h("p", { class: "tsu-pc-label tsu-pc-modlabel" }, UNOFFICIAL_LABEL));
   const modMissing = h("p", { class: "tsu-pc-mmiss", hidden: true });
@@ -294,14 +294,17 @@ export function createPlace(ctx) {
       clear(moreBox);
       for (const t of mv.tiles) {
         if (t.key === "gauge") continue;
-        // The model-beside tile exists only when the model is higher than
-        // official or stands in for it: the amber dashed "Model ADVISORY".
-        const badge = t.levelKey
-          ? h("span", { class: t.model ? "tsu-pc-model" : "tsu-pc-lvl tsu-pc-lvl-" + t.levelKey }, (t.model ? "Model " : "") + levelShort(t.levelKey))
-          : null;
+        // The model-beside tile exists only when the model is above official or
+        // stands in for it. Its value is already the model's label ("Model: higher",
+        // lib/tracking.js), drawn as the amber dashed badge once; never an official
+        // level's name on a model value. An official tile keeps its level face.
+        const badge = t.model
+          ? h("span", { class: "tsu-pc-model" }, t.value)
+          : t.levelKey ? h("span", { class: "tsu-pc-lvl tsu-pc-lvl-" + t.levelKey }, levelShort(t.levelKey)) : null;
         moreBox.appendChild(h("section", { class: "tsu-pc-tile" },
           h("h3", { class: "tsu-pc-tlabel" }, t.label),
-          h("p", { class: "tsu-pc-tvalue" }, badge, badge ? " " : null, t.value),
+          t.model ? h("p", { class: "tsu-pc-tvalue" }, badge)
+            : h("p", { class: "tsu-pc-tvalue" }, badge, badge ? " " : null, t.value),
           t.sub.map((s) => h("p", { class: "tsu-pc-tsub" }, s)),
           t.unofficial ? h("p", { class: "tsu-pc-label" }, UNOFFICIAL_LABEL) : null,
           t.stationId ? h("button", { type: "button", class: "tsu-pc-btn", "data-fk": "sheet-gauge-tile",

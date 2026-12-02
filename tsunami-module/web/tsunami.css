@@ -753,8 +753,9 @@
 .tsu-root .tsu-sw-wave::before, .tsu-root .tsu-sw-front::before { width: 18px; height: 3px; background: var(--tsu-front-2); box-shadow: 0 0 0 1px var(--tsu-front-casing); }
 /* The wave-front line drawn faint (lib/winddown.js), at the map's factor. */
 .tsu-root .tsu-sw-faint::before { opacity: var(--tsu-pending-opacity); }
-/* Strength not read: the head colour dashed 2-1, at the class-1 width. */
-.tsu-root .tsu-sw-dashed::before { background: repeating-linear-gradient(to right, var(--tsu-front-2) 0 6px, transparent 6px 9px); }
+/* Strength not read: the class-1 colour dashed 2-1, at the class-1 width (the head
+   colour is clear of the official Warning red only while wide). */
+.tsu-root .tsu-sw-dashed::before { background: repeating-linear-gradient(to right, var(--tsu-front-1) 0 6px, transparent 6px 9px); }
 /* The wave-front line's strength (lib/frontstrength.js FRONT_WIDTHS and FRONT_COLOURS):
    one row of three swatches in the three colours at the map's own widths, phone below a
    768 px map, desk from it, each on a 1 px casing. */
@@ -829,12 +830,13 @@
 .tsu-root .wave-clock .tsu-wave-what { font-weight: 400; font-size: var(--tsu-fs-12); color: var(--tsu-ink-soft); }
 .tsu-root .wave-clock .tsu-wave-at { white-space: nowrap; }
 .tsu-root .tsu-slider-wrap { grid-area: track; position: relative; min-width: 0; height: var(--tsu-touch); }
-/* The slider: a 2 px track, the wave front's head colour up to the thumb (--tsu-fill,
-   0 to 1, set by the conductor), a 16 px white thumb on a dark ring, the "now" tick. */
+/* The slider: a 2 px track, the wave front's class-1 colour up to the thumb (2 px is
+   narrow: the head colour is clear of the official Warning red only while wide;
+   --tsu-fill, 0 to 1, set by the conductor), a 16 px white thumb on a dark ring, the "now" tick. */
 .tsu-root .tsu-slider { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: var(--tsu-touch); margin: 0; background: transparent; cursor: pointer; }
-.tsu-root .tsu-slider::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, var(--tsu-front-2) 0 calc(var(--tsu-fill, 0) * 100%), var(--tsu-glass-edge) 0); }
+.tsu-root .tsu-slider::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, var(--tsu-front-1) 0 calc(var(--tsu-fill, 0) * 100%), var(--tsu-glass-edge) 0); }
 .tsu-root .tsu-slider::-moz-range-track { height: 2px; background: var(--tsu-glass-edge); }
-.tsu-root .tsu-slider::-moz-range-progress { height: 2px; background: var(--tsu-front-2); }
+.tsu-root .tsu-slider::-moz-range-progress { height: 2px; background: var(--tsu-front-1); }
 .tsu-root .tsu-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -7px; border-radius: 50%; background: var(--tsu-ink-strong); border: 2px solid #010B13; }
 .tsu-root .tsu-slider::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--tsu-ink-strong); border: 2px solid #010B13; }
 .tsu-root .tsu-slider:disabled { opacity: var(--tsu-pending-opacity); cursor: default; }
@@ -1247,12 +1249,14 @@
 .tsu-root .tsu-ro-sw[data-sw="warning"] { background: var(--tsu-lvl-warning); }
 .tsu-root .tsu-ro-sw[data-sw="under_evaluation"] { border: 2px solid var(--tsu-lvl-under-evaluation); }
 .tsu-root .tsu-ro-sw[data-sw="not_reported"], .tsu-root .tsu-ro-sw[data-sw="unknown"] { border: 1px solid var(--tsu-ink-faint); }
-.tsu-root .tsu-ro-sw[data-sw="model"] { border: 1.5px solid var(--tsu-amber); }
-/* A model stand-in, as the map draws it: hollow in its band's colour (a grey hollow dot below watch). */
-.tsu-root .tsu-ro-sw[data-sw="stand-in-warning"] { border: 2px solid var(--tsu-lvl-warning); }
-.tsu-root .tsu-ro-sw[data-sw="stand-in-advisory"] { border: 2px solid var(--tsu-lvl-advisory); }
-.tsu-root .tsu-ro-sw[data-sw="stand-in-watch"] { border: 2px solid var(--tsu-lvl-watch); }
-.tsu-root .tsu-ro-sw[data-sw="stand-in-information"], .tsu-root .tsu-ro-sw[data-sw="stand-in-no_threat"] { border: 1px solid var(--tsu-ink-soft); }
+/* The model above official, as the map draws it: a dusty rose ring outside a dark gap. */
+.tsu-root .tsu-ro-sw[data-sw="model"] { border: 2.5px solid var(--tsu-front-1); box-shadow: inset 0 0 0 1.5px var(--tsu-front-casing); }
+/* A model stand-in, as the map draws it: hollow in the model's colour of its band's class
+   (lib/levels.js MODEL_CLASS_COLOURS), never an official level's colour. */
+.tsu-root .tsu-ro-sw[data-sw="stand-in-warning"] { border: 3px solid var(--tsu-front-2); }
+.tsu-root .tsu-ro-sw[data-sw="stand-in-advisory"] { border: 2px solid var(--tsu-front-1); }
+.tsu-root .tsu-ro-sw[data-sw="stand-in-watch"] { border: 2px solid var(--tsu-front-1); }
+.tsu-root .tsu-ro-sw[data-sw="stand-in-information"], .tsu-root .tsu-ro-sw[data-sw="stand-in-no_threat"] { border: 1px solid var(--tsu-front-0); }
 .tsu-root .tsu-ro-sw[data-sw="coastal"] { border-radius: 0; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); }
 .tsu-root .tsu-ro-sw[data-sw="gauge"] { border: 1.5px solid var(--tsu-ink); background: radial-gradient(circle, var(--tsu-ink) 1.4px, transparent 1.6px); }
 .tsu-root .tsu-ro-lead { display: block; color: var(--tsu-ink-soft); }

@@ -288,12 +288,24 @@
 @container tsu-arr (max-width: 21rem) {
   .tsu-root .tsu-arr-filter > :is(.tsu-arr-g, .tsu-arr-disc) { display: none; }
 }
-/* A list of 23.5rem or less (a 320 or 360 px phone, the 1280 desktop rail at 359 px):
-   "Model above official" would push the filters and Local | UTC onto two lines, so the
-   word is "Above official" there (W5 follow-up; scratch/session-1203/w/probe_filter.mjs). */
+/* A list of 23.5rem or less (a 320 or 360 px phone): "Model above official" would push
+   the filters and Local | UTC onto two lines, so the word is "Above official" there (W5
+   follow-up; scratch/session-1203/w/probe_filter.mjs). The desktop rail: next rule. */
 @container tsu-arr (max-width: 23.5rem) {
   .tsu-root .tsu-arr-fw-long { display: none; }
   .tsu-root .tsu-arr-fw-short { display: inline; }
+}
+/* The desktop rail (the page 64rem or wider) at 22 to 24.5rem (359 px from 1024 to 1280,
+   381 px at 1366): the full "Model above official" fits on the line once the two filters
+   drop their small glyphs, as on a 320 px phone; with them it needs a 388 px list (fix
+   round 1, item 8; scratch/session-1203/w/probe_filter2.mjs). A phone list of the same
+   width keeps "Above official" and its glyphs. */
+@container tsu (min-width: 64rem) {
+  @container tsu-arr (min-width: 22rem) and (max-width: 24.5rem) {
+    .tsu-root .tsu-arr-fw-long { display: inline; }
+    .tsu-root .tsu-arr-fw-short { display: none; }
+    .tsu-root .tsu-arr-filter > :is(.tsu-arr-g, .tsu-arr-disc) { display: none; }
+  }
 }
 /* A narrow list (a phone at 200 percent text) puts the window under the name. */
 @container tsu-arr (max-width: 20rem) {

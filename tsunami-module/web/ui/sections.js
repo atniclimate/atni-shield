@@ -620,8 +620,8 @@ export function createSections(ctx) {
     h("td", { role: "cell", "data-label": "Official level" }, lvl(r.officialKey, r.officialShort)),
     // The label also rides in each row; the sheet shows it only when the
     // table is stacked, where the label above can be a screen or more away.
-    // The badge is the place card's: "Model ADVISORY", dashed amber, in
-    // every row; "higher" is said by the relation words.
+    // The badge is the place card's: "Model: middle", dashed amber, in
+    // every row; "above official" is said by the relation words.
     h("td", { role: "cell", "data-label": "Model band (unofficial)" }, r.model
       ? h("span", { class: "tsu-pg-model" }, r.model.text)
       : h("span", { class: "tsu-pg-meta" }, r.modelMissing),

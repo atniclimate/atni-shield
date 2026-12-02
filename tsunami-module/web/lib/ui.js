@@ -136,14 +136,14 @@ export function liveChipView(state, { isStatic = false, nowMs = null } = {}) {
   };
 }
 
-// Regions where the model band is higher than the official level.
+// Regions where the model band is above the official level.
 export function modelChipView(state) {
   const c = comparisonView(state, "all");
   const regions = c.rows.filter((r) => r.higher === true).map((r) => r.region);
   return {
     show: regions.length > 0,
     regions,
-    text: "Model higher than official: " + regions.join(", "),
+    text: "Model above official: " + regions.join(", "),
     title: UNOFFICIAL_LABEL
   };
 }
@@ -215,8 +215,9 @@ export function placeView(site, { nowMs = null, hazardCount = 0 } = {}) {
       range: site.hasAmplitude ? site.amplitudeText + " (" + site.amplitudeMethodText + ")" : "range not estimated",
       higher,
       lower,
-      note: higher ? "Higher than the official level. Both are shown; the official level stands."
-        : lower ? "Lower than the official level. The official level stands." : null,
+      // "Above" and "below", not "higher" and "lower": those are the model's class words.
+      note: higher ? "Above the official level. Both are shown; the official level stands."
+        : lower ? "Below the official level. The official level stands." : null,
       label: UNOFFICIAL_LABEL
     };
   }

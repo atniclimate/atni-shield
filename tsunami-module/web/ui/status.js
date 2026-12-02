@@ -524,7 +524,8 @@ export function createStatus(ctx) {
       n.rows ? h("ul", { class: "tsu-dnote-rows" }, n.rows.map((r) => h("li", null,
         h("p", { class: "tsu-dnote-levels" },
           h("span", { class: "tsu-dnote-region" }, r.regionLabel), " official ", badge(r.officialKey, r.officialShort),
-          " model ", r.modelKey ? badge(r.modelKey, "Model: " + String(r.modelText), "tsu-badge-model") : r.modelText,
+          // The badge already says "Model: middle", so no second "model" before it.
+          ", ", r.modelKey ? badge(r.modelKey, "Model: " + String(r.modelText), "tsu-badge-model") : "model " + String(r.modelText),
           " (unofficial)"),
         h("p", { class: "tsu-meta" }, r.rangeText + " The official level stands.")))) : null,
       (n.rows ? n.long.slice(n.rows.length) : n.long).map((t) => h("p", { class: "tsu-meta" }, t)),

@@ -368,7 +368,7 @@ export function filterCells(scope, coastalIndex) {
   const places = (n) => (n === 1 ? " place" : " places");
   return {
     model: { id: "model", word: MODEL_FILTER_WORDS.long, short: MODEL_FILTER_WORDS.short, count: model,
-      sr: places(model) + " where the model band is higher than official, unofficial" },
+      sr: places(model) + " where the model band is above official, unofficial" },
     coastal: { id: "coastal", word: "Coastal alert", count: coastal, product: top && top.product ? top.product : null,
       sr: places(coastal) + " in an official coastal alert area" + (issuers.length ? ", issued by " + joinWords(issuers) : ", none listed here") }
   };
@@ -386,7 +386,7 @@ export function countLine({ matched = 0, kept = 0, scopeCount = 0, region = "all
   let s = matched === scopeCount
     ? scopeCount + (scopeCount === 1 ? " place" : " places") + " in " + where + ", earliest first."
     : matched + " of " + scopeCount + " in " + where + ", earliest first.";
-  if (filter === "model") s += " Only places where the model band is higher than official.";
+  if (filter === "model") s += " Only places where the model band is above official.";
   if (filter === "coastal") s += " Only places inside an official coastal alert area.";
   if (kept) s += kept === 1 ? " The place you chose stays listed." : " The places you chose stay listed.";
   return s;
@@ -401,7 +401,7 @@ export function emptyText({ loading = false, sitesLoaded = true, sitesError = nu
   if (!total) return "No Tribal locations were received.";
   if (!scopeCount && String(text || "").trim()) return "No place name in " + where + " matches \"" + String(text).trim() + "\".";
   if (!scopeCount) return "No Tribal locations in " + where + ".";
-  if (filter === "model") return "No place in " + where + " has a model band higher than official.";
+  if (filter === "model") return "No place in " + where + " has a model band above official.";
   if (filter === "coastal") return "No place in " + where + " is inside an official coastal alert area.";
   return "No places to show.";
 }
@@ -495,7 +495,14 @@ export function rowBase(view, props, ctx) {
   const model = modelWords(view);
   if (model) {
     const cls = levelClassOf(view.modelBand);
-    notes.push({ kind: "model", key: view.modelKey, cls, mark: cls === null ? null : MODEL_MARK_ALT[cls], text: model, more: "Higher than official " + String(view.officialShort) });
+    // The fuller words after the visible ones: unofficial, and above which official level
+    // (the visible "Model: middle" no longer says "unofficial"; the list's description
+    // carries the footnote once). A stand-in is not above anything: the official level
+    // has no rank, so it says the model is shown in its place.
+    notes.push({ kind: "model", key: view.modelKey, cls, mark: cls === null ? null : MODEL_MARK_ALT[cls], text: model,
+      more: view.displayIsModel
+        ? "Unofficial model estimate, shown in place of official " + String(view.officialShort)
+        : "Unofficial model estimate, above official " + String(view.officialShort) });
   }
   const coastal = coastalWords(c.coastalEntry || null);
   if (coastal) {
@@ -748,11 +755,14 @@ export function amplitudeProblemText(low, high) {
   return why ? "The data service sent a wave height range that cannot be right (" + why + ")." : null;
 }
 
+// The relation in words: "above official", "below official", "same as official", with
+// the official level's own name, so they never collide with the model's class words
+// ("Model: higher, above official ADVISORY"; the list filter says "Model above official").
 function relationWords(site) {
   if (site.displayIsModel) return "stands in: the official level has no rank";
-  if (site.showBoth) return "higher than official";
-  if (site.modelLower) return "lower than official; the official level stands";
-  if (site.relation === "same") return "same step as official";
+  if (site.showBoth) return "above official " + String(site.officialShort);
+  if (site.modelLower) return "below official " + String(site.officialShort) + "; the official level stands";
+  if (site.relation === "same") return "same as official " + String(site.officialShort);
   return "compared with official: not reported";
 }
 
@@ -916,8 +926,8 @@ export function moreView(site, props, ctx) {
     };
   });
   const facts = [];
-  if (site.showBoth || site.displayIsModel) facts.push(["Official and model", "Model estimate is higher than, or stands in for, the official level. Both are shown. " + UNOFFICIAL_LABEL]);
-  if (site.modelLower) facts.push(["Model band", "Lower than official. The official level stands."]);
+  if (site.showBoth || site.displayIsModel) facts.push(["Official and model", "Model estimate is above, or stands in for, the official level. Both are shown. " + UNOFFICIAL_LABEL]);
+  if (site.modelLower) facts.push(["Model band", "Below official. The official level stands."]);
   facts.push(
     ["Name in the site layer", site.nameFull],
     ["Area type", site.areaType],

@@ -60,12 +60,15 @@ export const SHORT_RUN = { vertices: 8, share: 0.05 };
 export const FRONT_WIDTHS = { phone: [2, 3, 5.5], desk: [2, 3.5, 6.5], caseAdd: 2 };
 
 // Palette D2 (checks/w5-palettes.md): the line by class, index = class; the
-// fallback (strength not read) dashed in the head colour so an unread level
-// never looks weak; the casing under every piece. The light theme's values for
+// fallback (strength not read) dashed in the class-1 colour at the class-1 width
+// (dashed, so it does not claim a class; not the head colour, which is clear of
+// the official Warning red only while wide); the casing under every piece. The light theme's values for
 // the Key and the banner are in tsunami.css (print), not on the map.
 export const FRONT_COLOURS = {
   cls: MODEL_CLASS_COLOURS.slice(),
-  fallback: MODEL_CLASS_COLOURS[2],
+  // Narrow and dashed, so the class-1 colour: the head colour is told apart from the
+  // official Warning red only while it is wide (checks/w5-official-colour-check.md).
+  fallback: MODEL_CLASS_COLOURS[1],
   fallbackDash: [2, 1],
   casing: "#09141E",
   casingOpacity: 0.85
@@ -122,7 +125,7 @@ export function frontWidths(result, set) {
 }
 
 // The line's colour and dash: a ["match"] on the piece's class and no dash when
-// shown; the head colour dashed 2-1 when not. The casing's colour and opacity
+// shown; the class-1 colour dashed 2-1 when not. The casing's colour and opacity
 // are FRONT_COLOURS.casing and casingOpacity at every class (the page scales
 // the opacity by the fade).
 export function frontColours(result) {
@@ -380,7 +383,7 @@ const KEY_LINE2 = "Modelled wave front, unofficial: rose and wide where the mode
 const KEY_FULL = "Strength on the line: the higher of the official level for the coast that part of the line is heading to (NTWC) " +
   "and this page's model band for that coast, never weaker than the official level. Not a wave height. " +
   "The line and its strength are this page's model estimate, unofficial.";
-const KEY_FALLBACK = "Dashed rose: strength not read.";
+const KEY_FALLBACK = "Dashed dusty rose: strength not read.";
 const NOT_SHOWN_KEY = "Line weight not shown: official levels by coast were not read.";
 const NOT_SHOWN_KEY_EVALUATING = "Line weight not shown: an official level is being evaluated.";
 const NOT_SHOWN_KEY_UNCONFIRMED = "Line weight not shown: the official level by coast could not be confirmed.";

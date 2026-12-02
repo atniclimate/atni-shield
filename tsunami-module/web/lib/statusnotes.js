@@ -10,7 +10,7 @@
 // marked unofficial. A missing value is said in words. The device clock is
 // used only to tell how old the copy is (liveChipView), never as a record time.
 
-import { UNOFFICIAL_LABEL, compareLevels, levelRank, levelShort } from "./levels.js";
+import { UNOFFICIAL_LABEL, compareLevels, levelRank, levelShort, modelLabel } from "./levels.js";
 import { VERIFY_TEXT, contextChipView, coastalView, liveChipView, modelChipView, pillView, statusPanelView, tidyHeadline, tsunamiNamedView } from "./ui.js";
 import { COASTAL_SEPARATE, coastalAbsenceView, coastalCountText, coastalCounts, coastalStatusRows, coastalStripView } from "./coastal.js";
 import {
@@ -331,7 +331,7 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
       key: "model", tone: "amber", glyph: "dashed", door: "notes",
       // Region codes, as the arrival list's region switch names them; the
       // full names are in `long` and `rows`.
-      text: "Model higher than official in " + joinWords(model.regions) + ", unofficial.",
+      text: "Model above official in " + joinWords(model.regions) + ", unofficial.",
       long: rows.map((x) => x.text).concat(["This tool's model never issues, raises or lowers an alert."]),
       rows,
       label: UNOFFICIAL_LABEL
@@ -745,16 +745,19 @@ export function detailsView(m) {
   const copy = { fresh: stack.fresh, lines: copyLines };
 
   // The earthquake this tool models, and which of its models draws what: the
-  // red line and the arrival times come from the travel-time model; the
+  // wave-front line and the arrival times come from the travel-time model; the
   // model bands from the wave height estimate (the high end of each place's
-  // range against the advisory and warning thresholds), whose methods the
-  // payload names. Thresholds and method labels are read, never assumed.
+  // range against the payload's two limits, impact_summary.thresholds), whose
+  // methods the payload names. Limits and method labels are read, never assumed.
   const ev = eventView(state);
   const merr = modelErrorText(state);
   const th = state && state.impact_summary && state.impact_summary.thresholds ? state.impact_summary.thresholds : null;
+  // The band limits in metres, named by the model's own band words (lib/levels.js
+  // modelLabel), never by an official level's name (rule 1).
   const thText = th && isNumber(th.advisory_m) && isNumber(th.warning_m)
-    ? "the advisory threshold (from " + th.advisory_m.toFixed(2) + " m) and the warning threshold (from " + th.warning_m.toFixed(2) + " m)"
-    : "the advisory and warning thresholds (not reported in this copy)";
+    ? "two thresholds (" + modelLabel("warning") + " from " + th.warning_m.toFixed(2) + " m, " + modelLabel("advisory") + " from " +
+      th.advisory_m.toFixed(2) + " m, " + modelLabel("information") + " below " + th.advisory_m.toFixed(2) + " m)"
+    : "two thresholds (not reported in this copy)";
   const methods = methodLabels(state);
   const nomodel = noModelView(state);
   const quake = {

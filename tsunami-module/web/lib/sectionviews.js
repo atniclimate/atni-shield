@@ -208,8 +208,9 @@ export function contactLinkNames(c) {
 // ---- official status and model -------------------------------------------------
 
 const RELATION_WORDS = {
-  model_higher: "Model higher than official",
-  model_lower: "Model lower; official stands",
+  // "above" and "below", not "higher" and "lower": those are the model's class words.
+  model_higher: "Model above official",
+  model_lower: "Model below official; official stands",
   same: "Same alert rank as official",
   no_model: "No model estimate",
   no_official: "No official level reported"
@@ -217,7 +218,7 @@ const RELATION_WORDS = {
 
 // The relation in words. "same" is computed on alert rank, where no_threat
 // and information are both "no alert level reached" (CONTRACT, relation), so
-// NO THREAT beside a model INFORMATION band is "same": the words say what is
+// NO THREAT beside the model band "Model: lower" is "same": the words say what is
 // the same instead of claiming the two levels are equal.
 export function relationWords(relation, officialKey, modelKey) {
   if (relation === null || relation === undefined || relation === "") return "Relation not reported";
@@ -225,7 +226,7 @@ export function relationWords(relation, officialKey, modelKey) {
     const ro = levelRank(officialKey);
     const rm = levelRank(modelKey);
     if (ro !== null && rm !== null && ro <= 1 && rm <= 1) return "Same rank: no alert level reached";
-    if (ro !== null && rm !== null && ro === rm) return "Same level as official";
+    if (ro !== null && rm !== null && ro === rm) return "Same as official";
   }
   return RELATION_WORDS[relation] || "Relation as sent: " + String(relation);
 }
@@ -326,8 +327,8 @@ export function compareTableView(state, region, { sites = null, sitesState = "lo
   if (rows.length) {
     summary = higher
       ? "In " + higher + " of " + rows.length + (rows.length === 1 ? " region" : " regions") +
-        " the model band is higher than the official level. Both are shown; the official level stands."
-      : "In no region is the model band higher than the official level.";
+        " the model band is above the official level. Both are shown; the official level stands."
+      : "In no region is the model band above the official level.";
   }
   return {
     show: rows.length > 0 || !!modelError,
