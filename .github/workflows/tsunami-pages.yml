@@ -44,8 +44,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  INPUTS_NAME: tsunami-inputs-v2.tar.gz
-  INPUTS_SHA256: 10c847926232b1514316491afadff9a1917a7ba3a7b4edc0fee9972fd91ff172
+  INPUTS_NAME: tsunami-inputs-v3.tar.gz
+  INPUTS_SHA256: 7e2418431cc27f2df8c31e8fd82ed436e44933dc462e2b74ce8a5617d75193df
   INPUTS_URL: https://atni-shield-tsunami-watch.atniclimate.workers.dev/inputs
   INPUTS_AUDIENCE: atni-shield-tsunami-inputs
   PUBLISHED_STATE: https://atniclimate.github.io/atni-shield/tsunami/data/state.json
