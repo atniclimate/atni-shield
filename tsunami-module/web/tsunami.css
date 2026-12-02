@@ -682,6 +682,11 @@
 .tsu-root .tsu-me-btn, .tsu-root .tsu-ctl-locate { order: 2; }
 .tsu-root .tsu-ctl-key { order: 3; }
 .tsu-root .tsu-ctl-reset { order: 4; }
+/* The globe switch (only while the globe is on offer). On the phone row it takes its
+   own line under the row's right end, out of the row's flow: the row keeps the flat
+   page's cells, words, width and height, so the map's top padding (and every pixel of
+   a coast view) is the flat page's. In the column layouts it follows Reset. */
+.tsu-root .tsu-ctl-globe { order: 4; position: absolute; top: calc(100% + var(--tsu-cell-gap)); right: 0; }
 .tsu-root .tsu-ctl-zoom { order: 5; display: flex; flex-direction: row; gap: var(--tsu-cell-gap); }
 .tsu-root .tsu-ctl-zoom .tsu-ctl-btn { width: var(--tsu-touch); }
 .tsu-root .tsu-ctl-search { order: 6; }
@@ -991,6 +996,7 @@
   .tsu-root .tsu-me-btn, .tsu-root .tsu-ctl-locate { order: 1; margin-top: 0; }
   .tsu-root .tsu-ctl-key { order: 2; }
   .tsu-root .tsu-ctl-reset { order: 3; }
+  .tsu-root .tsu-ctl-globe { order: 3; position: relative; top: auto; right: auto; }
   .tsu-root .tsu-ctl-zoom { order: 4; display: grid; grid-template-columns: 1fr 1fr; gap: var(--tsu-cell-gap); background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; overflow: visible; }
   .tsu-root .tsu-ctl-zoom .tsu-ctl-btn { width: auto; min-width: 0; min-height: var(--tsu-cell-h); justify-content: center; padding: 0;
     background: var(--tsu-glass-read); -webkit-backdrop-filter: blur(var(--tsu-glass-blur-desk)); backdrop-filter: blur(var(--tsu-glass-blur-desk)); border: 1px solid var(--tsu-keyline); }
@@ -1074,6 +1080,8 @@
     .tsu-root .tribal-map-container { --tsu-ctl-w: var(--tsu-touch); }
     .tsu-root .tsu-ctl { top: var(--tsu-edge-inset); right: var(--tsu-edge-inset); bottom: var(--tsu-edge-inset); left: auto; flex-direction: column; flex-wrap: nowrap; justify-content: flex-start;
       align-items: flex-end; gap: var(--tsu-cell-gap); width: auto; min-width: 0; }
+    /* A column here too: the globe switch back in the flow, after Reset. */
+    .tsu-root .tsu-ctl-globe { position: relative; top: auto; right: auto; }
     /* Key, Reset and zoom at the top; Locate in the thumb zone at the bottom. */
     .tsu-root .tsu-me-btn, .tsu-root .tsu-ctl-locate { order: 6; margin-top: auto; }
     .tsu-root .tsu-ctl-btn { width: var(--tsu-touch); min-width: var(--tsu-touch); min-height: var(--tsu-touch); padding: 0; justify-content: center; }

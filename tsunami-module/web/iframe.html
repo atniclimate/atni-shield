@@ -29,7 +29,9 @@
     // Only a path on this page's own host is accepted (lib/data.js pageApiBase).
     apiBase: pageApiBase(q.get("api"), "/api"),
     static: q.get("static") === "1",
-    region: q.get("region") || "all"
+    region: q.get("region") || "all",
+    // globe | flat, in any case (lib/data.js mapOption); anything else: the default.
+    map: q.get("map")
   });
 </script>
 </body>

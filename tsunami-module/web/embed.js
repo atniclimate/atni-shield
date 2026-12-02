@@ -38,7 +38,9 @@ import { coastalKeyRows, coastalSiteIndex, coastalZoneFeatures, ringIndex } from
 import {
   bounds360, clampMinutes, collectionPoints, frontAt, insideBox, isochroneIndex, landClipBox, nowMarker, nowMinutes, nowStep, payloadBox
 } from "./lib/wavefront.js";
-import { ONCE, POLLED, endpointUrl, fetchJson, normalizeOptions, relativeToBase, solutionKey, tileTemplateUrl } from "./lib/data.js";
+import {
+  MAP_MODE_WORDS, ONCE, POLLED, endpointUrl, fetchJson, globeOffer, normalizeOptions, relativeToBase, solutionKey, tileTemplateUrl
+} from "./lib/data.js";
 import {
   FADE, MAP_COLOURS, MARK_ZOOM, MODEL_RING_OPACITY, PICK_LAYERS, PICK_REACH, SELECTED_LAYERS, alsoNearText, depthLayerSpecs, gaugeFeatures, grainRadius,
   keyRows, markCounts, markFeatures, markLayers, markProps, markReach, pickMark, readoutView, selectedFilter, swatchCircles, tapPlan, uncheckedRegions
@@ -115,6 +117,17 @@ function loadArchiveReader() {
   return archiveReaderPromise;
 }
 
+// The globe's rules (lib/globeview.js), loaded only when the globe is on offer
+// (lib/data.js globeOffer), so the flat page asks for nothing more.
+let globeModulePromise = null;
+function loadGlobeModule() {
+  if (!globeModulePromise) {
+    globeModulePromise = import(new URL("lib/globeview.js", HERE).href);
+    globeModulePromise.catch(() => { globeModulePromise = null; });
+  }
+  return globeModulePromise;
+}
+
 // Add the style sheets once per document, in cascade order: the base sheet,
 // then each component's. A page that has inlined them marks its own <style>
 // elements with the same attribute and nothing is added for that sheet. The
@@ -165,6 +178,12 @@ export function mount(element, options) {
   const win = doc.defaultView;
   const reducedMotion = !!(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const abort = new AbortController();
+  // The globe (lib/data.js globeOffer): offered by the `map` option or the default.
+  const offer = globeOffer(opts.map);
+  // lib/globeview.js once loaded (startMap), only when the globe is offered, and its
+  // controller on this page (makeGlobeController).
+  let G = null;
+  let GC = null;
 
   const S = {
     region: normalizeRegion(opts.region),
@@ -222,6 +241,15 @@ export function mount(element, options) {
     // holdInsideWorld) in the view limit. The one switch: false while the projection
     // is curved (the globe has no such edge).
     holdWorldEdge: true,
+    // The globe: offered (the switch exists), the mode the reader wants ("globe": the
+    // step projection, curved below zoom 7), the spec last set on the map, a flat
+    // rebuild under way, the note shown after a fallback, the floor by latitude while
+    // curved (applyViewLimit), the curved state the Key was last drawn for, a memo of
+    // the globe's places frame, and the listeners that belong to one map.
+    globeOffered: offer.offered, mapMode: offer.mode, projSpec: null, rebuilding: false, mapNote: null,
+    globeFloorAt: null, curvedKey: null, globeFitMemo: null, mapAbort: null, epiFar: false,
+    // Which map an async layer add belongs to (a flat rebuild counts up).
+    mapGen: 0,
     timers: [],
     loading: true,
     fitted: false,
@@ -349,7 +377,8 @@ export function mount(element, options) {
     minus: "M5 12h14",
     key: "M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10",
     reset: "M3 12a9 9 0 109-9M3 4v5h5",
-    basin: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"
+    basin: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+    globe: "M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18"
   };
 
   const root = h("div", { class: "tsu-root", lang: "en" });
@@ -481,8 +510,13 @@ export function mount(element, options) {
   const zoomOutBtn = ctlBtn("tsu-ctl-zoom-out", null, "Zoom out", ICON.minus);
   zoomInBtn.addEventListener("click", () => { if (S.mapReady) S.map.zoomIn({ duration: reducedMotion ? 0 : 250 }); });
   zoomOutBtn.addEventListener("click", () => { if (S.mapReady) S.map.zoomOut({ duration: reducedMotion ? 0 : 250 }); });
+  // The globe switch, only while the globe is on offer: a real button with a pressed
+  // state. Its name starts with its word (WCAG 2.5.3); it says when the globe shows.
+  const globeBtn = offer.offered ? ctlBtn("tsu-ctl-globe", "Globe", "Globe view when zoomed out", ICON.globe,
+    { "aria-pressed": offer.mode === "globe" ? "true" : "false" }) : null;
+  if (globeBtn) globeBtn.addEventListener("click", () => toggleGlobe());
   const elCtl = h("div", { class: "tsu-ctl", role: "group", "aria-label": "Map controls" },
-    listBtn, meBtn, keyBtn, centerBtn, h("div", { class: "tsu-ctl-zoom" }, zoomInBtn, zoomOutBtn));
+    listBtn, meBtn, keyBtn, centerBtn, globeBtn, h("div", { class: "tsu-ctl-zoom" }, zoomInBtn, zoomOutBtn));
 
   const elMap = h("div", { class: "tribal-map" });
   const elMapMsg = h("div", { class: "tsu-map-msg", hidden: true });
@@ -1495,6 +1529,10 @@ export function mount(element, options) {
       const parts = [];
       if (S.geoText) parts.push(h("span", { class: "tsu-geo-msg" + (S.geoOk ? "" : " tsu-geo-bad") }, S.geoText));
       if (S.tapText) parts.push(h("span", { class: "tsu-geo-msg" }, S.tapText));
+      // The globe fell back to the flat map, or could not start (showMapNote): shown here
+      // until the reader moves the map, and said once by the map's own live region, so
+      // this copy is hidden from the accessibility tree (not said twice).
+      if (S.mapNote) parts.push(h("span", { class: "tsu-geo-msg", "aria-hidden": "true" }, S.mapNote));
       elFindMsg.hidden = parts.length === 0;
       setKids(elFindMsg, parts);
     });
@@ -1893,8 +1931,8 @@ export function mount(element, options) {
       S.me ? ["tsu-sw-me", "Blue dot: your location (kept in this browser)"] : null,
       // The depth's credit and its note (display only; north of 85 N), while it is drawn,
       // with the baked ramp's two end colours as its swatch; no swatch box without them.
-      // The second argument says whether the map is curved: the flat map for now.
-      S.depthIds.length ? [depthSwatch(S.data.basemap) ? "tsu-sw-depth" : null, depthKeyText(S.data.basemap, false), depthSwatch(S.data.basemap)] : null
+      // The second argument says whether the map is curved now (the far-north sentence).
+      S.depthIds.length ? [depthSwatch(S.data.basemap) ? "tsu-sw-depth" : null, depthKeyText(S.data.basemap, curvedNow()), depthSwatch(S.data.basemap)] : null
     ].filter(Boolean);
     const sig = JSON.stringify([rows.map((r) => [r.key, r.text, r.countText]), extras, weightSet]);
     if (sig !== S.legendSig) {
@@ -2050,7 +2088,9 @@ export function mount(element, options) {
   };
   const placeAt = (el, x, y) => { el.style.left = Math.round(x) + "px"; el.style.top = Math.round(y) + "px"; };
 
-  async function startMap() {
+  // `resume`: { center, zoom, padding } of a map rebuilt flat (lib/globeview.js
+  // globeController rebuild), shown again.
+  async function startMap(resume) {
     let lib;
     try {
       lib = await loadMapLibrary();
@@ -2060,6 +2100,21 @@ export function mount(element, options) {
     }
     if (S.destroyed) return;
     S.lib = lib;
+    // The globe's rules, only when it is offered. If they cannot be loaded the page is
+    // the flat page and the switch goes.
+    if (S.globeOffered && !G) {
+      try { G = await loadGlobeModule(); } catch (err) { G = null; }
+      if (S.destroyed) return;
+      if (G) GC = makeGlobeController();
+      else {
+        S.globeOffered = false;
+        S.mapMode = "flat";
+        if (globeBtn) { globeBtn.hidden = true; globeBtn.setAttribute("aria-pressed", "false"); }
+        showMapNote(MAP_MODE_WORDS.failed);
+      }
+    }
+    // The listeners that belong to this map (a flat rebuild drops them with it).
+    S.mapAbort = new AbortController();
     let map;
     try {
       map = new lib.Map({
@@ -2107,11 +2162,20 @@ export function mount(element, options) {
         if (step.fail) failHazardTiles(step.fail);
       }
     });
+    if (S.globeOffered) {
+      // A lost GL context or a failed projection change while the globe is on: the map
+      // is rebuilt flat and the page says so (lib/globeview.js mapModeStep).
+      map.on("webglcontextlost", () => onGlobeTrouble("contextlost"));
+      // DOM marks and popups on the far side of the globe are hidden as it turns.
+      map.on("move", syncGlobeSide);
+    }
     map.on("load", () => {
       if (S.destroyed) return;
       addLayers();
       S.mapReady = true;
       elMapLoading.classList.add("hidden");
+      if (S.globeOffered) applyMapMode();
+      if (resume) map.jumpTo(resume);
       measureFree();
       applyViewLimit();
       syncPadding();
@@ -2129,13 +2193,108 @@ export function mount(element, options) {
     map.on("movestart", (e) => {
       if (!e || !e.originalEvent) return;
       S.moved = true;
-      if (S.tapText) { S.tapText = null; renderFindMsg(); }
+      if (S.tapText || S.mapNote) { S.tapText = null; S.mapNote = null; renderFindMsg(); }
     });
-    map.on("moveend", () => { syncTilt(); updateEpiCue(); syncResetState(); });
+    map.on("moveend", () => { syncTilt(); updateEpiCue(); syncResetState(); if (S.globeOffered) syncCurvedKey(); });
     map.on("mousemove", onMapHover);
     map.on("resize", onMapResize);
-    elMap.addEventListener("mouseleave", () => { if (!S.cross && S.hoverFrom === "pointer") setHover(null, null); }, { signal: abort.signal });
+    elMap.addEventListener("mouseleave", () => { if (!S.cross && S.hoverFrom === "pointer") setHover(null, null); }, { signal: S.mapAbort.signal });
   }
+
+  // ---- the globe (lib/globeview.js; only while it is offered) ---------------------------
+
+  // The switch, the fallback rebuild and the far side run in lib/globeview.js
+  // globeController (tested there with a fake map), on this page's parts.
+  function makeGlobeController() {
+    return G.globeController({
+      S, win, doc, elMap, globeBtn,
+      mapSize: () => ({ w: elMap.clientWidth, h: elMap.clientHeight }),
+      camNow, startMap, closePopup,
+      hideMapChrome: () => { for (const el of [elReadout, elEpiCue, elEdgePointer, elCross]) el.hidden = true; },
+      showNote: showMapNote,
+      clearNote: () => { if (S.mapNote) { S.mapNote = null; renderFindMsg(); } },
+      say: (text) => { S.lastSaid = ""; sayMap(text); },
+      applyViewLimit: () => applyViewLimit(),
+      openingView, updateEpiCue, syncResetState,
+      renderLegend: () => renderLegend(),
+      placeEpiPlate
+    });
+  }
+
+  // A note about the globe (it stopped, or could not start), shown in the find line on
+  // the map and said once in the map's live region (the shown copy is aria-hidden, so it
+  // is not said twice). It stays until the reader moves the map or presses the switch.
+  function showMapNote(text) {
+    S.mapNote = text;
+    renderFindMsg();
+    S.lastSaid = "";
+    sayMap(text);
+  }
+
+  // Curved now: the globe is on and the map is below zoom 7 (the step projection).
+  function curvedNow() {
+    return !!GC && GC.curvedNow();
+  }
+
+  // The globe's projector for the camera on screen (only while curved).
+  function projNow() {
+    return GC.projNow();
+  }
+
+  // Where a point is on screen now: { x, y, visible }. Flat: lib/mapview.js project on
+  // the world copy nearest the camera (always visible). Curved: the globe's projector
+  // (visible false on the far side).
+  function screenAt() {
+    if (!curvedNow()) {
+      const cam = camNow();
+      const size = { w: elMap.clientWidth, h: elMap.clientHeight };
+      return (ll) => Object.assign(project(cam, size, ll), { visible: true });
+    }
+    const P = projNow();
+    return (ll) => P.project(ll);
+  }
+
+  // Which maths frames a view (lib/globeview.js frameMaths): the flat frame on the flat
+  // map, and in globe mode when it lands at zoom 7 or closer; else the globe's search.
+  function globeMaths(flatZoom) {
+    return !!G && G.frameMaths(S.mapMode === "globe", typeof flatZoom === "number" ? flatZoom : null) === "globe";
+  }
+
+  // A globe frame as the page moves to it: below zoom 7 { center, zoom, padding } (the
+  // centre at the padding's middle); at 7 or closer the map is mercator, so the frame
+  // takes the flat form (the map-box centre, moved with cameraWithPadding).
+  function pageCamera(cam, size) {
+    if (!cam || !cam.padding || cam.zoom < G.FLAT_FROM_ZOOM) return cam;
+    return { center: G.mercatorProjector(cam, size).unproject({ x: size.w / 2, y: size.h / 2 }).lngLat, zoom: cam.zoom };
+  }
+
+  // lib/mapview.js frameCamera, or its globe twin while curved.
+  function framePoints(points, M, o) {
+    const flat = frameCamera(points, M.size, M.free, o);
+    if (!globeMaths(flat ? flat.zoom : null)) return flat;
+    return pageCamera(G.globeFrame(points, M.size, M.free, Object.assign({ padding: M.free.safe }, o)), M.size) || flat;
+  }
+
+  // lib/mapview.js placesFrame, or its globe twin (memoised: syncResetState asks on every
+  // moveend, and the globe's search costs more than the flat sum).
+  function placesFrameNow(places, epi, size, free) {
+    const flat = placesFrame(places, epi, size, free, { domain: S.domain });
+    if (!globeMaths(flat.camera ? flat.camera.zoom : null)) return flat;
+    const key = JSON.stringify([size, free.insets, free.safe, free.partial, epi, S.domain, places.map((v) => v.id)]);
+    const memo = S.globeFitMemo;
+    if (memo && memo.key === key && memo.views === S.views) return memo.value;
+    const g = G.globePlacesFrame(places, epi, size, free, { domain: S.domain, padding: free.safe });
+    const value = g.camera ? Object.assign(g, { camera: pageCamera(g.camera, size) }) : flat;
+    S.globeFitMemo = { key, views: S.views, value };
+    return value;
+  }
+
+  // The globe controller's parts as this page calls them (no-ops without the globe).
+  function applyMapMode() { return GC ? GC.applyMode() : true; }
+  function toggleGlobe() { if (GC) GC.toggle(); }
+  function onGlobeTrouble(type) { if (GC) GC.trouble(type); }
+  function syncGlobeSide() { if (GC) GC.syncSide(); }
+  function syncCurvedKey() { if (GC) GC.syncCurvedKey(); }
 
   // ---- layers ---------------------------------------------------------------------------
 
@@ -2362,27 +2521,30 @@ export function mount(element, options) {
     if (!ownHost(rel)) { failBuildings(ARCHIVE_LOAD); return; }
     if (!canReadArchives(win)) { failBuildings(ARCHIVE_BROWSER); return; }
     S.buildingsAdding = true;
+    // The map this add is for: a flat rebuild (lib/globeview.js globeController) starts a
+    // new one, and this add then gives up and leaves the flag to the new map's own add.
+    const gen = S.mapGen;
     S.bldTileErrors = [];
     let why = ARCHIVE_LOAD;
     try {
       const mod = await loadArchiveReader();
-      if (S.destroyed || !S.mapReady) return;
+      if (S.destroyed || !S.mapReady || gen !== S.mapGen) return;
       why = ARCHIVE_BROWSER;
       registerArchiveReader(S.lib, mod);
       why = ARCHIVE_LOAD;
       const url = new URL(rel, doc.baseURI).href;
       await openArchive(mod, url);
-      if (S.destroyed || !S.mapReady) return;
+      if (S.destroyed || !S.mapReady || gen !== S.mapGen) return;
       const map = S.map;
       if (!map.getSource(BUILDINGS_SOURCE)) {
         map.addSource(BUILDINGS_SOURCE, buildingsSourceSpec(index, url));
         for (const spec of buildingLayerSpecs(index)) map.addLayer(spec, "areas-fill");
       }
     } catch (err) {
-      if (!S.destroyed) failBuildings(why);
+      if (!S.destroyed && gen === S.mapGen) failBuildings(why);
       return;
     } finally {
-      S.buildingsAdding = false;
+      if (gen === S.mapGen) S.buildingsAdding = false;
     }
     updateMapVisibility();
   }
@@ -2487,17 +2649,20 @@ export function mount(element, options) {
     if (!ownHost(rel)) { S.hazardTilesFailed = ARCHIVE_LOAD; return; }
     if (!canReadArchives(win)) { S.hazardTilesFailed = ARCHIVE_BROWSER; return; }
     S.hazardTilesAdding = true;
+    // The map this add is for: a flat rebuild (lib/globeview.js globeController) starts a
+    // new one, and this add then gives up and leaves the flag to the new map's own add.
+    const gen = S.mapGen;
     S.hazardTileErrors = [];
     let why = ARCHIVE_LOAD;
     try {
       const mod = await loadArchiveReader();
-      if (S.destroyed || !S.mapReady) return;
+      if (S.destroyed || !S.mapReady || gen !== S.mapGen) return;
       why = ARCHIVE_BROWSER;
       registerArchiveReader(S.lib, mod);
       why = ARCHIVE_LOAD;
       const url = new URL(rel, doc.baseURI).href;
       await openArchive(mod, url);
-      if (S.destroyed || !S.mapReady) return;
+      if (S.destroyed || !S.mapReady || gen !== S.mapGen) return;
       const map = S.map;
       if (!map.getSource(HAZARD_TILE_SOURCE)) {
         map.addSource(HAZARD_TILE_SOURCE, hazardTileSourceSpec(tiles, url));
@@ -2507,10 +2672,10 @@ export function mount(element, options) {
         map.setFilter("hazard-line", HAZARD_SPLIT.gj);
       }
     } catch (err) {
-      if (!S.destroyed) failHazardTiles(why);
+      if (!S.destroyed && gen === S.mapGen) failHazardTiles(why);
       return;
     } finally {
-      S.hazardTilesAdding = false;
+      if (gen === S.mapGen) S.hazardTilesAdding = false;
     }
     updateMapVisibility();
   }
@@ -2560,6 +2725,8 @@ export function mount(element, options) {
     S.epiLabelMarker = new S.lib.Marker({ element: label, anchor: "center" }).setLngLat([ev.lon, ev.lat]).addTo(S.map);
     cross.removeAttribute("tabindex");
     label.removeAttribute("tabindex");
+    // On the globe a new cross on the far side is hidden at once.
+    if (S.globeOffered) { S.epiFar = false; syncGlobeSide(); }
   }
 
   // The plate's side and its one visibility writer (BUILD_CONTRACT 4, challenge S3).
@@ -2578,8 +2745,10 @@ export function mount(element, options) {
       const free = S.free || measureFree().free;
       const size = { w: elMap.clientWidth, h: elMap.clientHeight };
       const cam = camNow();
-      const p = project(cam, size, [ev.lon, ev.lat]);
-      const onMap = p.x >= 0 && p.y >= 0 && p.x <= size.w && p.y <= size.h;
+      // On the globe the hemisphere test first: no plate for a far-side epicentre.
+      const at = screenAt();
+      const p = at([ev.lon, ev.lat]);
+      const onMap = p.visible && p.x >= 0 && p.y >= 0 && p.x <= size.w && p.y <= size.h;
       // A place's mark reaches past its grain by its level disc and rings, and from
       // the coast band (MARK_ZOOM.rings) by its coastal, model and selected rings too
       // (lib/marks.js markReach: up to about R + 19, R + 28 when selected). Never
@@ -2595,8 +2764,8 @@ export function mount(element, options) {
         if (v.id !== S.selectedId && (rank === null || rank < watch)) continue;
         const mp = markProps(v, S.ringIndex ? S.ringIndex.get(v.id) || null : null);
         const r = Math.max(floor, markReach(cam.zoom, coarse, mp, v.id === S.selectedId));
-        const q = project(cam, size, [v.lon, v.lat]);
-        if (q.x >= -r && q.y >= -r && q.x <= size.w + r && q.y <= size.h + r) avoid.push({ x: q.x, y: q.y, r });
+        const q = at([v.lon, v.lat]);
+        if (q.visible && q.x >= -r && q.y >= -r && q.x <= size.w + r && q.y <= size.h + r) avoid.push({ x: q.x, y: q.y, r });
       }
       const box = { w: el.offsetWidth, h: el.offsetHeight };
       side = onMap && box.w > 0 ? plateSide(p, box, free.safeRect, avoid, plateGap(S.epiSize)) : null;
@@ -2680,12 +2849,28 @@ export function mount(element, options) {
     let floor = zoomFloor(S.domain, M.size, M.free.insets);
     if (typeof cap === "number") floor = Math.min(floor, cap);
     if (S.applied) floor = Math.min(floor, S.applied.zoom);
+    // The globe: the floor is the zoom where the whole disc fits the safe rect, by the
+    // centre's latitude (lib/globeview.js globeFloor, in the constraint below); the map's
+    // own minZoom goes down to the lowest of them in the box (below 0 at 72 N on a phone).
+    if (S.mapMode === "globe" && G) {
+      const capZ = Math.min(typeof cap === "number" ? cap : Infinity, S.applied ? S.applied.zoom : Infinity);
+      const rect = M.free.safeRect;
+      S.globeFloorAt = (lat) => { const f = G.globeFloor(lat, M.size, rect); return f === null ? null : Math.min(f, capZ); };
+      const low = G.lowestGlobeFloor(S.limitBox || S.domain, M.size, rect);
+      floor = Math.max(-2, Math.min(low === null ? floor : low, capZ));
+    }
     if (Math.abs(map.getMinZoom() - floor) > 0.01) map.setMinZoom(floor);
     if (!S.constrained) {
       S.constrained = true;
       // This replaces MapLibre's own constraint, so it clamps the zoom as well.
       map.setTransformConstrain((center, zoom) => {
         const z = Math.min(Math.max(zoom, map.getMinZoom()), map.getMaxZoom());
+        // The globe: the centre in the same box (lib/globeview.js constrainView, pinned on
+        // the real globe by the P4 harness) and the floor of its latitude.
+        if (S.mapMode === "globe" && G) {
+          const g = G.constrainView([center.lng, center.lat], z, { box: S.limitBox || S.domain, floor: S.globeFloorAt, minZoom: map.getMinZoom(), maxZoom: map.getMaxZoom() });
+          return { center: new S.lib.LngLat(g.center[0], g.center[1]), zoom: g.zoom };
+        }
         const c = clampCentre([center.lng, center.lat], S.limitBox || S.domain);
         // Flat map: after the box, the map's edges stay inside the world (no page-colour
         // band past 85 N or 85 S). Off while the projection is curved (the switch, in S).
@@ -2698,16 +2883,20 @@ export function mount(element, options) {
   // The camera { center, zoom } (map-box centre) shown now: the centre of the canvas as
   // drawn. When the stage changes size (the stack's red-line row arriving with the lines),
   // the canvas keeps its size until MapLibre's own resize; the box is already the new one.
+  // While curved the camera is the map's own centre (the padding's middle) and zoom: the
+  // globe's frames are made and kept in that form.
   function camNow() {
+    if (curvedNow()) { const g = S.map.getCenter(); return { center: [g.lng, g.lat], zoom: S.map.getZoom() }; }
     const cv = S.map.getCanvas();
     const c = S.map.unproject([cv.clientWidth / 2, cv.clientHeight / 2]);
     return { center: [c.lng, c.lat], zoom: S.map.getZoom() };
   }
 
-  // Move to a camera computed by lib/mapview.js, with the free area as the padding.
-  // Its frames assume a flat map: the move goes to pitch 0 and the 3D view ends.
+  // Move to a camera computed by lib/mapview.js, with the free area as the padding, or to
+  // a globe frame (lib/globeview.js), which carries its padding (the same safe insets).
+  // The move goes to pitch 0 and the 3D view ends.
   function moveCamera(cam, M, animate, duration) {
-    const go = cameraWithPadding(cam, M.size, M.free.safe);
+    const go = cam.padding ? { center: cam.center, zoom: cam.zoom, padding: Object.assign({}, cam.padding) } : cameraWithPadding(cam, M.size, M.free.safe);
     const o = { center: go.center, zoom: go.zoom, padding: go.padding, pitch: 0 };
     if (S.tilted) { S.tilted = false; updateMapVisibility(); renderLegend(); }
     if (animate && !reducedMotion) S.map.easeTo(Object.assign(o, { duration: duration || 600 }));
@@ -2729,7 +2918,7 @@ export function mount(element, options) {
     const ev = eventView(S.data.state || null);
     const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
     const places = filterSites(S.views, { region: S.region, text: "", area: S.area });
-    const res = placesFrame(places, epi, M.size, M.free, { domain: S.domain });
+    const res = placesFrameNow(places, epi, M.size, M.free);
     if (!res.camera) return;
     S.applied = { center: res.camera.center, zoom: res.camera.zoom };
     // What this view was framed with (refitOnLines reads it when the lines' box arrives).
@@ -2743,7 +2932,7 @@ export function mount(element, options) {
   function frameLngLats(points, maxZoom, animate) {
     if (!S.mapReady) return;
     const M = measureFree();
-    const cam = frameCamera(points, M.size, M.free, { maxZoom, padPx: 40 });
+    const cam = framePoints(points, M, { maxZoom, padPx: 40 });
     if (cam) moveCamera(cam, M, animate, 800);
   }
 
@@ -2763,7 +2952,11 @@ export function mount(element, options) {
     const M = measureFree();
     const ev = eventView(S.data.state || null);
     const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
-    const res = basinFrame(S.domain, M.size, M.free, epi ? [epi] : []);
+    let res = basinFrame(S.domain, M.size, M.free, epi ? [epi] : []);
+    if (globeMaths(res.camera ? res.camera.zoom : null)) {
+      const g = G.globeBasinFrame(S.domain, M.size, M.free, epi ? [epi] : [], { box: S.limitBox || S.domain, floor: S.globeFloorAt, padding: M.free.safe });
+      if (g.camera) res = { camera: pageCamera(g.camera, M.size), fits: g.fits };
+    }
     if (res.camera) moveCamera(res.camera, M, animate);
   }
 
@@ -2780,7 +2973,7 @@ export function mount(element, options) {
       const ev = eventView(S.data.state || null);
       const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
       const places = filterSites(S.views, { region: S.region, text: "", area: S.area });
-      const fresh = placesFrame(places, epi, size, free, { domain: S.domain });
+      const fresh = placesFrameNow(places, epi, size, free);
       opening = !!fresh.camera && frameState(fresh.camera, S.applied);
     }
     centerBtn.setAttribute("data-state", opening ? "opening" : "moved");
@@ -2832,9 +3025,11 @@ export function mount(element, options) {
       const M = measureFree();
       syncPadding();
       if (tapFrame) {
-        const cam = frameCamera(tapFrame.points, M.size, M.free, { maxZoom: tapFrame.maxZoom, minZoom: tapFrame.minZoom, padPx: 32 });
+        const cam = framePoints(tapFrame.points, M, { maxZoom: tapFrame.maxZoom, minZoom: tapFrame.minZoom, padPx: 32 });
         if (cam) { moveCamera(cam, M, true, 500); return; }
       }
+      // A place on the far side of the globe is not nudged (its pixel lies on the face).
+      if (!screenAt()([v.lon, v.lat]).visible) return;
       const p = map.project([wrapNear(v.lon, map.getCenter().lng), v.lat]);
       const off = nudge(p, M.free.safeRect, 48);
       if (off[0] || off[1]) map.panBy(off, { duration: reducedMotion ? 0 : 300 });
@@ -2851,11 +3046,14 @@ export function mount(element, options) {
     const free = S.free || measureFree().free;
     const size = { w: elMap.clientWidth, h: elMap.clientHeight };
     // No cue while the cross itself is on the map (the words would be false),
-    // nor while Details or the key is open over the map.
-    const epiAt = ev && ev.lon !== null && ev.lat !== null ? project(camNow(), size, [ev.lon, ev.lat]) : null;
-    const epiOnMap = !!epiAt && epiAt.x >= 0 && epiAt.y >= 0 && epiAt.x <= size.w && epiAt.y <= size.h;
+    // nor while Details or the key is open over the map. On the globe the hemisphere
+    // test comes first: a far-side epicentre is off the map whatever its pixel.
+    const pos = screenAt();
+    const curved = curvedNow();
+    const epiAt = ev && ev.lon !== null && ev.lat !== null ? pos([ev.lon, ev.lat]) : null;
+    const epiOnMap = !!epiAt && epiAt.visible && epiAt.x >= 0 && epiAt.y >= 0 && epiAt.x <= size.w && epiAt.y <= size.h;
     const cue = epiAt && !epiOnMap && !status.isOpen() && !S.legendOpen && S.map.getZoom() < MARK_ZOOM.gauges
-      ? edgeCue([ev.lon, ev.lat], camNow(), size, free.safeRect) : null;
+      ? (curved ? G.globeEdgeCue([ev.lon, ev.lat], projNow(), free.safeRect) : edgeCue([ev.lon, ev.lat], camNow(), size, free.safeRect)) : null;
     // While the cue names the epicentre, its own plate (at the edge) steps aside;
     // placeEpiPlate alone decides the plate's visibility.
     S.epiCueOn = !!cue;
@@ -2868,23 +3066,31 @@ export function mount(element, options) {
     // The button's name is its own visible words plus what a press does (WCAG 2.5.3:
     // the visible label is in the name), so there is no aria-label to drift from them.
     const words = ev.magnitudeText + ", off the map to the " + cue.direction;
-    if (S.epiCueKey !== words + "|" + cue.side) {
-      S.epiCueKey = words + "|" + cue.side;
+    const turn = cueTurn(cue, curved);
+    if (S.epiCueKey !== words + "|" + cue.side + "|" + turn) {
+      S.epiCueKey = words + "|" + cue.side + "|" + turn;
       const arrow = svgIcon(ICON.chevron);
-      arrow.style.transform = "rotate(" + ({ left: 90, right: -90, top: 180, bottom: 0 }[cue.side] || 0) + "deg)";
+      arrow.style.transform = "rotate(" + turn + "deg)";
       setKids(elEpiCue, arrow, h("span", null, h("b", null, "Epicentre"), " ", h("span", null, words),
         h("span", { class: "tsu-sr-only" }, ". Show it with the places in view.")));
     }
     elEpiCue.hidden = false;
-    const cam = camNow();
     const marks = [];
     for (const v of S.views) {
       if (v.lon === null) continue;
-      const p = project(cam, size, [v.lon, v.lat]);
-      if (p.x >= 0 && p.y >= 0 && p.x <= size.w && p.y <= size.h) marks.push(p);
+      const p = pos([v.lon, v.lat]);
+      if (p.visible && p.x >= 0 && p.y >= 0 && p.x <= size.w && p.y <= size.h) marks.push({ x: p.x, y: p.y });
     }
     const at = layoutCues([{ at: cue.at, side: cue.side, w: elEpiCue.offsetWidth, h: elEpiCue.offsetHeight }], free.safeRect, marks)[0];
     placeAt(elEpiCue, at.x, at.y);
+  }
+
+  // The chevron's turn for a cue, in degrees (it points down at 0). Flat: by the side it
+  // sits on, as it always has. Globe: along the cue's own angle, so the arrow and the
+  // word share one 45 degree sector (gate G4).
+  function cueTurn(cue, curved) {
+    if (curved && typeof cue.angle === "number") return Math.round(cue.angle * 180 / Math.PI - 90);
+    return { left: 90, right: -90, top: 180, bottom: 0 }[cue.side] || 0;
   }
 
   function showEpicentre() {
@@ -2892,11 +3098,14 @@ export function mount(element, options) {
     const ev = eventView(S.data.state || null);
     if (!ev || ev.lon === null || ev.lat === null) return;
     const M = measureFree();
-    const cam = camNow();
+    const at = screenAt();
     const inView = filterSites(S.views, { region: S.region, text: "", area: S.area })
-      .filter((v) => v.lon !== null && visibleAt(project(cam, M.size, [v.lon, v.lat]), M.free, 0))
+      .filter((v) => { if (v.lon === null) return false; const p = at([v.lon, v.lat]); return p.visible && visibleAt(p, M.free, 0); })
       .map((v) => [v.lon, v.lat]);
-    const target = epicentreFrame(inView, [ev.lon, ev.lat], M.size, M.free);
+    let target = epicentreFrame(inView, [ev.lon, ev.lat], M.size, M.free);
+    if (globeMaths(target ? target.zoom : null)) {
+      target = pageCamera(G.globeFrame(inView.concat([[ev.lon, ev.lat]]), M.size, M.free, { maxZoom: 7, padding: M.free.safe }), M.size) || target;
+    }
     if (target) moveCamera(target, M, true);
     sayMap("Showing the epicentre with the places that were in view.");
   }
@@ -2912,7 +3121,7 @@ export function mount(element, options) {
     const map = S.map;
     const outer = map.getContainer();
     const coop = map.cooperativeGestures;
-    const opt = { passive: true, signal: abort.signal };
+    const opt = { passive: true, signal: S.mapAbort.signal };
     outer.addEventListener("pointermove", (ev) => {
       if (ev.pointerType === "mouse" && (ev.movementX || ev.movementY)) S.wheelArmed = true;
       setPointer(ev.pointerType);
@@ -2950,8 +3159,12 @@ export function mount(element, options) {
     const map = S.map;
     const lng0 = map.getCenter().lng;
     const out = [];
+    // On the globe a far-side mark has a pixel on the face (map.project): no place, gauge
+    // or epicentre is offered to a tap, a hover or the cross unless it is on the near side.
+    const near = GC ? GC.nearSide() : null;
     const push = (kind, id, lon, lat) => {
       if (typeof lon !== "number" || typeof lat !== "number") return;
+      if (near && !near([lon, lat])) return;
       const p = map.project([wrapNear(lon, lng0), lat]);
       out.push({ kind, id, x: p.x, y: p.y, lngLat: [lon, lat] });
     };
@@ -3125,8 +3338,10 @@ export function mount(element, options) {
     const ll = S.hover.lngLat;
     const p = S.map.project([wrapNear(ll[0], S.map.getCenter().lng), ll[1]]);
     const free = S.free || measureFree().free;
-    // A hovered list row whose place is off the map has the edge pointer instead.
-    if (!visibleAt(p, free, 0) || (S.hoverFrom === "row" && !elEdgePointer.hidden)) { elReadout.hidden = true; return; }
+    // A hovered list row whose place is off the map has the edge pointer instead. On the
+    // globe a far-side mark has no read-out (its pixel lies on the face).
+    const far = curvedNow() && !projNow().project(ll).visible;
+    if (far || !visibleAt(p, free, 0) || (S.hoverFrom === "row" && !elEdgePointer.hidden)) { elReadout.hidden = true; return; }
     elReadout.hidden = false;
     const mark = { x: p.x, y: p.y, r: 14 };
     const rect = free.safeRect;
@@ -3175,11 +3390,13 @@ export function mount(element, options) {
     elEdgePointer.hidden = true;
     setHover({ kind: "place", id, lngLat: [v.lon, v.lat], alsoHere: [] }, "row");
     const free = S.free || measureFree().free;
-    const cue = edgeCue([v.lon, v.lat], camNow(), { w: elMap.clientWidth, h: elMap.clientHeight }, free.safeRect);
+    const curved = curvedNow();
+    const cue = curved ? G.globeEdgeCue([v.lon, v.lat], projNow(), free.safeRect)
+      : edgeCue([v.lon, v.lat], camNow(), { w: elMap.clientWidth, h: elMap.clientHeight }, free.safeRect);
     if (!cue) return;
     elReadout.hidden = true;
     const arrow = svgIcon(ICON.chevron);
-    arrow.style.transform = "rotate(" + ({ left: 90, right: -90, top: 180, bottom: 0 }[cue.side] || 0) + "deg)";
+    arrow.style.transform = "rotate(" + cueTurn(cue, curved) + "deg)";
     setKids(elEdgePointer, arrow, h("span", null, h("b", null, placeName(v)), h("span", null, "off the map to the " + cue.direction)));
     elEdgePointer.hidden = false;
     const r = free.safeRect;
@@ -3221,12 +3438,14 @@ export function mount(element, options) {
     const plan = clickPlan({ pointer, detail: o && typeof o.detail === "number" ? o.detail : 1, pick, selectedId: S.selectedId, popupOpen: !!S.popup, fill });
     if (pointer === "mouse" && S.hover) { S.readoutMuted = S.hoverKey; setHover(null, null); }
     const lngLat = [e.lngLat.lng, e.lngLat.lat];
-    const run = () => { S.clickTimer = null; if (!S.destroyed && S.mapReady) runClickPlan(plan, pick, fill, lngLat, pointer); };
+    const point = { x: e.point.x, y: e.point.y };
+    const run = () => { S.clickTimer = null; if (!S.destroyed && S.mapReady) runClickPlan(plan, pick, fill, lngLat, pointer, point); };
     if (plan.delay > 0) S.clickTimer = win.setTimeout(run, plan.delay);
     else run();
   }
 
-  function runClickPlan(plan, pick, fill, lngLat, pointer) {
+  // `point`: the tapped pixel (the globe's tap radius is read there).
+  function runClickPlan(plan, pick, fill, lngLat, pointer, point) {
     if (plan.do === "select") {
       const v = S.viewById.get(plan.id);
       if (!v) return;
@@ -3256,7 +3475,10 @@ export function mount(element, options) {
     } else if (plan.do === "deselect") {
       selectSite(null, "map");
     } else if (plan.do === "nothing-near" && lngLat) {
-      S.tapText = tapText({ site: null, maxKm: tapRadiusKm(lngLat[1], S.map.getZoom(), PICK_REACH.touch) });
+      // On the globe a pixel covers a different distance across the screen: the radius is
+      // read from unprojects at the tapped pixel (lib/globeview.js tapRadiusOnGlobe).
+      const globeKm = curvedNow() && point ? G.tapRadiusOnGlobe(point, projNow(), PICK_REACH.touch) : null;
+      S.tapText = tapText({ site: null, maxKm: globeKm !== null ? globeKm : tapRadiusKm(lngLat[1], S.map.getZoom(), PICK_REACH.touch) });
       renderFindMsg();
     }
   }
@@ -3273,19 +3495,19 @@ export function mount(element, options) {
       if (S.destroyed || !S.mapReady || doc.activeElement !== canvas || !canvas.matches(":focus-visible")) return;
       S.cross = true;
       crossUpdate();
-    }), { signal: abort.signal });
+    }), { signal: S.mapAbort.signal });
     canvas.addEventListener("blur", () => {
       S.cross = false;
       elCross.hidden = true;
       hushMap();
       if (S.hoverFrom === "cross") setHover(null, null);
-    }, { signal: abort.signal });
+    }, { signal: S.mapAbort.signal });
     canvas.addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter" || !S.cross || !S.hover) return;
       ev.preventDefault();
       const p = S.hover;
       runClickPlan({ do: p.kind === "place" ? "select" : p.kind, id: p.id }, p, null, null, "keyboard");
-    }, { signal: abort.signal });
+    }, { signal: S.mapAbort.signal });
     S.map.on("move", () => { if (S.cross) crossUpdate(); else if (S.hover) placeReadout(); });
     // The pick reads the loaded tiles. After a jump or a zoom the place under the cross
     // may arrive a moment after the last move, so the cross looks again once the map rests.
@@ -3307,7 +3529,7 @@ export function mount(element, options) {
   function mapMessage(text) {
     S.noMap = true;
     root.classList.add("tsu-no-map");
-    for (const b of [zoomInBtn, zoomOutBtn, centerBtn, keyBtn]) b.hidden = true;
+    for (const b of [zoomInBtn, zoomOutBtn, centerBtn, keyBtn, globeBtn]) if (b) b.hidden = true;
     if (S.legendOpen) setLegendOpen(false);
     setPlaying(false);
     elWavePanel.hidden = true;
@@ -3483,6 +3705,7 @@ export function mount(element, options) {
     if (S.destroyed) return;
     S.destroyed = true;
     abort.abort();
+    if (S.mapAbort) S.mapAbort.abort();
     if (resizeObserver) resizeObserver.disconnect();
     if (pinObserver) pinObserver.disconnect();
     for (const t of S.timers) win.clearInterval(t);

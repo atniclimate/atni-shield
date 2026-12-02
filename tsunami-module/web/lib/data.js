@@ -54,6 +54,45 @@ export function pageApiBase(value, fallback) {
   return v;
 }
 
+// The map the page shows when the `map` option is absent. One constant: it
+// ships as "flat", so the globe is reached with ?map=globe until the owner's
+// phone check; a one-line change here makes "globe" the default.
+export const MAP_DEFAULT = "flat";
+
+// The `map` option's value: "globe" or "flat" whatever its case and spaces
+// (?map=Globe, ?map=FLAT); anything else is null (the default applies).
+export function mapOption(value) {
+  const v = typeof value === "string" ? value.trim().toLowerCase() : null;
+  return v === "globe" || v === "flat" ? v : null;
+}
+
+// The `map` option (static.html, index.html and iframe.html ?map=, mount({ map })):
+// "globe", "flat", or anything else for none. Returns { offered, mode }: the
+// switch is shown and lib/globeview.js is loaded only when the globe is on offer
+// (the option says globe, or the default is globe); the map starts in `mode`.
+// With the default at flat and no option the page is the flat page, request for
+// request.
+export function globeOffer(option, def = MAP_DEFAULT) {
+  const o = mapOption(option);
+  const d = mapOption(def) === "globe" ? "globe" : "flat";
+  const offered = o === "globe" || d === "globe";
+  return { offered, mode: offered ? (o || d) : "flat" };
+}
+
+// The words the globe switch and its fallback say (lib/globeview.js mapModeStep).
+// Here, not in lib/globeview.js, so the page can say "could not start" when that
+// module itself cannot be loaded. The note is shown on the map (the find line)
+// and said once in the map's live region; it stays until the reader moves the
+// map or presses the switch.
+export const MAP_MODE_WORDS = {
+  globe: "Showing the map as a globe when zoomed out.",
+  globeLater: "Globe view on. The globe shows when you zoom out.",
+  flat: "Showing the flat map.",
+  lost: "The globe view stopped on this device. Showing the flat map.",
+  failed: "The globe view could not start on this device. Showing the flat map.",
+  failedOff: "The map had to start again on this device. Showing the flat map."
+};
+
 export function normalizeOptions(options) {
   const o = options || {};
   const poll = Number(o.pollSeconds);
@@ -62,6 +101,8 @@ export function normalizeOptions(options) {
     isStatic: o.static === true || (o.data !== undefined && o.data !== null),
     region: typeof o.region === "string" ? o.region : "all",
     data: o.data === undefined ? null : o.data,
+    // "globe" or "flat" in any case (mapOption); anything else: none.
+    map: mapOption(o.map),
     // Not faster than every 5 s: this is a status page, not a stream.
     pollSeconds: Number.isFinite(poll) && poll > 0 ? Math.max(5, poll) : 60
   };

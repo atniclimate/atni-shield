@@ -16,6 +16,9 @@
     api      folder of static JSON (default "./data"), or the base path of a data service
     static   0 = treat `api` as a live data service and poll it (default: static)
     region   all | AK | BC | WA | OR | CA
+    map      globe | flat: the map as a globe when zoomed out, with a switch
+             on the map, or the flat map; any case; anything else: the default
+             (lib/data.js MAP_DEFAULT)
   The page states that this copy does not update by itself, gives its
   "data as of" time, and links to tsunami.gov for current alerts.
 -->
@@ -39,7 +42,8 @@
     // Only a path on this page's own host is accepted (lib/data.js pageApiBase).
     apiBase: pageApiBase(q.get("api"), "./data"),
     static: q.get("static") !== "0",
-    region: q.get("region") || "all"
+    region: q.get("region") || "all",
+    map: q.get("map")
   });
 </script>
 </body>
