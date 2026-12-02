@@ -53,7 +53,7 @@ import { clockCheck, nameQualifiers, zoneOf } from "./lib/arrivals.js";
 import { timeBarClock } from "./lib/timebar.js";
 import { fadeView } from "./lib/winddown.js";
 import { crossSize, plateGap, plateSide, plateWords } from "./lib/plate.js";
-import { frontInputKey, frontStrength, frontWidthSet, frontWidths, frontWords } from "./lib/frontstrength.js";
+import { FRONT_COLOURS, FRONT_WIDTHS, frontColours, frontInputKey, frontStrength, frontWidthSet, frontWidths, frontWords } from "./lib/frontstrength.js";
 import { nearestGaugeLine } from "./lib/gauges.js";
 import {
   ARCHIVE_BROWSER, ARCHIVE_LOAD, BUILDINGS_LAYERS, BUILDINGS_MAP_MAX_ZOOM, BUILDINGS_SOURCE, BUILDINGS_TILT_PITCH, TILT_TOGGLE_TEXT,
@@ -1328,13 +1328,13 @@ export function mount(element, options) {
     else if (marker.where === "after_end") nowText = "Now (" + fmtUtc(S.clock.now()) + ") is after the modelled period.";
     else if (following) nowText = "Following now (" + fmtUtcClock(S.clock.now()) + ", +" + fmtDuration(nowMin) + "). The line moves in " + S.isoIndex.step + " min steps.";
     else nowText = "Now is " + fmtUtcClock(S.clock.now()) + ", +" + fmtDuration(nowMin) + ".";
-    // R7, one earthquake: the hour lines and the red line belong to the only earthquake
-    // with model lines, named by its plate's short magnitude (no "(mww)", so the brackets
-    // never nest) and the record's place.
+    // R7, one earthquake: the hour lines and the wave-front line belong to the only
+    // earthquake with model lines, named by its plate's short magnitude (no "(mww)", so the
+    // brackets never nest) and the record's place.
     const state = S.data.state || null;
     const ev = eventView(state);
     const words = ev && !noModelView(state) ? plateWords(ev) : null;
-    const only = words ? "Hour lines and red line: the only earthquake with model lines (" + words.short + ", " + ev.place + "). " : null;
+    const only = words ? "Hour lines and wave-front line: the only earthquake with model lines (" + words.short + ", " + ev.place + "). " : null;
     // One order (BUILD_CONTRACT 2.6): R7's line, the fade's short words when faint, today's
     // text, then the line weight in words, heard only (its visible form is the Key). R7's
     // line carries a class: a phone on its side leaves it out of the bar (tsunami.css
@@ -1412,17 +1412,17 @@ export function mount(element, options) {
     gauges.update(gaugeModel());
   }
 
-  // The red-line sentence the status stack shows on phones. Words only: the
+  // The wave-front sentence the status stack shows on phones. Words only: the
   // clock moves the line, it is never a record time.
   function waveText() {
     const n = currentNowMinutes();
     if (S.noMap || !S.layers.wavefront || !S.isoIndex.minutes.length || n === null) return null;
-    // Faint marks: the red-line row says why, in the record's words.
+    // Faint marks: the wave-front row says why, in the record's words.
     if (S.fade.faint) return S.fade.short;
     const f = frontAt(S.isoIndex, n);
-    if (f.before) return "Red line: modelled wave, first line at +" + fmtDuration(S.isoIndex.first) + ", unofficial";
-    if (f.beyond) return "Red line: the modelled wave has left the modelled area, unofficial";
-    return "Red line: modelled wave now, +" + fmtDuration(f.minutes) + ", unofficial";
+    if (f.before) return "Wave-front line: modelled wave, first line at +" + fmtDuration(S.isoIndex.first) + ", unofficial";
+    if (f.beyond) return "Wave-front line: the modelled wave has left the modelled area, unofficial";
+    return "Wave-front line: modelled wave now, +" + fmtDuration(f.minutes) + ", unofficial";
   }
 
   function renderStatus() {
@@ -1895,7 +1895,8 @@ export function mount(element, options) {
 
   // A key swatch drawn the way the map draws the mark (lib/marks.js).
   function keySwatch(key) {
-    const css = { front: "tsu-sw-wave", fade: "tsu-sw-wave tsu-sw-faint", hour: "tsu-sw-iso", edge: "tsu-sw-edge", epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal" };
+    const css = { front: "tsu-sw-wave", fade: "tsu-sw-wave tsu-sw-faint", "weight-fallback": "tsu-sw-wave tsu-sw-dashed", hour: "tsu-sw-iso", edge: "tsu-sw-edge",
+      epicentre: "tsu-sw-epi", "coastal-unchecked": "tsu-sw-coastal" };
     if (css[key]) return h("span", { class: "legend-swatch " + css[key], "aria-hidden": "true" });
     // A line of words under a swatch row: an empty swatch keeps the text in line.
     if (key === "weight-note") return h("span", { class: "legend-swatch", "aria-hidden": "true" });
@@ -1948,6 +1949,7 @@ export function mount(element, options) {
         const fw = S.frontWords;
         const group = rows[at].group;
         const extra = (fw.keyLine1.length ? [{ key: "weight", group, text: fw.keyLine1.map((s) => s.text).join(", ") }] : [])
+          .concat(fw.keyFallback ? [{ key: "weight-fallback", group, text: fw.keyFallback }] : [])
           .concat([fw.keyLine2, fw.keyFull, fw.sr].filter((t, i, all) => t && all.indexOf(t) === i)
             .map((text) => ({ key: "weight-note", group, text })));
         rows.splice(at + 1, 0, ...extra.map((r) => Object.assign({ swatch: r.key, count: null, countText: null }, r)));
@@ -2452,9 +2454,13 @@ export function mount(element, options) {
     // Coastal alert rings sit under the front, so the wave stays the loudest line.
     const coarse = coarsePointer();
     for (const spec of markLayers({ C, coarse, part: "under" })) map.addLayer(spec);
-    // The red line and its casing: widths by piece class (paintFrontWidths); 3 and 6 until then.
-    map.addLayer({ id: "iso-front-case", type: "line", source: "iso-str", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.base, "line-width": 6, "line-opacity": 0.7 } });
-    map.addLayer({ id: "iso-front", type: "line", source: "iso-str", filter: none, layout: { "line-join": "round" }, paint: { "line-color": C.wave, "line-width": 3 } });
+    // The wave-front line and its casing: colour, width and dash by piece class
+    // (paintFrontWidths, lib/frontstrength.js FRONT_COLOURS and FRONT_WIDTHS); until the
+    // first paint, the fallback's colour at the phone's class-1 width.
+    map.addLayer({ id: "iso-front-case", type: "line", source: "iso-str", filter: none, layout: { "line-join": "round" },
+      paint: { "line-color": FRONT_COLOURS.casing, "line-width": FRONT_WIDTHS.phone[1] + FRONT_WIDTHS.caseAdd, "line-opacity": FRONT_COLOURS.casingOpacity } });
+    map.addLayer({ id: "iso-front", type: "line", source: "iso-str", filter: none, layout: { "line-join": "round" },
+      paint: { "line-color": FRONT_COLOURS.fallback, "line-width": FRONT_WIDTHS.phone[1] } });
 
     // Candidate rupture patches: ink and dashed, not magenta. The epicentre is its marker
     // (updateEpicentreLabel), an ink cross.
@@ -2470,9 +2476,10 @@ export function mount(element, options) {
     map.addLayer({ id: "me-dot", type: "circle", source: "me", paint: { "circle-radius": 5.5, "circle-color": "#3B82F6", "circle-stroke-color": C.white, "circle-stroke-width": 2 } });
   }
 
-  // The red line's widths: by piece class when the weight is shown, else 3 and 6. The set
-  // (phone or desk) follows the map's own width, never the rail or the text size. Painted
-  // only when the result or the set changed; returns whether it painted.
+  // The wave-front line's colour, width and dash: by piece class when the strength is
+  // shown, else the head colour dashed at the class-1 width. The set (phone or desk)
+  // follows the map's own width, never the rail or the text size. Painted only when the
+  // result or the set changed; returns whether it painted.
   function paintFrontWidths() {
     if (!S.mapReady) return false;
     const set = frontWidthSet(elMap.clientWidth);
@@ -2480,7 +2487,10 @@ export function mount(element, options) {
     if (prev && prev[0] === S.front && prev[1] === set) return false;
     S.frontPainted = [S.front, set];
     const w = frontWidths(S.front, set);
+    const c = frontColours(S.front);
     S.map.setPaintProperty("iso-front", "line-width", w.line);
+    S.map.setPaintProperty("iso-front", "line-color", c.line);
+    S.map.setPaintProperty("iso-front", "line-dasharray", c.dash);
     S.map.setPaintProperty("iso-front-case", "line-width", w.casing);
     return true;
   }
@@ -2517,7 +2527,7 @@ export function mount(element, options) {
       const faint = S.fade.faint;
       const k = faint ? FADE : 1;
       map.setPaintProperty("iso-front", "line-opacity", k);
-      map.setPaintProperty("iso-front-case", "line-opacity", faint ? 0.3 : 0.7);
+      map.setPaintProperty("iso-front-case", "line-opacity", FRONT_COLOURS.casingOpacity * k);
       map.setPaintProperty("iso-context", "line-opacity", isoOpacity(k));
       map.setPaintProperty("iso-passed", "line-opacity", isoOpacity(k));
       map.setPaintProperty("iso-now", "line-opacity", k);

@@ -11,7 +11,7 @@
  *    motion come from the token block (scratch/design/proposals/A-calm/
  *    system.md section 1, frozen). The only literal inks are #010B13 and
  *    #FFFFFF on a level face, which must not follow print or forced colours.
- *  - Colour belongs to data: the official level faces, the red wave line,
+ *  - Colour belongs to data: the official level faces, the rose wave-front line,
  *    amber for the unofficial model and a copy that is not live, sea green
  *    for other official coastal alerts. Chrome is ink on rich black.
  *  - Square corners from a 721 px container (the radius tokens go to 0).
@@ -83,6 +83,11 @@
   font-synthesis: none; font-kerning: normal; -webkit-text-size-adjust: 100%;
 }
 @container tsu (min-width: 721px) { .tsu-root > * { --tsu-radius-sm: 0px; --tsu-radius-md: 0px; --tsu-radius-lg: 0px; --tsu-gutter: 18px; } }
+/* The wave-front line by strength (W5, palette D2; lib/frontstrength.js FRONT_COLOURS,
+   which the map uses): 2 higher (head, rose), 1 middle, 0 lower (grey-rose), and its
+   casing. Outside the frozen block: they replace --tsu-wave for the line and its swatches.
+   Print has its own values (section 18). */
+.tsu-root { --tsu-front-2: #FF6890; --tsu-front-1: #C98A99; --tsu-front-0: #B0909B; --tsu-front-casing: #09141E; }
 
 /* ---- 3. Base inside the root -------------------------------------------- */
 .tsu-root { display: block; position: relative; box-sizing: border-box; text-align: left; }
@@ -155,7 +160,7 @@
 .tsu-root [data-cz="ss-warning"] { --tsu-cz: #B524F7; }
 .tsu-root [data-cz="ss-watch"] { --tsu-cz: #DB7FF7; }
 .tsu-root .tsu-swatch-coastal { flex: none; display: inline-block; width: 0.75rem; height: 0.75rem; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); margin-top: 0.22em; }
-.tsu-root .tsu-swatch-wave { flex: none; display: inline-block; width: 1.125rem; height: 3px; background: var(--tsu-wave); box-shadow: 0 0 0 1.5px var(--tsu-surface-base); margin-top: 0.6em; }
+.tsu-root .tsu-swatch-wave { flex: none; display: inline-block; width: 1.125rem; height: 3px; background: var(--tsu-front-2); box-shadow: 0 0 0 1.5px var(--tsu-surface-base); margin-top: 0.6em; }
 
 /* Level faces. Every .tsu-lvl-<level> sets --tsu-face, so a swatch or ring can
    reuse it. Ink on the face: #010B13 (5.0:1 to 10.3:1), white on the dark
@@ -738,16 +743,22 @@
 .tsu-root .tsu-sw-coastal-warning::before { width: 10px; height: 10px; box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
 /* An NWS coastal product: a square in its colour (zone fill and outline, ring). */
 .tsu-root .tsu-sw-cz::before { width: 14px; height: 12px; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); }
-.tsu-root .tsu-sw-wave::before, .tsu-root .tsu-sw-front::before { width: 18px; height: 3px; background: var(--tsu-wave); box-shadow: 0 0 0 1.5px #010B13; }
-/* The red line drawn faint (lib/winddown.js), at the map's factor. */
+.tsu-root .tsu-sw-wave::before, .tsu-root .tsu-sw-front::before { width: 18px; height: 3px; background: var(--tsu-front-2); box-shadow: 0 0 0 1px var(--tsu-front-casing); }
+/* The wave-front line drawn faint (lib/winddown.js), at the map's factor. */
 .tsu-root .tsu-sw-faint::before { opacity: var(--tsu-pending-opacity); }
-/* The red line's weight by the official level ahead (lib/frontstrength.js FRONT_WIDTHS):
-   one row of three swatches at the map's own widths, phone below a 768 px map, desk from it. */
+/* Strength not read: the head colour dashed 2-1, at the class-1 width. */
+.tsu-root .tsu-sw-dashed::before { background: repeating-linear-gradient(to right, var(--tsu-front-2) 0 6px, transparent 6px 9px); }
+/* The wave-front line's strength (lib/frontstrength.js FRONT_WIDTHS and FRONT_COLOURS):
+   one row of three swatches in the three colours at the map's own widths, phone below a
+   768 px map, desk from it, each on a 1 px casing. */
 .tsu-root .tsu-legend-weights { flex-wrap: wrap; column-gap: 1rem; row-gap: 0.25rem; }
 .tsu-root .tsu-legend-weight { display: inline-flex; align-items: center; gap: 0.375rem; }
+.tsu-root .tsu-sw-weight[data-cls="2"]::before { background: var(--tsu-front-2); }
+.tsu-root .tsu-sw-weight[data-cls="1"]::before { background: var(--tsu-front-1); }
+.tsu-root .tsu-sw-weight[data-cls="0"]::before { background: var(--tsu-front-0); }
 .tsu-root .tsu-sw-weight[data-set="phone"][data-cls="2"]::before { height: 5.5px; }
 .tsu-root .tsu-sw-weight[data-set="phone"][data-cls="1"]::before { height: 3px; }
-.tsu-root .tsu-sw-weight[data-set="phone"][data-cls="0"]::before { height: 1.5px; }
+.tsu-root .tsu-sw-weight[data-set="phone"][data-cls="0"]::before { height: 2px; }
 .tsu-root .tsu-sw-weight[data-set="desk"][data-cls="2"]::before { height: 6.5px; }
 .tsu-root .tsu-sw-weight[data-set="desk"][data-cls="1"]::before { height: 3.5px; }
 .tsu-root .tsu-sw-weight[data-set="desk"][data-cls="0"]::before { height: 2px; }
@@ -756,7 +767,7 @@
 .tsu-root .tsu-sw-iso::before { width: 18px; height: 1px; background: var(--tsu-ink-faint); }
 /* The outer edge of the model lines: a 1 px ink-faint line over a 3 px dark casing. */
 .tsu-root .tsu-sw-edge::before { width: 18px; height: 1px; background: var(--tsu-ink-faint); box-shadow: 0 0 0 1px #010B13; }
-.tsu-root .tsu-sw-reached::before { width: 18px; height: 1px; background: var(--tsu-wave); opacity: 0.6; }
+.tsu-root .tsu-sw-reached::before { width: 18px; height: 1px; background: var(--tsu-front-2); opacity: 0.6; }
 .tsu-root .tsu-sw-gauge::before { width: 8px; height: 8px; background: #010B13; border: 1.5px solid var(--tsu-ink); }
 .tsu-root .tsu-sw-source::before, .tsu-root .tsu-sw-epi::before { width: 16px; height: 16px;
   background: linear-gradient(45deg, transparent calc(50% - 1px), var(--tsu-ink-strong) calc(50% - 1px), var(--tsu-ink-strong) calc(50% + 1px), transparent calc(50% + 1px)),
@@ -1179,7 +1190,11 @@
     --tsu-ink-strong: #000000; --tsu-ink: #111111; --tsu-ink-soft: #333333; --tsu-ink-muted: #444444; --tsu-ink-faint: #555555;
     --tsu-line: #999999; --tsu-line-strong: #777777; --tsu-rule-strong: #000000; --tsu-keyline: #000000;
     --tsu-glass-panel: #FFFFFF; --tsu-glass-panel-solid: #FFFFFF; --tsu-glass-read: #FFFFFF; --tsu-glass-fill: #FFFFFF; --tsu-glass-hairline: #999999; --tsu-glass-edge: #999999;
-    --tsu-amber: #8A5A00; --tsu-coastal: #0F766E; --tsu-wave: #C21807; background: #FFFFFF; color: #111111; }
+    --tsu-amber: #8A5A00; --tsu-coastal: #0F766E; --tsu-wave: #C21807;
+    /* The wave-front strength on paper (W5): 3:1 and more on white (6.1, 5.1, 4.7), the
+       same order of colour strength, magenta-rose 22 to 29 degrees from the Warning red. */
+    --tsu-front-2: #B8206A; --tsu-front-1: #985D73; --tsu-front-0: #8C6A77; --tsu-front-casing: #FFFFFF;
+    background: #FFFFFF; color: #111111; }
   .tsu-root .tsu-shell, .tsu-root .tsu-rail, .tsu-root .tsu-listpanel { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important;
     visibility: visible !important; position: static !important; container-type: normal; }
   .tsu-root .tribal-map-container { display: block; height: auto; min-height: 0; overflow: visible; container-type: normal; border: 1px solid #000000; margin: 0.75rem 0; }

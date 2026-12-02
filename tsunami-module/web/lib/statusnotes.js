@@ -291,7 +291,7 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
   if (merr) {
     notes.push({
       key: "model_error", tone: "amber", glyph: "struck", door: "model",
-      text: "Model unavailable: the red line and arrival times may be missing or out of date.",
+      text: "Model unavailable: the wave-front line and arrival times may be missing or out of date.",
       long: [merr]
     });
   }
@@ -763,7 +763,7 @@ export function detailsView(m) {
       : "Earthquake record: not reported.",
     sourceUrl: ev ? ev.sourceUrl : null,
     about: nomodel ? [nomodel.note, nomodel.more] : [
-      "The red line and the arrival times come from this tool's own travel-time model.",
+      "The wave-front line and the arrival times come from this tool's own travel-time model.",
       "The model bands come from its wave height estimate: the high end of each place's estimated range, set against " + thText + ".",
       methods.length ? "Wave height methods:" : "Wave height methods: not reported."
     ],

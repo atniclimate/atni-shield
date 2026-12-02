@@ -84,7 +84,7 @@ function recordView(rec, quake) {
   const what = reason === "cancelled"
     ? (center ? center + " cancelled the alert for " + quake : "the alert for " + quake + " was cancelled (" + CENTRE_MISSING + ")")
     : (center ? center + " sent its final message for " + quake : "the final message for " + quake + " was sent (" + CENTRE_MISSING + ")");
-  const short = "Red line, faint: " + what + "; model kept for reference, unofficial";
+  const short = "Wave-front line, faint: " + what + "; model kept for reference, unofficial";
   // A missing part is said in the closing brackets, never filled in.
   const said = [number === null ? NUMBER_MISSING : "message " + number];
   if (!center) said.push(CENTRE_MISSING);
@@ -162,7 +162,7 @@ function windowsView(state, propsList) {
       lastWindow: { fromMs: last.fromMs, toMs: last.toMs, ranged: last.ranged },
       dataAsOf: state.data_as_of
     },
-    short: "Red line, faint: modelled first windows are before the data time; unofficial",
+    short: "Wave-front line, faint: modelled first windows are before the data time; unofficial",
     sentence, keyText: sentence + " " + KEPT
   };
 }

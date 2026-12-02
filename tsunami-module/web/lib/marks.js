@@ -41,7 +41,10 @@ export const MAP_COLOURS = {
   grain: "#C6CBD4",
   inkFaint: "#8A94A6",
   white: "#FFFFFF",
-  wave: "#FF3B30",
+  // The wave-front line's head (W5 palette D2; the line's colours by strength are
+  // lib/frontstrength.js FRONT_COLOURS): kept here so auditLayers keeps every mark
+  // layer off it.
+  wave: "#FF6890",
   amber: "#FFB454",
   coastal: "#2DD4BF",
   hazard: "#E8ECF0",
@@ -263,7 +266,7 @@ export function keyRows(counts, { gauges = null, unchecked = [], coastal = null 
   const COAST = "Other official coastal alerts (not tsunami levels)";
   const INSTR = "Instruments";
   const rows = [
-    row("front", WAVE, "Red line: where a wave would be at the time shown, if a tsunami was generated"),
+    row("front", WAVE, "Wave-front line: where a wave would be at the time shown, if a tsunami was generated"),
     row("hour", WAVE, "Grey lines: one hour of travel time apart"),
     row("epicentre", WAVE, "Cross: the epicentre"),
     row("grain", PLACES, "Small grey dot: official level below watch", c.grain),
@@ -606,7 +609,7 @@ export function auditLayers(specs, C = MAP_COLOURS) {
       if (typeof x !== "string" || !COLOUR_RE.test(x)) return;
       const c = hexOf(x);
       if (!c) return;
-      if (c === hexOf(C.wave)) add(id, "wave", path.join(".") + ": the wave red is only for the wavefront");
+      if (c === hexOf(C.wave)) add(id, "wave", path.join(".") + ": the wave-front colour is only for the wave-front line");
       if (levelOf.has(c) && roleName !== "level") add(id, "level-colour", path.join(".") + ": " + x + " (" + levelOf.get(c) + ") outside a level layer");
       if (c === hexOf(C.coastal) && roleName !== "coastal") add(id, "sea-green", path.join(".") + ": sea green is only for coastal alert marks");
       if (c === hexOf(C.amber) && roleName !== "model") add(id, "amber", path.join(".") + ": amber is only for the unofficial model ring");
