@@ -17,7 +17,7 @@
 // time in a read-out carries its range, its method and UNOFFICIAL_LABEL.
 // Rule 3: a missing time or level reads "not reported", never a stand-in.
 
-import { UNOFFICIAL_LABEL, compareLevels, levelKey, levelLong, levelRank, modelLabel } from "./levels.js";
+import { MODEL_CLASS_COLOURS, UNOFFICIAL_LABEL, compareLevels, levelClassOf, levelKey, levelLong, levelRank, modelLabel } from "./levels.js";
 import { NWS_COASTAL, coastalRowText } from "./coastal.js";
 import { fmtUtcClock } from "./time.js";
 import { WINDOW_LEAD, arrivalWindow, clockCheck, modelWords, windowOn, windowStatus } from "./arrivals.js";
@@ -44,7 +44,7 @@ export const MAP_COLOURS = {
   // The wave-front line's head (W5 palette D2; the line's colours by strength are
   // lib/frontstrength.js FRONT_COLOURS): kept here so auditLayers keeps every mark
   // layer off it.
-  wave: "#FF6890",
+  wave: MODEL_CLASS_COLOURS[2],
   amber: "#FFB454",
   coastal: "#2DD4BF",
   hazard: "#E8ECF0",
@@ -152,6 +152,7 @@ export function modelHigher(view) {
 //   hollow  1 when the level is not an official one in force: a model band
 //           standing in for an unranked official level, under evaluation,
 //           not reported or unrecognised
+//   standin 1 when the mark is a model band standing in (displayIsModel)
 //   model   1 when the model band is higher than a ranked official level
 //           (modelHigher): the thin amber ring
 //   coastal the kind of the most serious official coastal alert, or ""
@@ -172,6 +173,9 @@ export function markProps(view, coastalEntry) {
     kind,
     lvl,
     hollow,
+    // 1 for a model stand-in (the model's band shown where no official level is
+    // ranked): drawn in the model's own colour, never an official one (mk-standin).
+    standin: stand ? 1 : 0,
     model: modelHigher(v) ? 1 : 0,
     coastal: coastalEntry ? String(coastalEntry.kind || "alert") : "",
     // The NWS hazard map colour of the place's most serious coastal alert.
@@ -241,10 +245,11 @@ export function uncheckedRegions(state) {
   return out;
 }
 
-// A model stand-in's form on the map, in words: hollow in the band's colour
-// for an action band (mk-level-hollow), a hollow grey grain below it (mk-grain).
+// A model stand-in's form on the map, in words: hollow in the model's colour of
+// the band's class for an action band (mk-standin: rose at the top class, dusty
+// rose in the middle), a hollow grey grain below it (mk-grain).
 const STAND_IN_ORDER = ["warning", "advisory", "watch", "information", "no_threat"];
-const COLOUR_WORD = { warning: "red", advisory: "orange", watch: "yellow" };
+const COLOUR_WORD = { warning: "rose", advisory: "dusty rose", watch: "dusty rose" };
 function standInForm(lvl) {
   return ACTION.includes(lvl) ? "hollow " + COLOUR_WORD[lvl] + " ring" : "hollow grey dot";
 }
@@ -393,6 +398,19 @@ function levelColour(C) {
     "under_evaluation", C.level.under_evaluation, C.inkFaint];
 }
 
+// A model stand-in's colour by its band's class (lib/levels.js LEVEL_CLASS and
+// MODEL_CLASS_COLOURS): warning 2, advisory and watch 1, below 0.
+function standInColour() {
+  const K = MODEL_CLASS_COLOURS;
+  return ["match", ["get", "lvl"], "warning", K[2], ["advisory", "watch"], K[1], K[0]];
+}
+
+// The colour a stand-in of band `lvl` is drawn in (the Key's swatch), or null.
+export function standInColourOf(lvl) {
+  const c = levelClassOf(lvl);
+  return c === null ? null : MODEL_CLASS_COLOURS[c];
+}
+
 // ---- the layer specs ----------------------------------------------------------------
 
 // Layers that sit UNDER the red front (insert each before "iso-front-case")
@@ -406,7 +424,7 @@ export const HOVER_LAYERS = ["mk-hover-lift", "mk-hover-ring"];
 export const GAUGE_HOVER_LAYERS = ["mk-gauge-hover"];
 export const SELECTED_LAYERS = ["mk-sel-case", "mk-sel"];
 // Layers a pointer or finger can land on (for queryRenderedFeatures).
-export const PICK_LAYERS = { place: ["mk-grain", "mk-level", "mk-level-hollow"], gauge: ["mk-gauge"] };
+export const PICK_LAYERS = { place: ["mk-grain", "mk-level", "mk-level-hollow", "mk-standin"], gauge: ["mk-gauge"] };
 
 // The model marks drawn faint (lib/winddown.js fadeView): the same factor as
 // the page's --tsu-pending-opacity. The amber model-higher ring keeps its
@@ -484,11 +502,19 @@ export function markLayers(opts = {}) {
         // The dark casing carries the disc on the bright shelf: warning red is 1.9:1
         // to the brightest shelf by luminance, 5.3:1 to its casing (measure.mjs).
         "circle-color": levelColour(C), "circle-stroke-color": C.base, "circle-stroke-width": 1.5 } },
-    // Unresolved or unofficial level: hollow, in the display colour.
-    { id: "mk-level-hollow", type: "circle", source: "sites", metadata: role("level"), filter: ["all", KIND_LEVEL, HOLLOW],
+    // An unresolved official level (under evaluation): hollow, in its official colour.
+    { id: "mk-level-hollow", type: "circle", source: "sites", metadata: role("level"), filter: ["all", KIND_LEVEL, HOLLOW, ["==", ["get", "standin"], 0]],
       layout: { "circle-sort-key": ["get", "rank"] },
       paint: { "circle-radius": byZoom((z) => round2(R(z) + 2.2)), "circle-color": C.base,
         "circle-stroke-color": levelColour(C), "circle-stroke-width": 2 } },
+    // A model stand-in at an action band (no official level is ranked for the place):
+    // the same hollow form, in the model's own colour of the band's class (lib/levels.js
+    // MODEL_CLASS_COLOURS, palette D2, as the wave-front line and the list's mark), never
+    // an official level's colour (rule 1: the model never looks official).
+    { id: "mk-standin", type: "circle", source: "sites", metadata: role("standin"), filter: ["all", KIND_LEVEL, HOLLOW, ["==", ["get", "standin"], 1]],
+      layout: { "circle-sort-key": ["get", "rank"] },
+      paint: { "circle-radius": byZoom((z) => round2(R(z) + 2.2)), "circle-color": C.base,
+        "circle-stroke-color": standInColour(), "circle-stroke-width": 2 } },
     // Hover (a mouse, a focused list row, the keyboard cross): feature-state,
     // paint only. A grain turns white and grows; every mark gets a thin white
     // ring outside it, so a coloured official mark keeps its colour.
@@ -610,7 +636,9 @@ export function auditLayers(specs, C = MAP_COLOURS) {
       if (typeof x !== "string" || !COLOUR_RE.test(x)) return;
       const c = hexOf(x);
       if (!c) return;
-      if (c === hexOf(C.wave)) add(id, "wave", path.join(".") + ": the wave-front colour is only for the wave-front line");
+      // The model's head colour is the wave-front line's, and a model stand-in's at the
+      // top class (role "standin"); no other mark layer may use it.
+      if (c === hexOf(C.wave) && roleName !== "standin") add(id, "wave", path.join(".") + ": the wave-front colour is only for the wave-front line and a model stand-in");
       if (levelOf.has(c) && roleName !== "level") add(id, "level-colour", path.join(".") + ": " + x + " (" + levelOf.get(c) + ") outside a level layer");
       if (c === hexOf(C.coastal) && roleName !== "coastal") add(id, "sea-green", path.join(".") + ": sea green is only for coastal alert marks");
       if (c === hexOf(C.amber) && roleName !== "model") add(id, "amber", path.join(".") + ": amber is only for the unofficial model ring");
@@ -625,11 +653,11 @@ export function swatchCircles(key, C = MAP_COLOURS) {
   const r = grainRadius(4, false);
   const dot = (fill, stroke, w, rad) => ({ r: rad, fill, stroke, strokeWidth: w });
   const ring = (stroke, w, rad) => ({ r: rad, fill: "none", stroke, strokeWidth: w });
-  // A stand-in, as mk-level-hollow (an action band, in its colour) or mk-grain
-  // (hollow grey) draws it.
+  // A stand-in, as mk-standin (an action band, in the model's colour of its class)
+  // or mk-grain (hollow grey) draws it.
   if (typeof key === "string" && key.indexOf("stand-in-") === 0) {
     const lvl = key.slice("stand-in-".length);
-    return ACTION.includes(lvl) ? [dot(C.base, C.level[lvl], 2, r + 2.2)] : [dot(C.base, C.grain, 1, r)];
+    return ACTION.includes(lvl) ? [dot(C.base, standInColourOf(lvl), 2, r + 2.2)] : [dot(C.base, C.grain, 1, r)];
   }
   switch (key) {
     case "grain": return [dot(C.grain, C.base, 0.75, r)];

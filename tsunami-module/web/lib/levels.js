@@ -43,6 +43,10 @@ export function levelClassOf(level) {
 // the band's class (tsunami.css --tsu-front-0/1/2), and one footnote on the panel.
 // One place: the owner may change these words here.
 export const MODEL_CLASS_WORDS = ["lower", "middle", "higher"];
+// The model's colours by class (palette D2): the wave-front line (lib/frontstrength.js
+// FRONT_COLOURS.cls), a model stand-in mark on the map (lib/marks.js mk-standin) and the
+// list's mark (tsunami.css --tsu-front-0/1/2, the same values). Never an official colour.
+export const MODEL_CLASS_COLOURS = ["#B0909B", "#C98A99", "#FF6890"];
 export const MODEL_LABEL_LEAD = "Model: ";
 // The mark's text alternative, by class (the words beside it carry the meaning).
 export const MODEL_MARK_ALT = ["grey-rose mark", "dusty rose mark", "rose mark"];

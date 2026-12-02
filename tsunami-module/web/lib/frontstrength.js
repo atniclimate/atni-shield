@@ -45,7 +45,7 @@
 // Pure: no DOM, no map object, no clock. Computed once per payload.
 
 import { LEDGER_REGIONS, ledgerRank, ledgerView, regionWords, shownReading } from "./status.js";
-import { LEVEL_CLASS, MODEL_CLASS_WORDS, levelRank } from "./levels.js";
+import { LEVEL_CLASS, MODEL_CLASS_COLOURS, MODEL_CLASS_WORDS, levelRank } from "./levels.js";
 import { tsunamiNamedView } from "./ui.js";
 import { lon360 } from "./wavefront.js";
 
@@ -64,8 +64,8 @@ export const FRONT_WIDTHS = { phone: [2, 3, 5.5], desk: [2, 3.5, 6.5], caseAdd: 
 // never looks weak; the casing under every piece. The light theme's values for
 // the Key and the banner are in tsunami.css (print), not on the map.
 export const FRONT_COLOURS = {
-  cls: ["#B0909B", "#C98A99", "#FF6890"],
-  fallback: "#FF6890",
+  cls: MODEL_CLASS_COLOURS.slice(),
+  fallback: MODEL_CLASS_COLOURS[2],
   fallbackDash: [2, 1],
   casing: "#09141E",
   casingOpacity: 0.85

@@ -27,7 +27,7 @@
 // writes to the address bar or starts a timer.
 
 import {
-  LIST_LABEL, LIST_LEAD, LIST_TITLE, UNOFFICIAL_LABEL, areaLine, arrivalOrder, arrivalWindow, clockCheck, clockLine, countLine, emptyText,
+  LIST_LABEL, LIST_LEAD, LIST_TITLE, MODEL_FILTER_WORDS, UNOFFICIAL_LABEL, areaLine, arrivalOrder, arrivalWindow, clockCheck, clockLine, countLine, emptyText,
   filterCells, filterUnknownText, listFit, listedIds, methodLine, moveIndex, nameQualifiers, nowLineView, nowZone, officialRegionsText,
   openedCount, originMsOf, regionCells, regionLevelOf, rowAria, rowBase, scopeViews, typeAhead, windowStatus
 } from "../lib/arrivals.js";
@@ -120,7 +120,10 @@ export function createArrivals(ctx) {
     ["model", "coastal"].map((id) => {
       const glyph = id === "model" ? h("span", { class: "tsu-arr-g tsu-arr-g-dashed", "aria-hidden": "true" })
         : h("span", { class: "tsu-arr-disc", "aria-hidden": "true" });
-      const word = h("span", { class: "tsu-arr-fw" }, id === "model" ? "Model higher" : "Coastal alert");
+      // The model filter's word in two lengths; the sheet shows one (ui/arrivals.css).
+      const word = id === "model"
+        ? h("span", { class: "tsu-arr-fw" }, h("span", { class: "tsu-arr-fw-long" }, MODEL_FILTER_WORDS.long), h("span", { class: "tsu-arr-fw-short" }, MODEL_FILTER_WORDS.short))
+        : h("span", { class: "tsu-arr-fw" }, "Coastal alert");
       const count = h("span", { class: "tsu-arr-fn tsu-num" });
       const sr = h("span", { class: "tsu-arr-sr" });
       const b = h("button", { type: "button", class: "tsu-arr-filter tsu-arr-filter-" + id, "data-fk": "arr-filter-" + id, "aria-pressed": "false",

@@ -339,10 +339,16 @@ function joinWords(list) {
   return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
 }
 
+// The model filter's word: "Model above official" (the model's band is above the
+// official level; renamed from "Model higher" so it is not read as the class word
+// "Model: higher"), "Above official" where the list is too narrow for it
+// (ui/arrivals.css, the 320 px list).
+export const MODEL_FILTER_WORDS = { long: "Model above official", short: "Above official" };
+
 // The two one-press filters, counted inside the current scope. The button
 // shows the word and the count; `sr` is read after them (visually hidden), so
-// the accessible name starts with exactly what is seen ("Model higher 12
-// places ...", WCAG 2.5.3).
+// the accessible name starts with exactly what is seen ("Model above official
+// 12 places ...", WCAG 2.5.3).
 export function filterCells(scope, coastalIndex) {
   let model = 0;
   let coastal = 0;
@@ -361,7 +367,7 @@ export function filterCells(scope, coastalIndex) {
   }
   const places = (n) => (n === 1 ? " place" : " places");
   return {
-    model: { id: "model", word: "Model higher", count: model,
+    model: { id: "model", word: MODEL_FILTER_WORDS.long, short: MODEL_FILTER_WORDS.short, count: model,
       sr: places(model) + " where the model band is higher than official, unofficial" },
     coastal: { id: "coastal", word: "Coastal alert", count: coastal, product: top && top.product ? top.product : null,
       sr: places(coastal) + " in an official coastal alert area" + (issuers.length ? ", issued by " + joinWords(issuers) : ", none listed here") }
