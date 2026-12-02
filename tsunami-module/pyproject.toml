@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ty>=1.0"]
 hazard = ["pyogrio>=0.9", "pyproj>=3.6"]
 buildings = ["overturemaps>=2.1", "pyarrow>=17", "pyogrio>=0.9", "pyproj>=3.6"]
 
@@ -41,3 +41,13 @@ tsunami = ["foundation/licenses/*.txt"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+# Type checking with ty (Astral). It replaces the editor's Pyright checks for this module.
+[tool.ty.environment]
+python = "./.venv"
+python-version = "3.11"
+
+[tool.ty.src]
+include = ["src", "tests"]
+# tests/ is kept out of git locally (.git/info/exclude); still check it.
+respect-ignore-files = false

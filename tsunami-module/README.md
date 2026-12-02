@@ -259,6 +259,17 @@ What it does: runs the map's logic tests with Node's built-in test runner. The
 quoted pattern is needed; `node --test tests\web` does not find the files.
 Expected output: `pass N` and `fail 0`.
 
+```powershell
+ty check
+```
+
+What it does: type-checks src and tests with ty (Astral), using the module's
+.venv to resolve imports; the settings are under `[tool.ty]` in
+pyproject.toml. Install it once with `uv tool install ty` or with
+`.venv\Scripts\python.exe -m pip install -e .[dev]`. Expected output: one line
+per diagnostic, then `Found N diagnostics` (exit code 1 while any error is
+open) or `All checks passed!`.
+
 ## Outputs
 
 | File | What it is |
