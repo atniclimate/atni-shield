@@ -54,10 +54,12 @@ export function pageApiBase(value, fallback) {
   return v;
 }
 
-// The map the page shows when the `map` option is absent. One constant: it
-// ships as "flat", so the globe is reached with ?map=globe until the owner's
-// phone check; a one-line change here makes "globe" the default.
-export const MAP_DEFAULT = "flat";
+// The map the page shows when the `map` option is absent. One constant: the
+// globe (slice G3b, after the owner's phone check of the flat default), curved
+// below zoom 9 and mercator from 9 (lib/globeview.js FLAT_FROM_ZOOM). ?map=flat
+// starts flat, with the switch there to turn the globe on; "flat" here would make
+// the flat page the default again, with no switch.
+export const MAP_DEFAULT = "globe";
 
 // The `map` option's value: "globe" or "flat" whatever its case and spaces
 // (?map=Globe, ?map=FLAT); anything else is null (the default applies).
@@ -70,8 +72,7 @@ export function mapOption(value) {
 // "globe", "flat", or anything else for none. Returns { offered, mode }: the
 // switch is shown and lib/globeview.js is loaded only when the globe is on offer
 // (the option says globe, or the default is globe); the map starts in `mode`.
-// With the default at flat and no option the page is the flat page, request for
-// request.
+// With the default at globe every page offers the switch; ?map=flat starts flat.
 export function globeOffer(option, def = MAP_DEFAULT) {
   const o = mapOption(option);
   const d = mapOption(def) === "globe" ? "globe" : "flat";

@@ -242,7 +242,7 @@ export function mount(element, options) {
     // is curved (the globe has no such edge).
     holdWorldEdge: true,
     // The globe: offered (the switch exists), the mode the reader wants ("globe": the
-    // step projection, curved below zoom 7), the spec last set on the map, a flat
+    // step projection, curved below zoom 9, lib/globeview.js FLAT_FROM_ZOOM), the spec last set on the map, a flat
     // rebuild under way, the note shown after a fallback, the floor by latitude while
     // curved (applyViewLimit), the curved state the Key was last drawn for, a memo of
     // the globe's places frame, and the listeners that belong to one map.
@@ -2148,6 +2148,9 @@ export function mount(element, options) {
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     map.addControl(new lib.ScaleControl({ maxWidth: 100, unit: "metric" }), "bottom-right");
+    // Hidden from the start on a globe page until the load decides (syncScaleBar).
+    const scaleEl = map.getContainer().querySelector(".maplibregl-ctrl-scale");
+    if (scaleEl && S.mapMode === "globe") scaleEl.hidden = true;
     map.getCanvas().setAttribute("aria-label", MAP_LABEL);
     map.on("error", (e) => {
       win.console.warn("tsunami map:", e && e.error ? e.error.message : e);
@@ -2181,6 +2184,7 @@ export function mount(element, options) {
       elMapLoading.classList.add("hidden");
       if (S.globeOffered) applyMapMode();
       if (resume) map.jumpTo(resume);
+      syncScaleBar();
       measureFree();
       applyViewLimit();
       syncPadding();
@@ -2200,7 +2204,7 @@ export function mount(element, options) {
       S.moved = true;
       if (S.tapText || S.mapNote) { S.tapText = null; S.mapNote = null; renderFindMsg(); }
     });
-    map.on("moveend", () => { syncTilt(); updateEpiCue(); syncResetState(); if (S.globeOffered) syncCurvedKey(); });
+    map.on("moveend", () => { syncTilt(); updateEpiCue(); syncResetState(); if (S.globeOffered) { syncCurvedKey(); syncScaleBar(); } });
     map.on("mousemove", onMapHover);
     map.on("resize", onMapResize);
     elMap.addEventListener("mouseleave", () => { if (!S.cross && S.hoverFrom === "pointer") setHover(null, null); }, { signal: S.mapAbort.signal });
@@ -2236,7 +2240,7 @@ export function mount(element, options) {
     sayMap(text);
   }
 
-  // Curved now: the globe is on and the map is below zoom 7 (the step projection).
+  // Curved now: the globe is on and the map is below G.FLAT_FROM_ZOOM, 9 (the step projection).
   function curvedNow() {
     return !!GC && GC.curvedNow();
   }
@@ -2261,13 +2265,13 @@ export function mount(element, options) {
   }
 
   // Which maths frames a view (lib/globeview.js frameMaths): the flat frame on the flat
-  // map, and in globe mode when it lands at zoom 7 or closer; else the globe's search.
+  // map, and in globe mode when it lands at G.FLAT_FROM_ZOOM or closer; else the globe's search.
   function globeMaths(flatZoom) {
     return !!G && G.frameMaths(S.mapMode === "globe", typeof flatZoom === "number" ? flatZoom : null) === "globe";
   }
 
-  // A globe frame as the page moves to it: below zoom 7 { center, zoom, padding } (the
-  // centre at the padding's middle); at 7 or closer the map is mercator, so the frame
+  // A globe frame as the page moves to it: below G.FLAT_FROM_ZOOM { center, zoom, padding }
+  // (the centre at the padding's middle); from it the map is mercator, so the frame
   // takes the flat form (the map-box centre, moved with cameraWithPadding).
   function pageCamera(cam, size) {
     if (!cam || !cam.padding || cam.zoom < G.FLAT_FROM_ZOOM) return cam;
@@ -2293,6 +2297,18 @@ export function mount(element, options) {
     const value = g.camera ? Object.assign(g, { camera: pageCamera(g.camera, size) }) : flat;
     S.globeFitMemo = { key, views: S.views, value };
     return value;
+  }
+
+  // The scale bar only where one scale holds: hidden while the map is curved (below
+  // G.FLAT_FROM_ZOOM a single bar is wrong across the sphere, and at the opening view
+  // it sat over an official zone), shown from that zoom and on the flat map. The
+  // hidden attribute takes it out of the accessibility tree too. MapLibre's control
+  // keeps measuring on every move while hidden.
+  function syncScaleBar() {
+    if (!S.map) return;
+    const el = S.map.getContainer().querySelector(".maplibregl-ctrl-scale");
+    const hide = curvedNow();
+    if (el && el.hidden !== hide) el.hidden = hide;
   }
 
   // The globe controller's parts as this page calls them (no-ops without the globe).
@@ -2963,7 +2979,9 @@ export function mount(element, options) {
     const epi = ev && ev.lon !== null && ev.lat !== null ? [ev.lon, ev.lat] : null;
     let res = basinFrame(S.domain, M.size, M.free, epi ? [epi] : []);
     if (globeMaths(res.camera ? res.camera.zoom : null)) {
-      const g = G.globeBasinFrame(S.domain, M.size, M.free, epi ? [epi] : [], { box: S.limitBox || S.domain, floor: S.globeFloorAt, padding: M.free.safe });
+      // On the phone's touch layout the whole disc stays on the canvas, 8 px in (G3b).
+      const g = G.globeBasinFrame(S.domain, M.size, M.free, epi ? [epi] : [], { box: S.limitBox || S.domain, floor: S.globeFloorAt, padding: M.free.safe,
+        discMargin: touchLayout() ? 8 : null });
       if (g.camera) res = { camera: pageCamera(g.camera, M.size), fits: g.fits };
     }
     if (res.camera) moveCamera(res.camera, M, animate);

@@ -6,7 +6,7 @@
 //
 // The flat rules stay in lib/mapview.js and stay the contract for the flat map.
 // This module stands beside them and agrees with them where the map is flat
-// (zoom 7 and closer, or the flat switch): mercatorProjector reproduces
+// (FLAT_FROM_ZOOM, 9, and closer, or the flat switch): mercatorProjector reproduces
 // mapview.project and fitView reproduces mapview.fitCamera there.
 //
 // What the vendored MapLibre GL JS 6.14.0 does (read in
@@ -26,8 +26,8 @@
 //   map.project() does NOT apply it: a far-side point projects to a pixel on
 //   the visible face (probe b). So every "is it on screen" answer here runs
 //   the hemisphere test first.
-// - The page uses the step form (projectionSpec: the sphere below zoom 7,
-//   mercator from 7), so the map is always the pure sphere or pure mercator.
+// - The page uses the step form (projectionSpec: the sphere below FLAT_FROM_ZOOM,
+//   9, mercator from 9), so the map is always the pure sphere or pure mercator.
 //   Inside an interpolated band map.project() and DOM markers stay on the
 //   sphere while the GPU draws a clip-space mix (P4 measured 18 / 54 / 128 px
 //   at a corner); the model of such a band lives in the scratch harness
@@ -57,9 +57,13 @@ const finite = (v) => typeof v === "number" && Number.isFinite(v);
 // MapLibre's default vertical field of view, in degrees (0.6435011087932844 rad).
 export const FOV_DEG = 36.86989764584402;
 
-// The projection by zoom (SPINE P2 decision, revised after P4): curved below
-// this zoom, mercator at and above it, no blend.
-export const FLAT_FROM_ZOOM = 7;
+// The projection by zoom (SPINE P2 decision, revised after P4; moved from 7 to 9
+// in slice G3b after the G3a probe: the hop at the corners is 1.4 / 2.5 / 6.0 px at
+// 390 / 1280 / 1920 against 3.0 / 11.1 / 26.5 at 7, checks/g3-probe-report.md):
+// curved below this zoom, mercator at and above it, no blend. The one value every
+// rule below keys on (the projection, the curved state, which maths frames a view,
+// the camera form, the switch's words). Fallback if the real page shows a fault: 8.
+export const FLAT_FROM_ZOOM = 9;
 
 // The centre of the view is held in this box, [[west, south], [east, north]]
 // on the 0..360 axis: 120 E to 70 W, 20 S to 72 N (owner answer 5, widened).
@@ -72,7 +76,7 @@ export const EARTH_KM = 6378.137;
 // ---- what the page passes to MapLibre ---------------------------------------------
 
 // The projection for map.setProjection(): curved (the step form: the sphere
-// below zoom 7, mercator from 7) or flat. A fresh object on every call, so a
+// below FLAT_FROM_ZOOM, mercator from it) or flat. A fresh object on every call, so a
 // caller can never change the shared one.
 export function projectionSpec(curved = true) {
   if (!curved) return { type: "mercator" };
@@ -109,7 +113,7 @@ export function projectionSteps(current, next) {
 }
 
 // MapLibre's projection state for projectionSpec(true) at a zoom (the style
-// projection's transitionState): 1 below zoom 7, 0 from 7.
+// projection's transitionState): 1 below FLAT_FROM_ZOOM, 0 from it.
 export function curvature(zoom) {
   if (!finite(zoom)) return 1;
   return zoom < FLAT_FROM_ZOOM ? 1 : 0;
@@ -319,8 +323,8 @@ export function mercatorProjector(camera, size) {
 }
 
 // The projector for what the page shows at camera.zoom under projectionSpec(true)
-// (or under the flat switch when opts.flat): the sphere below zoom 7, mercator
-// from 7. project and unproject are what map.project and map.unproject return.
+// (or under the flat switch when opts.flat): the sphere below FLAT_FROM_ZOOM,
+// mercator from it. project and unproject are what map.project and map.unproject return.
 export function viewProjector(camera, size, opts = {}) {
   if (opts.flat || curvature(camera.zoom) === 0) return Object.assign(mercatorProjector(camera, size), { curvature: 0 });
   return Object.assign(sphereProjector(camera, size, opts), { curvature: 1 });
@@ -642,8 +646,9 @@ export function lowestGlobeFloor(box, size, rect, opts = {}) {
 // ---- the page's frames on the globe (lib/mapview.js frames, by search) --------------
 
 // Which maths frames a view: "flat" (lib/mapview.js) on the flat map, or in globe
-// mode when the flat frame lands at zoom 7 or closer, where the map is mercator;
-// else "globe" (the search, which itself uses mercator for any zoom of 7 or more).
+// mode when the flat frame lands at FLAT_FROM_ZOOM or closer, where the map is
+// mercator; else "globe" (the search, which itself uses mercator for any zoom of
+// FLAT_FROM_ZOOM or more).
 export function frameMaths(globeOn, flatZoom) {
   if (!globeOn) return "flat";
   return finite(flatZoom) && flatZoom >= FLAT_FROM_ZOOM ? "flat" : "globe";
@@ -691,17 +696,36 @@ export function globeFrame(points, size, free, opts = {}) {
   return best;
 }
 
+// How much zoom the globe's places frame gives up to hold every place inside the
+// safe rect (every overlay a band) instead of leaving some under a partial
+// overlay's column over empty water (G3b, critic 5a: at 1280 x 800 138 of 217
+// places were inside the free rectangle).
+export const SAFE_FIT_COST = 0.25;
+
 // mapview.placesFrame on the globe: every place of the filter in the free area;
 // the epicentre joins when that costs at most `maxCost` zoom, else a cue names it
 // (globeEdgeCue on the safe rect). Same result shape, with the camera's padding.
-//   opts: { domain, maxCost = 0.5, padding, ...globeFrame opts }
+// Each frame is fitted to the safe rect when that costs at most `safeCost` zoom
+// against the frame that may leave points beside a partial overlay; when it costs
+// more, that other frame `safeCost` further out.
+//   opts: { domain, maxCost = 0.5, safeCost = SAFE_FIT_COST, padding, ...globeFrame opts }
 export function globePlacesFrame(views, epicentre, size, free, opts = {}) {
   const F = asFreeArea(free);
   const maxCost = opts.maxCost === undefined ? EPICENTRE_MAX_COST : opts.maxCost;
+  const safeCost = opts.safeCost === undefined ? SAFE_FIT_COST : opts.safeCost;
   const pts = (views || []).filter((v) => v && finite(v.lon) && finite(v.lat)).map((v) => [v.lon, v.lat]);
   const epi = epicentre && finite(epicentre[0]) && finite(epicentre[1]) ? epicentre : null;
   const projectorFor = opts.projectorFor || ((camera, sz) => viewProjector(camera, sz, opts));
-  const fit = (points) => globeFrame(points, size, F, opts);
+  const fit = (points) => {
+    const loose = globeFrame(points, size, F, opts);
+    if (!loose || !(safeCost > 0) || !(F.partial && F.partial.length) || !F.safe) return loose;
+    const strict = globeFrame(points, size, { insets: Object.assign({}, F.safe), partial: [] }, opts);
+    if (!strict) return loose;
+    if (strict.zoom >= loose.zoom - safeCost - 1e-9) return strict;
+    // Too dear: the other frame, `safeCost` further out about its own centre (the
+    // principal point is in the safe rect, so a place inside stays inside).
+    return Object.assign({}, loose, { zoom: loose.zoom - safeCost });
+  };
   const safeRect = F.safeRect || freeRect(size, F.safe || F.insets);
   let placesOnly = null;
   const result = (camera, includes, cost, reason) => {
@@ -727,7 +751,8 @@ export function globePlacesFrame(views, epicentre, size, free, opts = {}) {
 // no chrome covers, less `padPx`; never below the floor of its centre's latitude;
 // its centre held where the view limit holds it (clampToBox on opts.box). `fits`
 // lists the epicentres inside the framed view by the cue's own test.
-//   opts: { padPx = 24, maxZoom = 7, box, floor (lat -> zoom), padding, projectorFor }
+//   opts: { padPx = 24, maxZoom = 7, box, floor (lat -> zoom), padding, projectorFor,
+//           discMargin (none: off) }
 // Returns { camera: { center, zoom, padding } | null, fits }.
 export function globeBasinFrame(domain, size, free, epicentres, opts = {}) {
   const d = domain || FALLBACK_DOMAIN;
@@ -742,6 +767,17 @@ export function globeBasinFrame(domain, size, free, epicentres, opts = {}) {
   const center = clampToBox(fit.center, opts.box || d);
   const f = typeof opts.floor === "function" ? opts.floor(center[1]) : null;
   const camera = { center, zoom: finite(f) ? Math.max(fit.zoom, f) : fit.zoom, padding: Object.assign({}, padding) };
+  // With opts.discMargin (the page passes 8 on the phone's touch layout): the whole
+  // disc on the canvas, that many px in from every edge (G3b, critic 4a: at 390 px the
+  // disc was wider than the canvas and read as a lens), else the globe floor, where
+  // the whole disc fits the safe rect. Only ever lower. Off by default: the desktop
+  // Basin keeps its closer frame, with the disc's edge past the canvas.
+  const m = opts.discMargin;
+  const disc = finite(m) ? projectorFor(camera, size).disc : null;
+  if (disc && (disc.x - disc.r < m || disc.y - disc.r < m || disc.x + disc.r > size.w - m || disc.y + disc.r > size.h - m)) {
+    const lo = finite(f) ? f : globeFloor(center[1], size, rect);
+    if (finite(lo) && lo < camera.zoom) camera.zoom = lo;
+  }
   const P = projectorFor(camera, size);
   const fits = [];
   (epicentres || []).forEach((p, i) => {
@@ -862,7 +898,7 @@ export function mapModeStep(state, event) {
 export function globeController(h) {
   const S = h.S;
 
-  // Curved now: the globe is on and the map is below zoom 7 (the step projection).
+  // Curved now: the globe is on and the map is below FLAT_FROM_ZOOM (the step projection).
   const curvedNow = () => S.mapMode === "globe" && !!S.mapReady && !!S.map && S.map.getZoom() < FLAT_FROM_ZOOM;
 
   // The opening view is on screen: the camera, in the form the current mode gives it
@@ -920,7 +956,7 @@ export function globeController(h) {
   }
 
   // The switch. Never animated (setProjection is instant in 6.14.0, P4). The
-  // opening view, while it is still on screen below zoom 7, is framed again for
+  // opening view, while it is still on screen below FLAT_FROM_ZOOM, is framed again for
   // the new map (decided before the mode changes); a closer view is kept.
   function toggle() {
     if (!S.mapReady || !S.map) return;
@@ -954,7 +990,7 @@ export function globeController(h) {
     if (S.destroyed) return;
     const step = mapModeStep({ offered: S.globeOffered, mode: S.mapMode, rebuilding: S.rebuilding }, { type });
     if (!step.rebuild) return;
-    // Below zoom 7 the opening view was framed in the old mode's form (the globe's
+    // Below FLAT_FROM_ZOOM the opening view was framed in the old mode's form (the globe's
     // padded centre), which the flat map's camNow never matches: if it was on screen,
     // the rebuilt map frames it again (as the switch does), so Reset reads Basin and a
     // later switch still knows the opening view. Decided before the mode changes.
@@ -1032,7 +1068,7 @@ export function globeController(h) {
     }
   }
 
-  // The Key's far-north sentence follows the curved state, which changes at zoom 7.
+  // The Key's far-north sentence follows the curved state, which changes at FLAT_FROM_ZOOM.
   function syncCurvedKey() {
     const c = curvedNow();
     if (c === S.curvedKey) return;
