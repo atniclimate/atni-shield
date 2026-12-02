@@ -77,7 +77,10 @@ NO_MODEL = ("out_of_domain", "failed")
 MODEL_STATUSES = (MODEL_OK,) + NO_MODEL
 # Site fields that only a model run can fill. A no-model copy must carry every one empty.
 ETA_FIELDS = ("eta_minutes", "eta_uncertainty_minutes", "eta_utc", "eta_earliest_utc",
-              "eta_latest_utc", "eta_local")
+              "eta_latest_utc", "eta_local",
+              # lane V range keys (pipeline/eta_run.RANGE_KEYS); a no-model copy must hold them empty too
+              "eta_earliest_minutes", "eta_latest_minutes", "eta_minutes_before", "eta_minutes_after",
+              "eta_earliest_local", "eta_latest_local", "eta_earliest_basis")
 MODEL_SITE_FIELDS = ETA_FIELDS + ("amplitude_low_m", "amplitude_central_m", "amplitude_high_m",
                                   "amplitude_methods", "model_band")
 REASON_MAX = 300

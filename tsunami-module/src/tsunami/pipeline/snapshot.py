@@ -18,8 +18,9 @@ from . import static_map
 
 LEVEL_TEXT = static_map.LEVEL_TEXT
 LEVEL_COLOR = static_map.LEVEL_COLOR
-BAND_TEXT = {"information": "Information (under advisory size)", "advisory": "Advisory size",
-             "warning": "Warning size"}
+# Model bands are said by class, never by an official level's name (owner ruling, 2026-12-02); the
+# same mapping as web/lib/levels.js (MODEL_LABEL_LEAD + MODEL_CLASS_WORDS by LEVEL_CLASS).
+BAND_TEXT = {"information": "Model: lower", "advisory": "Model: middle", "warning": "Model: higher"}
 NR = "not reported"
 
 SOURCES_FOOTER = [
@@ -190,7 +191,7 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
         "<th>Arrival (local)</th><th>Range</th><th>Model band (unofficial)</th><th>Model amplitude range</th><th>Notes</th></tr>")
     for f in sites_fc["features"]:
         p = f["properties"]
-        unc = p.get("eta_uncertainty_minutes")
+        rng = static_map.range_text(p)
         notes = [n for n in [p.get("eta_note")] + list(p.get("model_notes") or []) if n]
         if p.get("eta_scope") and p.get("country") == "CA":
             notes.insert(0, "time is for the " + p["eta_scope"])
@@ -200,7 +201,7 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
             notes.append("official level read at state level; it may cover only part of the state")
         add(f"<tr><td>{_e(p.get('name_full'))}</td><td>{_e(p.get('state'))}</td><td>{_level_badge(p.get('official_level'))}</td>"
             f"<td>{_e(p.get('eta_utc'))}</td><td>{_e(p.get('eta_local'))}</td>"
-            f"<td>{'+/- %d min' % unc if unc is not None else NR}</td>"
+            f"<td>{html.escape(rng) if rng is not None else NR}</td>"
             f"<td>{html.escape(BAND_TEXT.get(p.get('model_band'), 'not estimated'))}</td><td>{_amp(p)}</td>"
             f"<td><small>{html.escape('; '.join(notes))}</small></td></tr>")
     add("</table>")
@@ -228,8 +229,11 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
     val = state.get("validation")
     add("<h2>How the model numbers were made</h2><div class='note'>")
     add("Arrival times: long-wave travel time (speed = sqrt(g x depth)) solved by shortest path over ETOPO 2022 "
-        "bathymetry, 2 arc-minute basin grid with a 15 arc-second Pacific Northwest nest, from a rupture patch "
-        "sized by Wells and Coppersmith (1994). ")
+        "bathymetry, 2 arc-minute basin grid with a 15 arc-second Pacific Northwest nest. The central time comes "
+        "from a rupture patch centred on the epicentre and sized by Wells and Coppersmith (1994). The earliest time "
+        "also allows a larger rupture running a full length from the epicentre in any direction, sized by "
+        "Thingbaijam et al. (2017). The latest time is the central time plus 20 minutes or 10 percent, "
+        "whichever is larger. ")
     if val and val.get("combined"):
         for name, st in val["combined"].items():
             add(f"Check against the official NTWC arrival table, {html.escape(name.replace('_', ' '))}: median error "
@@ -242,7 +246,7 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
             f"{html.escape(' '.join(mm.get('assumptions') or []))} {html.escape(str(mm.get('citation') or ''))}")
     thr = summ.get("thresholds") or {}
     if thr:
-        add(f"<br>Bands: advisory size from {_e(thr.get('advisory_m'))} m, warning size from {_e(thr.get('warning_m'))} m "
+        add(f"<br>Model bands: middle from {_e(thr.get('advisory_m'))} m, higher from {_e(thr.get('warning_m'))} m "
             f"({_e(thr.get('source'))}). A site's band is set by the high end of its range.")
     add(" This module computes no inundation extents.</div>")
 

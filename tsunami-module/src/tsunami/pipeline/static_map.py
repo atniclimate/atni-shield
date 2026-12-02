@@ -29,6 +29,36 @@ LEVEL_TEXT = {"warning": "TSUNAMI WARNING", "advisory": "TSUNAMI ADVISORY", "wat
 LEVEL_COLOR = {"warning": "#b3261e", "advisory": "#b25e00", "watch": "#8a6d00", "information": "#1d5fa8",
                "no_threat": "#2e6b3a", "under_evaluation": "#5b5b5b", "not_reported": "#5b5b5b"}
 NL = chr(10)
+
+# Reader wording for an arrival range (lane V revision; PROPOSED, to be shown to the owner before
+# it is pushed). The only place this wording lives: snapshot.py and the map table both call
+# range_text(). Times are the site's local time when the record has it, else UTC.
+RANGE_TEXT = "about {centre} (earliest {early}, latest {late}) {zone}"
+RANGE_TEXT_COMPACT = "{early}-{late} {zone}"
+
+
+def range_text(p: dict, compact: bool = False) -> str | None:
+    """'about 21:31 (earliest 21:12, latest 21:58) AKST' for one site record, or None when not reported.
+
+    compact=True gives '21:12-21:58 AKST' for the narrow map table. Every form carries its zone.
+    When the three times do not all fall on one date, each time carries its date
+    ('about 2026-11-30 00:05 (earliest 2026-11-29 23:50, latest 2026-11-30 00:30) PST').
+    Local strings are 'YYYY-MM-DD HH:MM ZONE' (eta_run.local_text); UTC strings are ISO 8601.
+    Nothing is filled in that the record lacks.
+    """
+    lc, le, ll = p.get("eta_local"), p.get("eta_earliest_local"), p.get("eta_latest_local")
+    uc, ue, ul = p.get("eta_utc"), p.get("eta_earliest_utc"), p.get("eta_latest_utc")
+    if isinstance(lc, str) and isinstance(le, str) and isinstance(ll, str) and min(len(lc), len(le), len(ll)) > 17:
+        texts, zone = (lc, le, ll), lc[17:]
+    elif isinstance(uc, str) and isinstance(ue, str) and isinstance(ul, str) and min(len(uc), len(ue), len(ul)) >= 16:
+        texts, zone = (uc, ue, ul), "UTC"
+    else:
+        return None
+    one_date = len({s[:10] for s in texts}) == 1
+    centre, early, late = (s[11:16] if one_date else s[:10] + " " + s[11:16] for s in texts)
+    if compact:
+        return RANGE_TEXT_COMPACT.format(early=early, late=late, zone=zone)
+    return RANGE_TEXT.format(centre=centre, early=early, late=late, zone=zone)
 OCEAN, LAND, INK = "#dfe9f1", "#f4f1ea", "#1c2530"
 
 
@@ -197,18 +227,17 @@ def pnw_map(state: dict, sites_fc: dict, iso_fc: dict, land_fc: dict, out: Path)
         cb.set_ticks(list(hrs * 60)); cb.set_ticklabels([str(h) for h in hrs]); cb.ax.tick_params(labelsize=8)
     tx = fig.add_axes((0.56, 0.05, 0.43, 0.79)); tx.axis("off")
     tx.text(0.0, 1.0, "Modelled earliest arrival, IF a tsunami was generated", fontsize=10, fontweight="bold", va="top")
-    tx.text(0.0, 0.972, "No.  Location                            UTC     Local time     Range      Official level",
+    tx.text(0.0, 0.972, "No.  Location                            UTC     Local time     Range              Official level",
             fontsize=7.6, family="monospace", va="top")
     y = 0.948
     step = min(0.0235, 0.93 / max(1, len(rows)))
     for k, (_, lon, lat, p) in enumerate(rows, 1):
         local = (p.get("eta_local") or "not reported")[11:]
-        unc = p.get("eta_uncertainty_minutes")
-        rng = f"+/-{int(unc)} min" if unc is not None else "not reported"
+        rng = range_text(p, compact=True) or "not reported"
         lvl = LEVEL_TEXT.get(p.get("official_level"), p.get("official_level") or "not reported")
         mark = "*" if p.get("water_class") == "sheltered" else " "
         utc = (p.get("eta_utc") or "")[11:16] + "Z"
-        tx.text(0.0, y, f"{k:>2}.  {p['name'][:33]:<33}{mark} {utc:<6}  {local:<12}  {rng:<10} {lvl}",
+        tx.text(0.0, y, f"{k:>2}.  {p['name'][:33]:<33}{mark} {utc:<6}  {local:<12}  {rng:<18} {lvl}",
                 fontsize=7.6, family="monospace", va="top", color=INK)
         y -= step
     tx.text(0.0, max(y - 0.01, 0.0),

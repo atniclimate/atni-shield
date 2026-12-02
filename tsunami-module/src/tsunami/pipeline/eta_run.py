@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -91,16 +92,64 @@ def local_text(dt: datetime, zone: str, country: str | None) -> str:
 
 
 def eta_uncertainty_min(eta_min: float, water_class: str) -> float:
-    """Half-width of the ETA range in minutes.
+    """The range rule's early half-width in minutes (the whole symmetric half-width before the
+    lane V revision of 2026-12-02).
 
     Open coast: the larger of 10 minutes or 5 percent of the travel time.
     Sheltered inland water: the larger of 20 minutes or 8 percent of the travel time.
-    These follow the SPEC 4.1 validation targets; out/eta_validation.json reports how
-    many official arrival times fall inside the range.
+    These follow the SPEC 4.1 validation targets. The earliest time is the earlier of
+    centre minus this and the arrival from the rupture envelope (arrival_bounds).
     """
     if water_class == "sheltered":
         return max(20.0, 0.08 * eta_min)
     return max(10.0, 0.05 * eta_min)
+
+
+# Range after the lane V revision (owner decision 2026-12-02, "3 A"; checks/v3-fit-report.md and
+# checks/v4-report.md). Compared with observed first arrivals, real waves often came later than
+# centre + 5 percent (the late side), and near large thrust earthquakes earlier than centre minus
+# the range rule (the early side). The centre is unchanged.
+LATE_FLOOR_MIN = 20.0
+LATE_FRACTION = 0.10
+EARLY_BASIS_RULE = "range rule"
+EARLY_BASIS_ENVELOPE = "rupture envelope"
+EARLY_BASIS_FIRST_RUN = "range rule on the first-run source"
+RANGE_METHOD = ("earliest: the earliest of centre minus max(10 min, 5 percent) (sheltered: max(20 min, 8 percent)), "
+                "the same on the first-run (magnitude-only) source, and the first arrival from a rupture envelope "
+                "(a full rupture length from the epicentre in any direction, " + rupture.ENVELOPE_CITATION + "); "
+                "latest: centre plus max(20 min, 10 percent)")
+# Rule 2: the method label names the revision. It keeps the solver's words first.
+METHOD_LABEL = (tt.METHOD_LABEL + "; earliest time from a rupture envelope (Thingbaijam et al. 2017), "
+                "latest time centre + max(20 min, 10 percent)")
+
+
+def late_half_min(eta_min: float) -> float:
+    """Minutes from the centre to the latest time: the larger of 20 minutes or 10 percent."""
+    return max(LATE_FLOOR_MIN, LATE_FRACTION * eta_min)
+
+
+def arrival_bounds(eta_min: float, envelope_min: float | None, water_class: str,
+                   first_run_eta_min: float | None = None) -> tuple[float, float, str]:
+    """(earliest, latest, basis of the earliest) in minutes after origin.
+
+    The earliest is the earliest of: the range rule on the centre (centre - eta_uncertainty_min);
+    the range rule on the first-run centre (the magnitude-only disc), when nodal planes replaced it;
+    and the envelope arrival. Missing or non-finite terms are left out.
+
+    What holds: within one run the earliest is never later than the old model's early bound (the
+    range rule on the same centre); and for the SAME epicentre and magnitude, a rerun with a moment
+    tensor never makes it later than the first run's, because both first-run terms stay in the
+    minimum (no stored state). What does not hold: a rerun whose magnitude was revised down, or
+    whose epicentre moved, can make the earliest later than an earlier run's.
+    """
+    early, basis = eta_min - eta_uncertainty_min(eta_min, water_class), EARLY_BASIS_RULE
+    if first_run_eta_min is not None and np.isfinite(first_run_eta_min):
+        e0 = first_run_eta_min - eta_uncertainty_min(first_run_eta_min, water_class)
+        if e0 < early:
+            early, basis = float(e0), EARLY_BASIS_FIRST_RUN
+    if envelope_min is not None and np.isfinite(envelope_min) and envelope_min < early:
+        early, basis = float(envelope_min), EARLY_BASIS_ENVELOPE
+    return early, eta_min + late_half_min(eta_min), basis
 
 
 def _isochrones(grid: Grid, eta_min: np.ndarray, origin: datetime | None, tol: float,
@@ -173,25 +222,107 @@ def solve_event(event: dict, log=print) -> dict:
         if note == OUTSIDE_GRID_NOTE:
             raise ModelDomainError(f"cannot seed the travel-time model: {note}", note=note, grid_bbox=ga.bbox())
         raise RuntimeError(f"cannot seed the travel-time model: {note}")
+    env_planes = rupture.envelope_planes(event)
+    ei, ej, env_note = rupture.envelope_cells(ga, event, env_planes)
+    # With nodal planes the centre comes from strike lines; the first run's centre came from the
+    # magnitude-only disc. Its range-rule bound stays in the minimum (arrival_bounds), so it is solved too.
+    has_planes = any(p["shape"] == "rectangle" for p in planes)
+    first_planes = rupture.candidate_planes({**event, "moment_tensor": None}) if has_planes else planes
     graph_a = tt.build_graph(ga)
     eta_a = tt.solve(graph_a, si, sj)
-    log(f"  grid A solved: {graph_a.n} ocean cells, {si.size} source cells, {time.time() - t0:.0f} s")
+    env_a = tt.solve(graph_a, ei, ej) if ei.size else np.full(ga.ocean.shape, np.nan)
+    if has_planes:
+        fi, fj, _ = rupture.patch_cells(ga, event, first_planes)
+        first_a = tt.solve(graph_a, fi, fj) if fi.size else np.full(ga.ocean.shape, np.nan)
+    else:
+        first_a = eta_a
+    log(f"  grid A solved: {graph_a.n} ocean cells, {si.size} source cells, {ei.size} envelope cells, "
+        f"{time.time() - t0:.0f} s")
     del graph_a
     bi, bj, bt = tt.boundary_seeds(ga, eta_a, gb)
+    ebi, ebj, ebt = tt.boundary_seeds(ga, env_a, gb)
     in_b = gb.contains(event["latitude"], event["longitude"])
     if in_b:   # a source inside the nest also seeds the nest directly
         pi, pj, _ = rupture.patch_cells(gb, event, planes)
         bi, bj, bt = np.concatenate([bi, pi]), np.concatenate([bj, pj]), np.concatenate([bt, np.zeros(pi.size)])
+        qi, qj, _ = rupture.envelope_cells(gb, event, env_planes)
+        ebi, ebj, ebt = np.concatenate([ebi, qi]), np.concatenate([ebj, qj]), np.concatenate([ebt, np.zeros(qi.size)])
     graph_b = tt.build_graph(gb)
     eta_b = tt.solve(graph_b, bi, bj, bt)
+    env_b = tt.solve(graph_b, ebi, ebj, ebt) if ebi.size else np.full(gb.ocean.shape, np.nan)
+    if has_planes:
+        fbi, fbj, fbt = tt.boundary_seeds(ga, first_a, gb)
+        if in_b:
+            ri, rj, _ = rupture.patch_cells(gb, event, first_planes)
+            fbi, fbj, fbt = np.concatenate([fbi, ri]), np.concatenate([fbj, rj]), np.concatenate([fbt, np.zeros(ri.size)])
+        first_b = tt.solve(graph_b, fbi, fbj, fbt) if fbi.size else np.full(gb.ocean.shape, np.nan)
+    else:
+        first_b = eta_b
     log(f"  grid B solved: {graph_b.n} ocean cells, {bi.size} boundary seeds, {time.time() - t0:.0f} s")
+    # No silent clip at the grid edge: every in-grid cell is seeded, and the share of each source
+    # that lies outside grid A is recorded for the run output and the model status.
+    centre_out = rupture.share_outside(ga, event, planes)
+    env_out = rupture.share_outside(ga, event, env_planes)
+    outside = {"centre_patch_share_outside_grid_a": round(centre_out, 3),
+               "envelope_share_outside_grid_a": round(env_out, 3),
+               "clipped": bool(centre_out > 0.0 or env_out > 0.0),
+               "note": ("part of the rupture source lies outside the model grid; arrivals from that part "
+                        "are not modelled" if centre_out > 0.0 or env_out > 0.0 else None)}
+    if outside["clipped"]:
+        log(f"  source partly outside grid A: centre patch {centre_out:.0%}, envelope {env_out:.0%}")
     return {"A": ga, "B": gb, "eta_a_min": eta_a / 60.0, "eta_b_min": eta_b / 60.0,
-            "planes": planes, "source_cells": int(si.size), "source_note": note}
+            "planes": planes, "source_cells": int(si.size), "source_note": note,
+            "env_a_min": env_a / 60.0, "env_b_min": env_b / 60.0, "envelope_planes": env_planes,
+            "first_a_min": first_a / 60.0, "first_b_min": first_b / 60.0,
+            "envelope_cells": int(ei.size), "envelope_note": env_note, "outside_grid": outside}
 
 
 def _eta_at(sol: dict, grid_name: str, i: int, j: int) -> float:
     v = (sol["eta_b_min"] if grid_name == "B" else sol["eta_a_min"])[i, j]
     return float(v) if np.isfinite(v) else float("nan")
+
+
+def _field_at(sol: dict, field: str, grid_name: str, i: int, j: int) -> float:
+    """Minutes at one cell of a solved field ("env": envelope, "first": first-run centre); NaN when absent."""
+    key = f"{field}_b_min" if grid_name == "B" else f"{field}_a_min"
+    if key not in sol:
+        return float("nan")
+    v = sol[key][i, j]
+    return float(v) if np.isfinite(v) else float("nan")
+
+
+def _env_at(sol: dict, grid_name: str, i: int, j: int) -> float:
+    """Envelope (earliest plausible) arrival in minutes at one cell; NaN when absent or unreached."""
+    return _field_at(sol, "env", grid_name, i, j)
+
+
+# Site and point keys added by the lane V revision (all null when there is no arrival). The older
+# keys keep their names: eta_earliest_utc / eta_latest_utc now carry the asymmetric bounds, and
+# eta_uncertainty_minutes is the larger side, so a "+/- N" reading still contains the whole range.
+RANGE_KEYS = ("eta_earliest_minutes", "eta_latest_minutes", "eta_minutes_before", "eta_minutes_after",
+              "eta_earliest_local", "eta_latest_local", "eta_earliest_basis")
+
+
+def range_fields(v: float, env: float | None, wclass: str, origin: datetime | None,
+                 zone: str | None, country: str | None, first_run: float | None = None) -> dict:
+    """Every range field for one arrival of v minutes after origin (centre unchanged)."""
+    early, late, basis = arrival_bounds(v, env, wclass, first_run)
+    before, after = v - early, late - v
+    # rounded UP to whole minutes, so a "+/- N" reading never falls short of the longer side
+    out = {"eta_minutes": round(v, 1), "eta_uncertainty_minutes": float(math.ceil(max(before, after) - 1e-9)),
+           "eta_earliest_minutes": round(early, 1), "eta_latest_minutes": round(late, 1),
+           "eta_minutes_before": round(before, 1), "eta_minutes_after": round(after, 1),
+           "eta_earliest_basis": basis, "eta_utc": None, "eta_earliest_utc": None, "eta_latest_utc": None,
+           "eta_local": None, "eta_earliest_local": None, "eta_latest_local": None}
+    if origin is not None:
+        arr = origin + timedelta(minutes=v)
+        out.update(eta_utc=iso(arr), eta_earliest_utc=iso(origin + timedelta(minutes=early)),
+                   eta_latest_utc=iso(origin + timedelta(minutes=late)))
+        if zone:
+            out.update(eta_local=local_text(arr, zone, country),
+                       eta_earliest_local=local_text(origin + timedelta(minutes=early), zone, country),
+                       eta_latest_local=local_text(origin + timedelta(minutes=late), zone, country))
+    return out
 
 
 def site_etas(sol: dict, event: dict) -> list[dict]:
@@ -201,37 +332,36 @@ def site_etas(sol: dict, event: dict) -> list[dict]:
     rows = []
     for f in fc["features"]:
         p = dict(f["properties"])
-        best = None
+        best, env, first = None, float("nan"), float("nan")
         for c in cands.get(p["site_id"], []):
             v = _eta_at(sol, c["grid"], c["i"], c["j"])
             if np.isfinite(v) and (best is None or v < best[0]):
                 best = (v, c)
+            e = _env_at(sol, c["grid"], c["i"], c["j"])
+            if np.isfinite(e) and not e >= env:   # earliest envelope arrival along the shoreline
+                env = e
+            f0 = _field_at(sol, "first", c["grid"], c["i"], c["j"])
+            if np.isfinite(f0) and not f0 >= first:   # earliest first-run centre along the shoreline
+                first = f0
         lon, lat = f["geometry"]["coordinates"]
         wclass = sites_mod.water_class(lat, lon)
         row = {**p, "water_class": wclass, "eta_minutes": None, "eta_uncertainty_minutes": None,
                "eta_utc": None, "eta_earliest_utc": None, "eta_latest_utc": None, "eta_local": None,
+               **{k: None for k in RANGE_KEYS},
                "eta_note": None, "shore_lat": lat, "shore_lon": lon,
-               "method": tt.METHOD_LABEL, "label": UNOFFICIAL_LABEL,
+               "method": METHOD_LABEL, "label": UNOFFICIAL_LABEL,
                "event_id": event["event_id"], "origin_time_utc": event.get("origin_time"),
                "data_as_of_utc": event.get("updated")}
         if best is None:
             row["eta_note"] = "not reached by the model grid"
         else:
             v, c = best
-            unc = eta_uncertainty_min(v, wclass)
-            row.update(eta_minutes=round(v, 1), eta_uncertainty_minutes=round(unc, 0),
-                       shore_lat=c["lat"], shore_lon=c["lon"], grid=c["grid"],
+            zone = p.get("time_zone") or DISPLAY_ZONE.get(p.get("state") or "")
+            row.update(range_fields(v, env, wclass, origin, zone, p.get("country"), first))
+            row.update(shore_lat=c["lat"], shore_lon=c["lon"], grid=c["grid"],
                        wet_cell_distance_m=c["distance_m"], wet_cell_far=bool(c["distance_m"] > sites_mod.FAR_FLAG_M))
             if origin is None:
                 row["eta_note"] = "origin time not reported; only minutes after origin are available"
-            else:
-                arr = origin + timedelta(minutes=v)
-                row["eta_utc"] = iso(arr)
-                row["eta_earliest_utc"] = iso(arr - timedelta(minutes=unc))
-                row["eta_latest_utc"] = iso(arr + timedelta(minutes=unc))
-                zone = p.get("time_zone") or DISPLAY_ZONE.get(p.get("state") or "")
-                if zone:
-                    row["eta_local"] = local_text(arr, zone, p.get("country"))
             notes = []
             if row["wet_cell_far"]:
                 notes.append("nearest tidal-water cell is more than 5 km from the site boundary")
@@ -245,7 +375,7 @@ def site_etas(sol: dict, event: dict) -> list[dict]:
 
 CSV_COLUMNS = ["site_id", "name", "name_full", "area_type", "state", "admin_area", "water_class",
                "eta_utc", "eta_earliest_utc", "eta_latest_utc", "eta_local",
-               "eta_minutes", "eta_uncertainty_minutes", "eta_scope", "eta_note",
+               "eta_minutes", "eta_uncertainty_minutes", *RANGE_KEYS, "eta_scope", "eta_note",
                "shore_lat", "shore_lon", "grid", "wet_cell_distance_m", "wet_cell_far", "country", "time_zone",
                "method", "label", "event_id", "origin_time_utc", "data_as_of_utc", "source", "tier"]
 
@@ -274,10 +404,17 @@ def validate(sol: dict, event: dict, fixture: Path | None = None) -> dict | None
                 model = origin + timedelta(minutes=v)
                 r["model_utc"] = iso(model)
                 # official is None when the fixture has no arrival time: that raises TypeError today, unchanged
-                error_min = round((model - official).total_seconds() / 60.0, 1)  # ty: ignore[unsupported-operator]
+                err_s = (model - official).total_seconds()  # ty: ignore[unsupported-operator]
+                error_min = round(err_s / 60.0, 1)
                 r["error_min"] = error_min
                 kind = "sheltered" if s["group"] in SHELTERED_GROUPS else "open"
-                r["inside_stated_range"] = bool(abs(error_min) <= eta_uncertainty_min(v, kind))
+                early, late, basis = arrival_bounds(v, _env_at(sol, gname, i, j), kind,
+                                                    _field_at(sol, "first", gname, i, j))
+                off_min = v - err_s / 60.0   # official time in minutes after origin (no second None operation)
+                r.update(model_earliest_utc=iso(origin + timedelta(minutes=early)),
+                         model_latest_utc=iso(origin + timedelta(minutes=late)), early_basis=basis,
+                         inside_stated_range=bool(early <= off_min <= late),
+                         official_before_earliest=bool(off_min < early))
         rows.append(r)
         if r["error_min"] is not None:
             groups.setdefault(s["group"], []).append(r["error_min"])
@@ -308,7 +445,9 @@ def validate(sol: dict, event: dict, fixture: Path | None = None) -> dict | None
     return {"official_source_url": raw.get("source_url"), "official_retrieved_at": raw.get("retrieved_at_utc"),
             "official_note": "NTWC forecast arrival times are quantized to 5 minutes and use NTWC's own origin time",
             "error_sign": "model minus official, minutes; negative means the model arrives earlier",
-            "model_method": tt.METHOD_LABEL, "sites_compared": len(scored), "sites_in_fixture": len(rows),
+            "model_method": METHOD_LABEL, "range_rule": RANGE_METHOD,
+            "sites_compared": len(scored), "sites_in_fixture": len(rows),
+            "official_before_earliest": sum(1 for r in scored if r.get("official_before_earliest")),
             "share_inside_stated_eta_range": round(float(np.mean([r["inside_stated_range"] for r in scored])), 2) if scored else None,
             "combined": combined, "by_group": by_group, "sites": rows}
 
@@ -328,7 +467,8 @@ def run(event: dict, out_dir: Path = paths.OUT, log=print) -> dict:
     feats = [{"type": "Feature", "id": r["site_id"], "properties": r,
               "geometry": {"type": "Point", "coordinates": [r["shore_lon"], r["shore_lat"]]}} for r in rows]
     meta = {"event_id": event["event_id"], "origin_time": event.get("origin_time"),
-            "data_as_of": event.get("updated"), "method": tt.METHOD_LABEL, "label": UNOFFICIAL_LABEL,
+            "data_as_of": event.get("updated"), "method": METHOD_LABEL, "label": UNOFFICIAL_LABEL,
+            "range_rule": RANGE_METHOD,
             "eta_definition": "earliest modelled first arrival along the site's shoreline, if a tsunami was generated",
             "site_source": sites_mod.SOURCE, "site_sources": [sites_mod.SOURCE, sites_mod.SOURCE_BC]}
     (out_dir / "eta_sites.geojson").write_text(
@@ -365,6 +505,10 @@ def run(event: dict, out_dir: Path = paths.OUT, log=print) -> dict:
     run_meta = {**meta, "source_patch": {"planes": sol["planes"], "source_cells": sol["source_cells"],
                                          "note": sol["source_note"], "scaling": rupture.SCALING_CITATION,
                                          "plane_choice": "union of both nodal planes" if len(sol["planes"]) > 1 else "single"},
+                "envelope": {"planes": sol["envelope_planes"], "cells": sol["envelope_cells"],
+                             "note": sol["envelope_note"], "scaling": rupture.ENVELOPE_CITATION,
+                             "rule": "union of a magnitude-only disc and, when present, the nodal-plane lines"},
+                "source_outside_grid": sol["outside_grid"],
                 "grids": {"A": {"file": "eta_grid_A.nc", "bbox": ga.bbox(), "lon_axis": "0_360", "cell_arcsec": 120},
                           "B": {"file": "eta_grid_B.nc", "bbox": gb.bbox(), "lon_axis": "-180_180", "cell_arcsec": 15}},
                 "sites_total": len(rows), "sites_with_eta": sum(r["eta_minutes"] is not None for r in rows),

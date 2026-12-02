@@ -425,11 +425,13 @@ class Hub:
             else:
                 note = "no open event"   # unchanged wording while the first run is pending
             base = assemble.read_json(paths.SITES_GEOJSON, EMPTY_FC)
+            from ..pipeline import eta_run   # lazy, as in recompute_model: heavy imports
             feats = []
             for f in base["features"]:
                 lon, lat = f["geometry"]["coordinates"]
                 p = {**f["properties"], "eta_minutes": None, "eta_uncertainty_minutes": None, "eta_utc": None,
                      "eta_earliest_utc": None, "eta_latest_utc": None, "eta_local": None,
+                     **{k: None for k in eta_run.RANGE_KEYS},
                      "eta_note": note, "shore_lat": lat, "shore_lon": lon,
                      "label": precedence.UNOFFICIAL_LABEL}
                 feats.append({"type": "Feature", "id": p["site_id"], "properties": p, "geometry": f["geometry"]})
@@ -446,6 +448,9 @@ class Hub:
                                       official_by_code=self._official_series(), ledger_levels=ledger_levels)
             st["model_error"] = self.model_error
             st["model_status"] = self.model_status   # export_static writes this same payload
+            # How much of the rupture source lay outside grid A in this run (lane V revision): null with no
+            # model run. The run still seeds every in-grid cell; this says what it could not seed.
+            st["model_source_outside_grid"] = ((self.eta or {}).get("meta") or {}).get("source_outside_grid")
             st["coastal_alerts"] = self.coastal
             if self.ledger is not None:
                 from . import series
