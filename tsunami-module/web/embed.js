@@ -3091,15 +3091,17 @@ export function mount(element, options) {
       if (p.visible && p.x >= 0 && p.y >= 0 && p.x <= size.w && p.y <= size.h) marks.push({ x: p.x, y: p.y });
     }
     const box = { w: elEpiCue.offsetWidth, h: elEpiCue.offsetHeight };
-    let at = layoutCues([{ at: cue.at, side: cue.side, w: box.w, h: box.h }], free.safeRect, marks)[0];
+    const place = (rect) => layoutCues([{ at: cue.at, side: cue.side, w: box.w, h: box.h }], rect, marks)[0];
     // The phone's Globe cell hangs under the control row, outside the free area: a cue
-    // that meets it steps down clear of it (lib/globeview.js cueClearOfCell). The map's
-    // padding is not changed. No switch (the flat page): nothing to clear.
+    // laid out on it is laid out again in a rect cut back from it, so the layout's mark
+    // test sees the final place (lib/globeview.js placeCueClearOfCell). The map's
+    // padding is not changed. No switch (the flat page): the layout as it is.
+    let at;
     if (globeBtn && G && !globeBtn.hidden) {
       const mr = elMap.getBoundingClientRect();
       const gr = globeBtn.getBoundingClientRect();
-      at = G.cueClearOfCell(at, box, { x: gr.left - mr.left, y: gr.top - mr.top, w: gr.width, h: gr.height }, free.safeRect);
-    }
+      at = G.placeCueClearOfCell(place, free.safeRect, cue.side, box, { x: gr.left - mr.left, y: gr.top - mr.top, w: gr.width, h: gr.height });
+    } else at = place(free.safeRect);
     placeAt(elEpiCue, at.x, at.y);
   }
 

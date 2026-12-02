@@ -763,19 +763,53 @@ export function tapRadiusOnGlobe(px, P, reachPx = 56) {
 // The epicentre cue and the phone's Globe cell (g2-critic-2 CHANGES 2). On the phone
 // row the cell hangs under the row's right end, out of the row's flow, so the free
 // area (and with it the map's padding) does not know it, and a cue on the safe rect's
-// top or right edge can sit under it (44 x 24 px at 320 px wide). A cue that meets the
-// cell moves straight down until it clears the cell by `gap` px (the row's cell gap;
-// at 320 px the 24 px of overlap plus 4), held inside the safe rect. Nothing else
-// moves; the padding is untouched.
-//   at: the cue's top-left { x, y }; box: { w, h }; cell, rect: { x, y, w, h } in
-//   the map's pixels (cell null or empty: no cell). Returns { x, y }.
-export function cueClearOfCell(at, box, cell, rect, gap = 4) {
+// top or right edge can sit under it (44 x 24 px at 320 px wide). The rect the cue is
+// laid out in (lib/mapview.js layoutCues) is cut back from the cell before the layout,
+// so the layout's own mark test sees the final place (review round 1): on the left or
+// right edge the strip starts `gap` px (the row's cell gap) below the cell, or ends
+// above it; on the top or bottom edge it stops `gap` px short of the cell's side. A
+// strip that would no longer hold the cue is left whole. Nothing else moves; the
+// padding is untouched.
+//   rect: the safe rect; side: the cue's edge; box: { w, h }; cell: { x, y, w, h } in
+//   the map's pixels (null or empty: no cell). Returns a rect (rect itself when unchanged).
+export function cueRectClearOfCell(rect, side, box, cell, gap = 4) {
+  if (!rect || !box || !cell || !(cell.w > 0) || !(cell.h > 0)) return rect;
+  const vertical = side === "left" || side === "right";
+  const sx = side === "right" ? rect.x + rect.w - box.w : rect.x;
+  const sy = side === "bottom" ? rect.y + rect.h - box.h : rect.y;
+  // The strip the cue can take along its edge.
+  const strip = vertical ? { x: sx, y: rect.y, w: box.w, h: rect.h } : { x: rect.x, y: sy, w: rect.w, h: box.h };
+  const meets = strip.x < cell.x + cell.w && strip.x + strip.w > cell.x && strip.y < cell.y + cell.h && strip.y + strip.h > cell.y;
+  if (!meets) return rect;
+  let out;
+  if (vertical) {
+    const below = cell.y + cell.h / 2 < rect.y + rect.h / 2;
+    const top = below ? Math.max(rect.y, cell.y + cell.h + gap) : rect.y;
+    const bottom = below ? rect.y + rect.h : Math.min(rect.y + rect.h, cell.y - gap);
+    out = { x: rect.x, y: top, w: rect.w, h: bottom - top };
+    if (out.h < box.h) return rect;
+  } else {
+    const before = cell.x + cell.w / 2 > rect.x + rect.w / 2;
+    const left = before ? rect.x : Math.max(rect.x, cell.x + cell.w + gap);
+    const right = before ? Math.min(rect.x + rect.w, cell.x - gap) : rect.x + rect.w;
+    out = { x: left, y: rect.y, w: right - left, h: rect.h };
+    if (out.w < box.w) return rect;
+  }
+  return out;
+}
+
+// The cue's place with the cell in mind: `place(rect)` is the page's layout
+// (layoutCues on the marks, returning the top-left { x, y }). A place clear of the
+// cell is kept exactly (so wherever the cue never meets the cell, 360 px and wider
+// as measured, nothing changes); one that meets it is laid out again in
+// cueRectClearOfCell's rect, so the mark test runs on the final place.
+export function placeCueClearOfCell(place, rect, side, box, cell, gap = 4) {
+  const at = place(rect);
   if (!at || !box || !cell || !(cell.w > 0) || !(cell.h > 0)) return at;
   const meets = at.x < cell.x + cell.w && at.x + box.w > cell.x && at.y < cell.y + cell.h && at.y + box.h > cell.y;
   if (!meets) return at;
-  let y = cell.y + cell.h + gap;
-  if (rect) y = Math.min(y, rect.y + rect.h - box.h);
-  return { x: at.x, y: Math.max(at.y, y) };
+  const cut = cueRectClearOfCell(rect, side, box, cell, gap);
+  return cut === rect ? at : place(cut);
 }
 
 // ---- the switch and the fallback (the option and the words are in lib/data.js) -------
