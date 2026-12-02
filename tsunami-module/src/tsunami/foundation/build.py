@@ -101,7 +101,9 @@ def _depth_tile_rows(source_rows: dict) -> list[dict]:
     try:
         return basemap.manifest_rows(paths.BASEMAP / "tiles", source_rows)
     except RuntimeError as exc:
-        print(f"WARNING: no manifest rows for the depth tile sets: {exc}", file=sys.stderr)
+        print("WARNING: the manifest is written WITHOUT its depth tile-set rows because a receipt or source row "
+              f"is bad: {exc}. Rerun stage 2 (python -m tsunami.foundation.basemap --stage 2) or call "
+              "basemap.update_manifest() to restore the rows.", file=sys.stderr)
         return []
 
 

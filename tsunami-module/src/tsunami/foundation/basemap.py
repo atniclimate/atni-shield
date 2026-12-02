@@ -36,6 +36,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import time
 from collections import OrderedDict
@@ -576,6 +577,10 @@ def stage1(sets=SET_ORDER, cache: Path = TILECACHE, workers: int = 8, force: boo
         if force or old != now_fp[s]:
             resample.add(s)
         record[s] = {"fingerprint": now_fp[s], "complete": False, "sampled_at": None}
+    # A set that is resampled starts from an empty cache folder: its old samples were made from other sources,
+    # and left in place they would pass for current if this run were interrupted and rerun without --force.
+    for s in sorted(resample):
+        shutil.rmtree(cache / s, ignore_errors=True)
     _write_cache_record(cache, record)                    # before sampling, so an interrupted run resumes cleanly
     tasks = []
     for s in sets:
@@ -753,7 +758,7 @@ def read_receipt(tiles_root: Path, set_id: str) -> dict:
         raise RuntimeError(f"tile set {set_id} has no readable receipt at {p} ({exc}); run stage 2") from None
     d = describe_set(set_id, tiles_root)
     if rc.get("tiles") != d["count"] or rc.get("bytes") != d["bytes"] or rc.get("sha256") != set_sha256(set_id, tiles_root):
-        raise RuntimeError(f"the tiles of {set_id} on disk are not the ones their receipt describes; run stage 2")
+        raise RuntimeError(f"the tiles of {set_id} on disk are not the ones their receipt describes ({p}); run stage 2")
     return rc
 
 
