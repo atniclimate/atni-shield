@@ -3174,7 +3174,7 @@ export function mount(element, options) {
     // The button's name is its own visible words plus what a press does (WCAG 2.5.3:
     // the visible label is in the name), so there is no aria-label to drift from them.
     const words = ev.magnitudeText + ", off the map to the " + cue.direction;
-    const turn = cueTurn(cue, curved);
+    const turn = cueTurn(cue, curved, free.safeRect);
     if (S.epiCueKey !== words + "|" + cue.side + "|" + turn) {
       S.epiCueKey = words + "|" + cue.side + "|" + turn;
       const arrow = svgIcon(ICON.chevron);
@@ -3205,11 +3205,18 @@ export function mount(element, options) {
     placeAt(elEpiCue, at.x, at.y);
   }
 
-  // The chevron's turn for a cue, in degrees (it points down at 0). Flat: by the side it
-  // sits on, as it always has. Globe: along the cue's own angle, so the arrow and the
-  // word share one 45 degree sector (gate G4).
-  function cueTurn(cue, curved) {
+  // The chevron's turn for a cue, in degrees (it points down at 0), along the line from the
+  // middle of `rect` (the safe rect the cue was made on) toward the point, so the arrow and
+  // the word share one 45 degree sector on both maps (gate G4). Globe: the cue's own angle.
+  // Flat: lib/mapview.js edgeCue names its word from that same line (the rect's centre to
+  // the point's pixel), so the angle is read from cue.x and cue.y. A cue with neither
+  // (none today) keeps the old turn by its side.
+  function cueTurn(cue, curved, rect) {
     if (curved && typeof cue.angle === "number") return Math.round(cue.angle * 180 / Math.PI - 90);
+    if (rect && typeof cue.x === "number" && typeof cue.y === "number") {
+      const a = Math.atan2(cue.y - (rect.y + rect.h / 2), cue.x - (rect.x + rect.w / 2));
+      return Math.round(a * 180 / Math.PI - 90);
+    }
     return { left: 90, right: -90, top: 180, bottom: 0 }[cue.side] || 0;
   }
 
@@ -3516,7 +3523,7 @@ export function mount(element, options) {
     if (!cue) return;
     elReadout.hidden = true;
     const arrow = svgIcon(ICON.chevron);
-    arrow.style.transform = "rotate(" + cueTurn(cue, curved) + "deg)";
+    arrow.style.transform = "rotate(" + cueTurn(cue, curved, free.safeRect) + "deg)";
     setKids(elEdgePointer, arrow, h("span", null, h("b", null, placeName(v)), h("span", null, "off the map to the " + cue.direction)));
     elEdgePointer.hidden = false;
     const r = free.safeRect;
