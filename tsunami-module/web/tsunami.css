@@ -759,6 +759,8 @@
    (embed.js C.hazard and the me-dot); they have no token of their own. */
 .tsu-root .tsu-sw-hazard::before { width: 16px; height: 11px; border: 1.5px dashed var(--tsu-ink); background: rgba(232,236,240,0.12); }
 .tsu-root .tsu-sw-me::before { width: 11px; height: 11px; border-radius: 50%; background: #3B82F6; border: 2px solid #FFFFFF; }
+/* Shaded sea floor: shelf to deep, the baked ramp's ends from basemap.depth_swatch (set by embed.js renderLegend). */
+.tsu-root .tsu-sw-depth::before { width: 16px; height: 11px; border: 1px solid #8A94A6; background: linear-gradient(to right, var(--tsu-depth-shelf), var(--tsu-depth-deep)); }
 /* Building outlines (lib/buildings.js): ink only, like the hazard zones. The mark
    is said by fill strength and a dashed edge, and in words beside the swatch. */
 .tsu-root .tsu-sw-bld::before { width: 16px; height: 11px; border: 1px solid rgba(232,236,240,0.55); background: rgba(232,236,240,0.1); }

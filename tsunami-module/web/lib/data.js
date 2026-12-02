@@ -23,10 +23,19 @@ export function endpointUrl(apiBase, name, isStatic) {
   return trimBase(apiBase) + "/" + name + (isStatic ? ".json" : "");
 }
 
-// Resolve a path that a payload gives relative to apiBase (basemap images).
+// Resolve a path that a payload gives relative to apiBase (depth tiles, archives).
 export function relativeToBase(apiBase, path) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.charAt(0) === "/") return path;
   return trimBase(apiBase) + "/" + path;
+}
+
+// The absolute address template of a tile set (a raster source's "tiles") from a
+// path the payload gives relative to apiBase, resolved against the page's own
+// address (baseURI). The URL parser writes "{" and "}" as %7B and %7D, and MapLibre
+// fills only the literal {z}, {x} and {y}, so those three are put back.
+export function tileTemplateUrl(apiBase, template, baseURI) {
+  const href = new URL(relativeToBase(apiBase, template), baseURI).href;
+  return href.replace(/%7[Bb]([zxy])%7[Dd]/g, "{$1}");
 }
 
 // The data folder a standalone page may take from its own address bar

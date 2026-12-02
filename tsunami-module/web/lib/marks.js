@@ -27,11 +27,12 @@ import { WINDOW_LEAD, arrivalWindow, clockCheck, modelWords, windowOn, windowSta
 export const MARK_ZOOM = { rings: 4.5, gauges: 5, basin: 4.5, tapTarget: 6 };
 
 // The map's colour constants (MapLibre cannot read CSS custom properties).
-// Values are the frozen A-calm tokens. Land is the lightest flat surface and
-// the sea is darker and textured, so a pale shallow shelf is never taken for
-// land and the red front never seems to cross land. `ocean` is the dimmed
-// shaded depth's own deep-water colour at its edge, so the straight edge of
-// the image does not show.
+// Values are the frozen A-calm tokens. Land is one flat grey with no texture
+// and the sea is the shaded depth, so the red front never seems to cross land.
+// With the depth ramp of the tile sets (G1) shallow water may be lighter than
+// land: the coast is told by texture and tone together, not by land being the
+// lightest surface. `ocean` is the map's background: it shows only where no
+// depth tile is drawn (before the first tiles arrive, or with no depth list).
 export const MAP_COLOURS = {
   ocean: "#09141E",
   land: "#2A3138",
@@ -56,16 +57,69 @@ export const MAP_COLOURS = {
   }
 };
 
-// The shaded depth under the marks, at the strength the page had before the
-// design pass (owner, 2026-11-30: "restore the bathymetry"). It stays on at
-// every zoom; the marks carry their own dark casings.
-export const SHELF_PAINT = {
-  "raster-opacity": 0.85,
-  "raster-fade-duration": 0
-};
-
 const ACTION = ["watch", "advisory", "warning"];
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
+
+// ---- the shaded sea-floor depth (raster tile sets, G1_CONTRACT section 3) ------------
+
+// The depth under the marks. The tile colour is the final colour on screen (the
+// tiles are opaque and the sets do not overlap in zoom), so opacity is 1. It stays
+// on at every zoom; the marks carry their own dark casings. A new tile fades in
+// over MapLibre's default 300 ms, or appears at once when the reader asks for
+// reduced motion.
+export function depthPaint(reducedMotion) {
+  return { "raster-opacity": 1, "raster-fade-duration": reducedMotion ? 0 : 300 };
+}
+
+// [west, south, east, north] in degrees as a raster source takes it, or null.
+function depthBounds(b) {
+  if (!Array.isArray(b) || b.length !== 4 || !b.every(finite)) return null;
+  const [w, s, e, n] = b;
+  if (!(w >= -180 && w < e && e <= 180 && s >= -90 && s < n && n <= 90)) return null;
+  return [w, s, e, n];
+}
+
+// One raster source and one raster layer per entry of the basemap's "depth" list,
+// in list order (the first is drawn lowest): [{ id, source, layer }], ids
+// "depth-0", "depth-1", ... An entry is { tiles, tileSize, minzoom, maxzoom,
+// bounds? } with "tiles" an address template relative to the data folder;
+// `resolve(tiles)` gives the absolute template, or null when the page must not ask
+// for it (another host), and then the entry is left out. An entry with no tiles,
+// a zoom range that is not one, or a "bounds" that is not a box is left out too:
+// without its bounds a set asks for tiles it does not have. No list or an empty
+// one gives [] (nothing drawn), as an empty "bathymetry" did.
+//   opts: { reducedMotion }
+export function depthLayerSpecs(basemap, resolve, opts = {}) {
+  const list = basemap && typeof basemap === "object" && Array.isArray(basemap.depth) ? basemap.depth : [];
+  const credit = basemap && typeof basemap.attribution === "string" && basemap.attribution.trim() ? basemap.attribution.trim() : null;
+  const out = [];
+  if (typeof resolve !== "function") return out;
+  for (const d of list) {
+    if (!d || typeof d !== "object" || typeof d.tiles !== "string" || !d.tiles.trim()) continue;
+    const source = { type: "raster" };
+    if (finite(d.tileSize) && d.tileSize > 0) source.tileSize = d.tileSize;
+    if (finite(d.minzoom)) source.minzoom = d.minzoom;
+    if (finite(d.maxzoom)) source.maxzoom = d.maxzoom;
+    if (source.minzoom !== undefined && source.maxzoom !== undefined && source.minzoom > source.maxzoom) continue;
+    if (d.bounds !== undefined && d.bounds !== null) {
+      const b = depthBounds(d.bounds);
+      if (!b) continue;
+      source.bounds = b;
+    }
+    let url = null;
+    try {
+      url = resolve(d.tiles.trim());
+    } catch (err) {
+      url = null;
+    }
+    if (typeof url !== "string" || !url) continue;
+    source.tiles = [url];
+    if (credit) source.attribution = credit;
+    const id = "depth-" + out.length;
+    out.push({ id, source, layer: { id, type: "raster", source: id, paint: depthPaint(!!opts.reducedMotion) } });
+  }
+  return out;
+}
 
 // ---- what each mark says ---------------------------------------------------------
 

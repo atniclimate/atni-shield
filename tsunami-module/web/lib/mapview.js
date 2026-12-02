@@ -9,7 +9,7 @@
 // [[west, south], [east, north]] on the 0..360 axis, which never wraps for
 // this basin (160 E to 115 W), as lib/wavefront.js bounds360 gives them.
 
-import { bounds360, lon360 } from "./wavefront.js";
+import { bounds360, lon360, payloadBox } from "./wavefront.js";
 
 export const TILE = 512;
 
@@ -413,12 +413,42 @@ export function clampCentre(lngLat, domain) {
   return [wrapNear(lon180(lon), lngLat[0]), lat];
 }
 
+// The box the page's view limit holds the centre in (clampCentre): the basemap's
+// "view" box when the payload has a valid one (0..360, west < east), else the
+// modelled area, else the fallback area. clampCentre is the same maths for either;
+// the page's zoom floor stays fitted on the modelled area (embed.js applyViewLimit).
+export function viewLimitBox(basemap, domain) {
+  return payloadBox(basemap && typeof basemap === "object" ? basemap.view : null) || domain || FALLBACK_DOMAIN;
+}
+
 // The zoom floor: the whole modelled area fits the free area with room to
 // spare (0.6 zoom), and no further, so the reader never loses the basin
 // among world copies. Never below 0.
 export function zoomFloor(domain, mapSize, insets) {
   const cam = fitCamera(domain || FALLBACK_DOMAIN, mapSize, insets, { maxZoom: 22, minZoom: -2 });
   return cam ? Math.max(0, cam.zoom - 0.6) : 0.6;
+}
+
+// The flat map's hold at the top and bottom of the world: the latitude of the
+// free-area centre (the point clampCentre holds) limited so the map's top edge never
+// passes 85.0511 N and its bottom edge never passes 85.0511 S at `zoom`, for a map
+// `mapH` px tall with the map's `padding` (top and bottom). A latitude already inside
+// comes back unchanged; a map taller than the world gets the world centred in it.
+// Web Mercator only: a curved projection has no such edge (embed.js S.holdWorldEdge).
+export function holdInsideWorld(lat, zoom, mapH, padding) {
+  if (!finite(lat) || !finite(zoom) || !finite(mapH) || mapH <= 0) return lat;
+  const top = padding && finite(padding.top) ? padding.top : 0;
+  const bottom = padding && finite(padding.bottom) ? padding.bottom : 0;
+  const world = TILE * Math.pow(2, zoom);
+  const up = (mapH + top - bottom) / 2;
+  const down = (mapH - top + bottom) / 2;
+  if (mapH >= world) return latOfMercY(((world - mapH) / 2 + up) / world);
+  const lo = up / world;
+  const hi = 1 - down / world;
+  const y = mercY(lat);
+  if (y < lo) return latOfMercY(lo);
+  if (y > hi) return latOfMercY(hi);
+  return lat;
 }
 
 // ---- the modelled area: its drawn edge and the Basin view ---------------------------

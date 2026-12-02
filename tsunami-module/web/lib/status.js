@@ -934,6 +934,40 @@ export function eventView(state) {
   };
 }
 
+// Who the shaded sea-floor depth comes from: the Sources credit below and the Key's
+// depth line say it in the same words.
+export const DEPTH_CREDIT = "NOAA NCEI ETOPO 2022";
+
+// One note from the basemap payload, as plain words: a string of 400 characters or
+// fewer after its spaces are tidied, else "" (nothing is ever written in its place).
+function basemapNote(basemap, key) {
+  const v = basemap && typeof basemap === "object" ? basemap[key] : null;
+  const raw = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+  return raw.length > 400 ? "" : raw;
+}
+
+// The Key's line for the shaded depth: the credit, then the basemap's own note
+// ("depth_note": display only, not used by the wave model) when the payload has one,
+// then, only while the map is curved, "depth_note_north" (on the globe the shading
+// north of 85 N is stretched; on the flat map nothing north of 85 N is shown). Only
+// the payload's words are used; with no note the credit stands alone.
+export function depthKeyText(basemap, curved = false) {
+  const note = basemapNote(basemap, "depth_note");
+  const north = curved === true ? basemapNote(basemap, "depth_note_north") : "";
+  return "Shaded sea floor: depth from " + DEPTH_CREDIT + "." + (note ? " " + note : "") + (north ? " " + north : "");
+}
+
+// The Key's depth swatch: the shallowest and deepest colours of the ramp the tiles were
+// baked with ("depth_swatch": ["#shelf", "#deep"], written by the bake), so the Key
+// follows the tiles when the ramp changes. Only #RGB or #RRGGBB colours are taken; any
+// other shape gives null and the Key draws no swatch box.
+export function depthSwatch(basemap) {
+  const v = basemap && typeof basemap === "object" ? basemap.depth_swatch : null;
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const hex = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+  return v.every((c) => typeof c === "string" && hex.test(c)) ? [v[0], v[1]] : null;
+}
+
 export const ATTRIBUTIONS = [
   "USGS Earthquake Hazards Program (earthquake record)",
   "NOAA National Tsunami Warning Center (official bulletins)",
@@ -941,7 +975,7 @@ export const ATTRIBUTIONS = [
   "Environment and Climate Change Canada (weather alerts for British Columbia; contains information licensed under the Open Government Licence - Canada)",
   "NOAA CO-OPS (tide gauges)",
   "NOAA National Data Buoy Center (DART buoys)",
-  "NOAA NCEI ETOPO 2022 (bathymetry)",
+  DEPTH_CREDIT + " (bathymetry)",
   "Natural Earth (land)",
   "Washington Geological Survey, Washington State Department of Natural Resources (tsunami hazard areas, Digital Data Series 22)",
   "Oregon DOGAMI (tsunami evacuation zones, Open-File Report O-13-19)",

@@ -30,22 +30,22 @@ import { fmtLatLon, fmtNumber, fmtText } from "./lib/format.js";
 import { filterSites, normalizeRegion, regionLabel, siteViews, sortByEta } from "./lib/sites.js";
 import { buildSearchIndex, searchEntries } from "./lib/search.js";
 import {
-  HAZARD_ZONE_CAVEAT, bannerView, dropsModelFiles, eventView, missingLayersText, modelErrorText, noModelView, officialRegionLevel, stationViews, usableState
+  HAZARD_ZONE_CAVEAT, bannerView, depthKeyText, depthSwatch, dropsModelFiles, eventView, missingLayersText, modelErrorText, noModelView, officialRegionLevel, stationViews, usableState
 } from "./lib/status.js";
 import { geoMessage, haversineKm, nearestSite } from "./lib/tracking.js";
 import { sheetReduce, swipeAction, tapRadiusKm, tapText, tsunamiNamedView } from "./lib/ui.js";
 import { coastalKeyRows, coastalSiteIndex, coastalZoneFeatures, ringIndex } from "./lib/coastal.js";
 import {
-  bounds360, clampMinutes, collectionPoints, frontAt, isochroneIndex, landClipBox, lon360, nowMarker, nowMinutes, nowStep
+  bounds360, clampMinutes, collectionPoints, frontAt, insideBox, isochroneIndex, landClipBox, nowMarker, nowMinutes, nowStep, payloadBox
 } from "./lib/wavefront.js";
-import { ONCE, POLLED, endpointUrl, fetchJson, normalizeOptions, relativeToBase, solutionKey } from "./lib/data.js";
+import { ONCE, POLLED, endpointUrl, fetchJson, normalizeOptions, relativeToBase, solutionKey, tileTemplateUrl } from "./lib/data.js";
 import {
-  FADE, MAP_COLOURS, MARK_ZOOM, MODEL_RING_OPACITY, PICK_LAYERS, PICK_REACH, SELECTED_LAYERS, SHELF_PAINT, alsoNearText, gaugeFeatures, grainRadius,
+  FADE, MAP_COLOURS, MARK_ZOOM, MODEL_RING_OPACITY, PICK_LAYERS, PICK_REACH, SELECTED_LAYERS, alsoNearText, depthLayerSpecs, gaugeFeatures, grainRadius,
   keyRows, markCounts, markFeatures, markLayers, markProps, markReach, pickMark, readoutView, selectedFilter, swatchCircles, tapPlan, uncheckedRegions
 } from "./lib/marks.js";
 import {
   FALLBACK_DOMAIN, basinFrame, cameraWithPadding, clampCentre, clickPlan, domainOutline, edgeCue, epicentreFrame, frameCamera, frameState, freeArea,
-  layoutCues, narrowPopupPlace, nudge, placesFrame, project, readoutPlace, refitOnLines, visibleAt, wheelPolicy, wrapNear, zoomFloor
+  holdInsideWorld, layoutCues, narrowPopupPlace, nudge, placesFrame, project, readoutPlace, refitOnLines, viewLimitBox, visibleAt, wheelPolicy, wrapNear, zoomFloor
 } from "./lib/mapview.js";
 import { clockCheck, nameQualifiers, zoneOf } from "./lib/arrivals.js";
 import { timeBarClock } from "./lib/timebar.js";
@@ -214,7 +214,14 @@ export function mount(element, options) {
     mapReady: false,
     popup: null,
     epiMarker: null,
-    bathyIds: [],
+    // The shaded depth's raster layer ids (updateBathymetry) and what they were built from.
+    depthIds: [], depthKey: null,
+    // The view limit's box (lib/mapview.js viewLimitBox) as last applied.
+    limitBox: null, limitKey: null,
+    // The flat map's hold at the top and bottom of the world (lib/mapview.js
+    // holdInsideWorld) in the view limit. The one switch: false while the projection
+    // is curved (the globe has no such edge).
+    holdWorldEdge: true,
     timers: [],
     loading: true,
     fitted: false,
@@ -892,7 +899,7 @@ export function mount(element, options) {
     if (["hazard_zones", "site_areas", "land", "source", "isochrones", "sites", "coastal_zones"].indexOf(name) >= 0) {
       return isObject && Array.isArray(value.features) ? null : "the file holds no list of features";
     }
-    if (name === "basemap") return isObject && (value.land || value.bathymetry) ? null : "the file holds no basemap";
+    if (name === "basemap") return isObject && (value.land || value.bathymetry || Array.isArray(value.depth)) ? null : "the file holds no basemap";
     if (name === "observations") return isObject ? null : "the file could not be used";
     return null;
   }
@@ -1728,8 +1735,11 @@ export function mount(element, options) {
       const lat = pos.coords.latitude;
       const lon = pos.coords.longitude;
       const nearest = nearestSite(S.views, lat, lon);
-      const clip = landClipBox(S.data.land);
-      const outside = !!clip && !(lon360(lon) >= clip[0][0] && lon360(lon) <= clip[1][0] && lat >= clip[0][1] && lat <= clip[1][1]);
+      // Outside the mapped area: the basemap's "home" box (the North Pacific the page
+      // is about), which stays the same when the land is global. A basemap from before
+      // "home" carries land clipped to that box, so its extent stands in.
+      const home = payloadBox(S.data.basemap && S.data.basemap.home) || landClipBox(S.data.land);
+      const outside = !!home && !insideBox(home, lon, lat);
       S.me = { lon, lat };
       updateMe();
       renderLegend();
@@ -1880,7 +1890,11 @@ export function mount(element, options) {
       S.layers.hazard ? ["tsu-sw-hazard", "Dashed outline: official hazard zone (" + HAZARD_ZONE_CAVEAT + ")"] : null,
       ...(S.layers.buildings ? buildingsLegend(bldIndex).map((r) => [r.cls, r.text]) : []),
       ...(S.tilted && buildingsTiltLegend(bldIndex) ? [buildingsTiltLegend(bldIndex)].map((r) => [r.cls, r.text]) : []),
-      S.me ? ["tsu-sw-me", "Blue dot: your location (kept in this browser)"] : null
+      S.me ? ["tsu-sw-me", "Blue dot: your location (kept in this browser)"] : null,
+      // The depth's credit and its note (display only; north of 85 N), while it is drawn,
+      // with the baked ramp's two end colours as its swatch; no swatch box without them.
+      // The second argument says whether the map is curved: the flat map for now.
+      S.depthIds.length ? [depthSwatch(S.data.basemap) ? "tsu-sw-depth" : null, depthKeyText(S.data.basemap, false), depthSwatch(S.data.basemap)] : null
     ].filter(Boolean);
     const sig = JSON.stringify([rows.map((r) => [r.key, r.text, r.countText]), extras, weightSet]);
     if (sig !== S.legendSig) {
@@ -1902,8 +1916,15 @@ export function mount(element, options) {
       }
       if (extras.length) {
         nodes.push(h("p", { class: "tsu-legend-group" }, "Also on the map"));
-        for (const [cls, text] of extras) {
-          nodes.push(h("div", { class: "legend-item" }, h("span", { class: "legend-swatch " + cls, "aria-hidden": "true" }), h("span", { class: "tsu-legend-text" }, text)));
+        // A row may carry two colours for its swatch (the depth ramp's ends), set as custom
+        // properties through the CSSOM; a row with no class has no swatch box.
+        for (const [cls, text, ramp] of extras) {
+          const sw = cls ? h("span", { class: "legend-swatch " + cls, "aria-hidden": "true" }) : null;
+          if (sw && ramp) {
+            sw.style.setProperty("--tsu-depth-shelf", ramp[0]);
+            sw.style.setProperty("--tsu-depth-deep", ramp[1]);
+          }
+          nodes.push(h("div", { class: "legend-item" }, sw, h("span", { class: "tsu-legend-text" }, text)));
         }
       }
       setKids(elLegendItems, nodes);
@@ -2136,8 +2157,8 @@ export function mount(element, options) {
     // Land in its own grey with no outline: the coast is the fill edge, and the 180
     // degree cut in the land layer no longer draws a line across Chukotka.
     // The outer edge of the model lines (lib/mapview.js domainOutline), under the land so
-    // it shows at sea only; solid, on a dark casing. The depth images go under it
-    // (updateBathymetry). Bottom to top: bathy-*, domain-edge-case, domain-edge, land-fill.
+    // it shows at sea only; solid, on a dark casing. The depth tile layers go under it
+    // (updateBathymetry). Bottom to top: depth-*, domain-edge-case, domain-edge, land-fill.
     src("domain-edge");
     map.addLayer({ id: "domain-edge-case", type: "line", source: "domain-edge", paint: { "line-color": C.base, "line-width": 3, "line-opacity": 0.7 } });
     map.addLayer({ id: "domain-edge", type: "line", source: "domain-edge", paint: { "line-color": C.inkFaint, "line-width": 1, "line-opacity": 1 } });
@@ -2261,6 +2282,8 @@ export function mount(element, options) {
       syncResetState();
       if (S.domainFrom !== from) renderLegend();
     }
+    // The basemap's "view" box arriving (or changing) after the lines: the limit again.
+    if (JSON.stringify(viewLimitBox(d.basemap, S.domain)) !== S.limitKey) applyViewLimit();
     // The edge is drawn only from the lines (outside it there are none).
     set("domain-edge", [S.domain, S.domainFrom], () => (S.domainFrom === "lines" ? domainOutline(S.domain) : EMPTY_FC));
     updateMe();
@@ -2283,7 +2306,6 @@ export function mount(element, options) {
     updateEpiCue();
   }
 
-  // The shaded depth (lib/marks.js SHELF_PAINT).
   // True when a path resolves to the host this page came from.
   function ownHost(url) {
     try {
@@ -2293,26 +2315,33 @@ export function mount(element, options) {
     }
   }
 
+  // The shaded sea-floor depth: one raster tile source and layer per entry of the
+  // basemap's "depth" list (lib/marks.js depthLayerSpecs), each under the domain edge,
+  // so under the land fill and every mark. Tiles only from this page's own host; none
+  // with preloaded data (a page that asks for nothing). No list, or an empty one (a
+  // basemap from before the tiles has "bathymetry": [] only): nothing drawn.
   function updateBathymetry() {
     const map = S.map;
-    const list = S.data.basemap && Array.isArray(S.data.basemap.bathymetry) ? S.data.basemap.bathymetry : [];
-    const wanted = list.filter((b) => b && typeof b.url === "string" && Array.isArray(b.coordinates) && b.coordinates.length === 4)
-      .filter((b) => !opts.data || /^data:/i.test(b.url))
-      .filter((b) => /^data:/i.test(b.url) || ownHost(relativeToBase(opts.apiBase, b.url)));
-    const key = JSON.stringify(wanted.map((b) => [b.url.slice(0, 200), b.coordinates]));
-    if (key === S.bathyKey) return;
-    S.bathyKey = key;
-    for (const id of S.bathyIds) {
+    const resolve = (tiles) => {
+      const rel = relativeToBase(opts.apiBase, tiles);
+      return ownHost(rel) ? tileTemplateUrl(opts.apiBase, tiles, doc.baseURI) : null;
+    };
+    const specs = opts.data ? [] : depthLayerSpecs(S.data.basemap, resolve, { reducedMotion });
+    const key = JSON.stringify(specs.map((s) => s.source));
+    if (key === S.depthKey) return;
+    S.depthKey = key;
+    for (const id of S.depthIds) {
       if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(id)) map.removeSource(id);
     }
-    S.bathyIds = [];
-    wanted.forEach((b, i) => {
-      const id = "bathy-" + i;
-      map.addSource(id, { type: "image", url: new URL(relativeToBase(opts.apiBase, b.url), doc.baseURI).href, coordinates: b.coordinates });
-      map.addLayer({ id, type: "raster", source: id, paint: Object.assign({}, SHELF_PAINT) }, "domain-edge-case");
-      S.bathyIds.push(id);
-    });
+    S.depthIds = [];
+    // In list order, each one under the domain edge: the first drawn lowest.
+    for (const s of specs) {
+      map.addSource(s.id, s.source);
+      map.addLayer(s.layer, "domain-edge-case");
+      S.depthIds.push(s.id);
+    }
+    renderLegend();
   }
 
   // Building outlines (lib/buildings.js): the archive source and its layers, added the
@@ -2636,12 +2665,17 @@ export function mount(element, options) {
   }
 
   // The view limit (replaces setMaxBounds, which forced the phone's opening zoom): the
-  // centre of the free area stays in the modelled area, and the zoom floor lets the
-  // reader see the whole ocean and a little more. `cap` keeps the floor at or below a
-  // view the page is about to show.
+  // centre of the free area stays in the limit box, the basemap's "view" when it has one
+  // (120 E to 70 W, 20 S to 72 N), else the modelled area (lib/mapview.js viewLimitBox).
+  // The zoom floor still fits the modelled area, so the reader sees the whole ocean and
+  // a little more: fitted on the wider box it would fall to 0.03 on a 390 px phone,
+  // where the world is 523 px tall in an 844 px map. `cap` keeps the floor at or below
+  // a view the page is about to show.
   function applyViewLimit(cap) {
     if (!S.mapReady) return;
     const map = S.map;
+    S.limitBox = viewLimitBox(S.data.basemap, S.domain);
+    S.limitKey = JSON.stringify(S.limitBox);
     const M = S.free ? { size: { w: elMap.clientWidth, h: elMap.clientHeight }, free: S.free } : measureFree();
     let floor = zoomFloor(S.domain, M.size, M.free.insets);
     if (typeof cap === "number") floor = Math.min(floor, cap);
@@ -2651,8 +2685,12 @@ export function mount(element, options) {
       S.constrained = true;
       // This replaces MapLibre's own constraint, so it clamps the zoom as well.
       map.setTransformConstrain((center, zoom) => {
-        const c = clampCentre([center.lng, center.lat], S.domain);
-        return { center: new S.lib.LngLat(c[0], c[1]), zoom: Math.min(Math.max(zoom, map.getMinZoom()), map.getMaxZoom()) };
+        const z = Math.min(Math.max(zoom, map.getMinZoom()), map.getMaxZoom());
+        const c = clampCentre([center.lng, center.lat], S.limitBox || S.domain);
+        // Flat map: after the box, the map's edges stay inside the world (no page-colour
+        // band past 85 N or 85 S). Off while the projection is curved (the switch, in S).
+        const lat = S.holdWorldEdge ? holdInsideWorld(c[1], z, map.getCanvas().clientHeight, map.getPadding()) : c[1];
+        return { center: new S.lib.LngLat(c[0], lat), zoom: z };
       });
     }
   }

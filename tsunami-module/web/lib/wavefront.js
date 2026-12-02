@@ -133,6 +133,29 @@ export function landClipBox(landCollection) {
   return box;
 }
 
+// A box [[west, south], [east, north]] read from a payload ("home", "view" in the
+// basemap), on the 0..360 axis with west < east, or null when it is not one. A box
+// that crosses 0 (east over 360) is refused: the view limit and insideBox read
+// longitudes on the 0..360 axis and cannot hold it.
+export function payloadBox(value) {
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [a, b] = value;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length < 2 || b.length < 2) return null;
+  const [w, s] = a;
+  const [e, n] = b;
+  if (![w, s, e, n].every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+  if (!(w >= 0 && w < e && e <= 360)) return null;
+  if (!(s >= -90 && s < n && n <= 90)) return null;
+  return [[w, s], [e, n]];
+}
+
+// True when [lon, lat] (either longitude axis) lies inside a 0..360 box, edges included.
+export function insideBox(box, lon, lat) {
+  if (!box || !Number.isFinite(lon) || !Number.isFinite(lat)) return false;
+  const l = lon360(lon);
+  return l >= box[0][0] && l <= box[1][0] && lat >= box[0][1] && lat <= box[1][1];
+}
+
 // Grow a box so a single point or a tight cluster still gives a usable view.
 export function padBounds(box, minSpanDeg = 1.5, padShare = 0.12) {
   if (!box) return null;
