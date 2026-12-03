@@ -21,7 +21,13 @@ LEVEL_COLOR = static_map.LEVEL_COLOR
 # Model bands are said by class, never by an official level's name (owner ruling, 2026-12-02); the
 # same mapping as web/lib/levels.js (MODEL_LABEL_LEAD + MODEL_CLASS_WORDS by LEVEL_CLASS).
 BAND_TEXT = {"information": "Model: lower", "advisory": "Model: middle", "warning": "Model: higher"}
-NR = "not reported"
+NR = static_map.NR
+# The relation of the model band to the official level, in the words of the page's comparison table
+# (RELATION_WORDS in web/lib/sectionviews.js): "above" and "below", since "higher" and "lower" are the
+# model's class words. _relation below says "same" more closely where both levels are known.
+RELATION_TEXT = {"model_higher": "Model above official", "model_lower": "Model below official; official stands",
+                 "same": "Same alert rank as official", "no_model": "No model estimate",
+                 "no_official": "No official level reported"}
 
 SOURCES_FOOTER = [
     ("Official tsunami status", "NOAA / NWS National Tsunami Warning Center (tsunami.gov; NWS product pages)"),
@@ -55,6 +61,24 @@ def _level_badge(level) -> str:
     level = level or "not_reported"
     return (f'<span class="lv" style="border-color:{LEVEL_COLOR.get(level, "#555")};color:{LEVEL_COLOR.get(level, "#555")}">'
             f'{html.escape(LEVEL_TEXT.get(level, level))}</span>')
+
+
+def _relation(row: dict) -> str:
+    """The relation cell of one region: the same words as relationWords in web/lib/sectionviews.js.
+    "same" is decided on alert rank (precedence.ALERT_RANK), where no_threat and information both mean
+    that no alert level is reached: beside "Model: lower", either one says that instead of "Same as
+    official"."""
+    rel = row.get("relation")
+    if rel is None or rel == "":
+        return "Relation not reported"
+    if rel == "same":
+        ro, rm = precedence.rank(row.get("official_level")), precedence.rank(row.get("model_band"))
+        if ro is not None and rm is not None:
+            if max(ro, rm) <= precedence.RANK["information"]:
+                return "Same rank: no alert level reached"
+            if ro == rm:
+                return "Same as official"
+    return RELATION_TEXT.get(rel, f"Relation as sent: {rel}")
 
 
 def _amp(p) -> str:
@@ -166,14 +190,12 @@ def render_html(state: dict, sites_fc: dict, observations: dict, images: list[tu
     add("<h2>Official status and model estimate, side by side</h2>"
         "<table><tr><th>Region</th><th>Official level (highest that could apply in the region)</th>"
         "<th>Model band (unofficial)</th><th>Model high-end amplitude</th><th>Relation</th><th>Sites</th></tr>")
-    rel_text = {"model_higher": "MODEL HIGHER than official", "model_lower": "model lower; official stands",
-                "same": "same", "no_model": "no model estimate", "no_official": "no official level"}
     for r in cmp_.get("rows") or []:
         hi = r.get("model_amplitude_high_m")
         add(f"<tr><td>{_e(r['region'])}</td><td>{_level_badge(r['official_level'])}</td>"
             f"<td>{html.escape(BAND_TEXT.get(r.get('model_band'), 'not estimated'))}</td>"
             f"<td>{'up to %.2f m' % hi if hi is not None else 'not estimated'}</td>"
-            f"<td>{html.escape(rel_text.get(r.get('relation'), str(r.get('relation'))))}</td><td>{r.get('sites')}</td></tr>")
+            f"<td>{html.escape(_relation(r))}</td><td>{r.get('sites')}</td></tr>")
     add("</table><div class='note'>The official level always stands. A model band is shown beside it, "
         "never in place of it, and a model band above the official level is not an alert. Model amplitudes are "
         "ranges with at least a factor of 3 either side; the physical method has not been validated against past "

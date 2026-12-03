@@ -129,7 +129,8 @@ def official_lines(official: dict | None) -> tuple[str, str, str]:
     return level, line1, " | ".join(parts)
 
 
-def _header(fig, state: dict, subtitle: str):
+def _header(fig, state: dict, subtitle: str) -> float:
+    """Draw the header lines from the top of the figure; return the figure height left below them."""
     official = state.get("official") or {}
     level, line1, line2 = official_lines(state.get("official"))
     num = official.get("message_number")
@@ -153,6 +154,49 @@ def _header(fig, state: dict, subtitle: str):
             fig.text(0.012, y, part, fontsize=size, fontweight=weight, color=color, va="top")
             y -= size * 0.00235
         y -= 0.004
+    return y
+
+
+TABLE_HEAD = ("No.", "Location", "", "UTC", "Local time", "Range", "Official level")
+TABLE_SIZE = 7.6      # points; _draw_table goes below it only when the table would not fit
+NR = "not reported"
+
+
+def table_cells(k: int, p: dict) -> tuple[str, ...]:
+    """The cells of one table row, whole: nothing is cut, and a missing value reads not reported."""
+    utc = (p.get("eta_utc") or "")[11:16]
+    return (f"{k}.", p["name"], "*" if p.get("water_class") == "sheltered" else "", utc + "Z" if utc else NR,
+            (p.get("eta_local") or "")[11:] or NR, range_text(p, compact=True) or NR,
+            LEVEL_TEXT.get(p.get("official_level"), p.get("official_level") or NR))
+
+
+def _draw_table(ax, cells: list[tuple[str, ...]], y0: float, step: float) -> None:
+    """Draw the heading and one line per row, each column as wide as its widest cell.
+
+    The font is made smaller until every column ends inside `ax`, so the last column (the official
+    level) is never cut at the image edge, whatever the other columns hold.
+    """
+    box = ax.get_window_extent()
+    per_point = ax.figure.dpi / 72.0
+    size = min(TABLE_SIZE, step * box.height / per_point / 1.15)     # lines do not touch
+    ys = [0.972] + [y0 - step * k for k in range(len(cells))]
+    grid = [[ax.text(0.0, y, c, fontsize=size, family="monospace", va="top", color=INK, transform=ax.transAxes)
+             for c in row] for y, row in zip(ys, [TABLE_HEAD] + cells)]
+    while True:
+        widths = [max(t.get_window_extent().width for t in col) for col in zip(*grid)]
+        gap = size * per_point
+        total = sum(widths) + gap * (len(widths) - 1)
+        if total <= box.width:
+            break
+        size *= 0.99 * box.width / total
+        for row in grid:
+            for t in row:
+                t.set_fontsize(size)
+    for row in grid:
+        x = 0.0
+        for t, w in zip(row, widths):
+            t.set_x(x / box.width)
+            x += w + gap
 
 
 def _event_text(event: dict | None) -> str:
@@ -208,7 +252,9 @@ def pnw_map(state: dict, sites_fc: dict, iso_fc: dict, land_fc: dict, out: Path)
         rows.append((p["eta_minutes"], lon, lat, p))
     rows.sort(key=lambda r: r[0])
     fig = plt.figure(figsize=(13, 9.6), dpi=130)
-    ax = fig.add_axes((0.04, 0.05, 0.50, 0.79))
+    left = _header(fig, state, "Travel-time model only: it says WHEN, not WHETHER or HOW BIG. " + _event_text(state.get("event")))
+    height = min(0.84, left - 0.006) - 0.05      # a long official header moves the map and table down, never under it
+    ax = fig.add_axes((0.04, 0.05, 0.36, height))
     ax.set_facecolor(OCEAN)
     _land_patches(ax, land_fc, False, bbox)
     lc = _iso_lines(ax, iso_fc, ("A", "B"), 15, False, bbox)
@@ -225,28 +271,17 @@ def pnw_map(state: dict, sites_fc: dict, iso_fc: dict, land_fc: dict, out: Path)
         lo, hi = lc.get_clim()
         hrs = np.arange(math.ceil(lo / 60), math.floor(hi / 60) + 1)
         cb.set_ticks(list(hrs * 60)); cb.set_ticklabels([str(h) for h in hrs]); cb.ax.tick_params(labelsize=8)
-    tx = fig.add_axes((0.56, 0.05, 0.43, 0.79)); tx.axis("off")
+    tx = fig.add_axes((0.42, 0.05, 0.57, height)); tx.axis("off")
     tx.text(0.0, 1.0, "Modelled earliest arrival, IF a tsunami was generated", fontsize=10, fontweight="bold", va="top")
-    tx.text(0.0, 0.972, "No.  Location                            UTC     Local time     Range              Official level",
-            fontsize=7.6, family="monospace", va="top")
-    y = 0.948
     step = min(0.0235, 0.93 / max(1, len(rows)))
-    for k, (_, lon, lat, p) in enumerate(rows, 1):
-        local = (p.get("eta_local") or "not reported")[11:]
-        rng = range_text(p, compact=True) or "not reported"
-        lvl = LEVEL_TEXT.get(p.get("official_level"), p.get("official_level") or "not reported")
-        mark = "*" if p.get("water_class") == "sheltered" else " "
-        utc = (p.get("eta_utc") or "")[11:16] + "Z"
-        tx.text(0.0, y, f"{k:>2}.  {p['name'][:33]:<33}{mark} {utc:<6}  {local:<12}  {rng:<18} {lvl}",
-                fontsize=7.6, family="monospace", va="top", color=INK)
-        y -= step
+    _draw_table(tx, [table_cells(k, p) for k, (_, _lon, _lat, p) in enumerate(rows, 1)], 0.948, step)
+    y = 0.948 - step * len(rows)
     tx.text(0.0, max(y - 0.01, 0.0),
             "* sheltered inland water: arrival time is less certain there. Sorted by arrival time (UTC)." + NL
             + "US names and areas: US Census Bureau AIANNH; arrival = earliest point on the area's shoreline;" + NL
             + "off-reservation trust lands are in the site CSV. BC: First Nation community locations (Indigenous" + NL
             + "Services Canada, via the ATNI Cascadia Nation registry). BC local time is shown as a UTC offset.",
             fontsize=7, va="top", color="#444")
-    _header(fig, state, "Travel-time model only: it says WHEN, not WHETHER or HOW BIG. " + _event_text(state.get("event")))
     fig.savefig(out, facecolor="white")
     plt.close(fig)
     return out
