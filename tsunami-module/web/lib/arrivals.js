@@ -497,10 +497,11 @@ export function rowBase(view, props, ctx) {
     const cls = levelClassOf(view.modelBand);
     // The fuller words after the visible ones: unofficial, and above which official level
     // (the visible "Model: middle" no longer says "unofficial"; the list's description
-    // carries the footnote once). A stand-in is not above anything: the official level
-    // has no rank, so it says the model is shown in its place.
+    // carries the footnote once). Beside an official level with no rank the model is not
+    // above anything (whether or not it stands in on the map), so it says the model is
+    // shown in its place.
     notes.push({ kind: "model", key: view.modelKey, cls, mark: cls === null ? null : MODEL_MARK_ALT[cls], text: model,
-      more: view.displayIsModel
+      more: levelRank(view.officialLevel) === null
         ? "Unofficial model estimate, shown in place of official " + String(view.officialShort)
         : "Unofficial model estimate, above official " + String(view.officialShort) });
   }
@@ -759,7 +760,7 @@ export function amplitudeProblemText(low, high) {
 // the official level's own name, so they never collide with the model's class words
 // ("Model: higher, above official ADVISORY"; the list filter says "Model above official").
 function relationWords(site) {
-  if (site.displayIsModel) return "stands in: the official level has no rank";
+  if (levelRank(site.officialLevel) === null) return "stands in: the official level has no rank";
   if (site.showBoth) return "above official " + String(site.officialShort);
   if (site.modelLower) return "below official " + String(site.officialShort) + "; the official level stands";
   if (site.relation === "same") return "same as official " + String(site.officialShort);
@@ -833,10 +834,11 @@ export function placeCardView(site, props, ctx) {
       key: site.modelKey,
       // One wording and one colour rule everywhere (art-21): the dashed badge
       // "Model: middle" (the band by class, never an official level's name;
-      // lib/levels.js MODEL_CLASS_WORDS), amber when the model is higher than
-      // official or stands in for it, ink when it is the same or lower.
+      // lib/levels.js MODEL_CLASS_WORDS), in the model's ink (tsunami.css
+      // --tsu-model-ink) when the model is higher than official or stands in for
+      // it, in ink when it is the same or lower.
       badge: modelLabel(site.modelBand) || MODEL_LABEL_LEAD + site.modelBandText,
-      tone: higher ? "amber" : "ink",
+      tone: higher ? "model" : "ink",
       band: site.modelBandText.charAt(0).toUpperCase() + site.modelBandText.slice(1),
       words: relation + ".",
       relation,

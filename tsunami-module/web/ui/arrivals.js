@@ -659,8 +659,9 @@ export function createArrivals(ctx) {
     const a = S.inited && !scopeChanged ? captureAnchor() : null;
     S.m = m;
     S.inited = true;
-    // Faint model marks (lib/winddown.js): the row's model words turn from
-    // amber to muted ink (ui/arrivals.css); nothing else changes.
+    // Faint model marks (lib/winddown.js): the row's model words turn from the
+    // model's ink to muted ink and its mark takes the faint colours (ui/arrivals.css,
+    // tsunami.css); nothing else changes.
     const faint = m.modelFaint === true ? "faint" : "full";
     if (root.getAttribute("data-model") !== faint) root.setAttribute("data-model", faint);
     if (dataChanged) rebuildData();

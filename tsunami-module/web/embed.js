@@ -42,7 +42,7 @@ import {
   MAP_MODE_WORDS, ONCE, POLLED, endpointUrl, fetchJson, globeOffer, normalizeOptions, relativeToBase, solutionKey, tileTemplateUrl
 } from "./lib/data.js";
 import {
-  FADE, MAP_COLOURS, MARK_ZOOM, MODEL_RING_OPACITY, PICK_LAYERS, PICK_REACH, SELECTED_LAYERS, alsoNearText, depthLayerSpecs, gaugeFeatures, grainRadius,
+  FADE, MAP_COLOURS, MARK_ZOOM, MODEL_GAP_OPACITY, MODEL_RING_OPACITY, PICK_LAYERS, PICK_REACH, SELECTED_LAYERS, alsoNearText, depthLayerSpecs, gaugeFeatures, grainRadius,
   keyRows, markCounts, markFeatures, markLayers, markProps, markReach, pickMark, readoutView, selectedFilter, swatchCircles, tapPlan, uncheckedRegions
 } from "./lib/marks.js";
 import {
@@ -320,7 +320,7 @@ export function mount(element, options) {
     // (lib/frontstrength.js), decided once per payload (state, places or lines),
     // never on the tick. frontFor: what it was built from; frontWords: its words;
     // frontKey: [lines, frontInputKey] the result was computed from;
-    // frontPainted: [result, width set] the map was last painted with.
+    // frontPainted: [result, width set, faint] the map was last painted with.
     front: frontStrength(null, [], null), frontFor: [], frontKey: null, frontWords: frontWords(null, null), frontPainted: null
   };
 
@@ -1426,6 +1426,10 @@ export function mount(element, options) {
   }
 
   function renderStatus() {
+    // The banner's and the Key's line swatches follow the map's line: the faint colours
+    // while it is faint, dashed while its strength was not read (tsunami.css).
+    root.classList.toggle("tsu-front-faint", S.fade.faint);
+    root.classList.toggle("tsu-front-unread", !S.front.shown);
     status.update({
       state: S.data.state || null,
       region: S.region,
@@ -2407,7 +2411,8 @@ export function mount(element, options) {
   // ---- layers ---------------------------------------------------------------------------
 
   // Hour lines at basin zoom; every 15 minutes from the coast band. `k` scales
-  // every output (FADE when the model marks are faint).
+  // every output (FADE when the model marks are faint; the wave-front line itself
+  // takes the faint colours instead, paintFrontWidths).
   const isHour = ["==", ["%", ["get", "minutes"], 60], 0];
   const isoOpacity = (k) => ["interpolate", ["linear"], ["zoom"], 4.4, ["case", isHour, 0.5 * k, 0], 5.4, ["case", isHour, 0.5 * k, 0.28 * k]];
 
@@ -2456,10 +2461,13 @@ export function mount(element, options) {
     for (const spec of markLayers({ C, coarse, part: "under" })) map.addLayer(spec);
     // The wave-front line and its casing: colour, width and dash by piece class
     // (paintFrontWidths, lib/frontstrength.js FRONT_COLOURS and FRONT_WIDTHS); until the
-    // first paint, the fallback's colour at the phone's class-1 width.
-    map.addLayer({ id: "iso-front-case", type: "line", source: "iso-str", filter: none, layout: { "line-join": "round" },
+    // first paint, the fallback's colour at the phone's class-1 width. The sort key keeps a
+    // weaker piece from being drawn over a stronger one where they meet (no class: 0).
+    map.addLayer({ id: "iso-front-case", type: "line", source: "iso-str", filter: none,
+      layout: { "line-join": "round", "line-sort-key": ["coalesce", ["get", "cls"], 0] },
       paint: { "line-color": FRONT_COLOURS.casing, "line-width": FRONT_WIDTHS.phone[1] + FRONT_WIDTHS.caseAdd, "line-opacity": FRONT_COLOURS.casingOpacity } });
-    map.addLayer({ id: "iso-front", type: "line", source: "iso-str", filter: none, layout: { "line-join": "round" },
+    map.addLayer({ id: "iso-front", type: "line", source: "iso-str", filter: none,
+      layout: { "line-join": "round", "line-sort-key": ["coalesce", ["get", "cls"], 0] },
       paint: { "line-color": FRONT_COLOURS.fallback, "line-width": FRONT_WIDTHS.phone[1] } });
 
     // Candidate rupture patches: ink and dashed, not magenta. The epicentre is its marker
@@ -2477,17 +2485,18 @@ export function mount(element, options) {
   }
 
   // The wave-front line's colour, width and dash: by piece class when the strength is
-  // shown, else the head colour dashed at the class-1 width. The set (phone or desk)
-  // follows the map's own width, never the rail or the text size. Painted only when the
-  // result or the set changed; returns whether it painted.
+  // shown, else the class-1 colour dashed at the class-1 width; the faint colours, opaque,
+  // while the model marks are faint (the line's opacity is never set). The set (phone or
+  // desk) follows the map's own width, never the rail or the text size. Painted only when
+  // the result, the set or the fade changed; returns whether it painted.
   function paintFrontWidths() {
     if (!S.mapReady) return false;
     const set = frontWidthSet(elMap.clientWidth);
     const prev = S.frontPainted;
-    if (prev && prev[0] === S.front && prev[1] === set) return false;
-    S.frontPainted = [S.front, set];
+    if (prev && prev[0] === S.front && prev[1] === set && prev[2] === S.fade.faint) return false;
+    S.frontPainted = [S.front, set, S.fade.faint];
     const w = frontWidths(S.front, set);
-    const c = frontColours(S.front);
+    const c = frontColours(S.front, S.fade.faint);
     S.map.setPaintProperty("iso-front", "line-width", w.line);
     S.map.setPaintProperty("iso-front", "line-color", c.line);
     S.map.setPaintProperty("iso-front", "line-dasharray", c.dash);
@@ -2522,16 +2531,17 @@ export function mount(element, options) {
     set("sites", [S.views, S.ringIndex], () => markFeatures(S.views, S.ringIndex));
     set("gauges", [S.stations], () => gaugeFeatures(S.stations));
     // The fade, outside the identity cache: a payload that came before the map
-    // was ready is painted here when it is.
+    // was ready is painted here when it is. The front line itself takes the faint
+    // colours instead (paintFrontWidths above), so its steps stay apart; its casing fades.
     if (S.fadePainted !== S.fade.faint) {
       const faint = S.fade.faint;
       const k = faint ? FADE : 1;
-      map.setPaintProperty("iso-front", "line-opacity", k);
       map.setPaintProperty("iso-front-case", "line-opacity", FRONT_COLOURS.casingOpacity * k);
       map.setPaintProperty("iso-context", "line-opacity", isoOpacity(k));
       map.setPaintProperty("iso-passed", "line-opacity", isoOpacity(k));
       map.setPaintProperty("iso-now", "line-opacity", k);
       map.setPaintProperty("mk-model", "circle-stroke-opacity", faint ? MODEL_RING_OPACITY.faint : MODEL_RING_OPACITY.full);
+      map.setPaintProperty("mk-model-gap", "circle-opacity", faint ? MODEL_GAP_OPACITY.faint : MODEL_GAP_OPACITY.full);
       map.setPaintProperty("domain-edge-case", "line-opacity", 0.7 * k);
       map.setPaintProperty("domain-edge", "line-opacity", k);
       S.fadePainted = faint;

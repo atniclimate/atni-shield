@@ -11,9 +11,10 @@
  *    motion come from the token block (scratch/design/proposals/A-calm/
  *    system.md section 1, frozen). The only literal inks are #010B13 and
  *    #FFFFFF on a level face, which must not follow print or forced colours.
- *  - Colour belongs to data: the official level faces, the rose wave-front line,
- *    amber for the unofficial model and a copy that is not live, sea green
- *    for other official coastal alerts. Chrome is ink on rich black.
+ *  - Colour belongs to data: the official level faces, the rose wave-front line and
+ *    the pale rose of the unofficial model's words, amber for a copy that is stale,
+ *    failed or not confirmed, sea green for other official coastal alerts. Chrome is
+ *    ink on rich black.
  *  - Square corners from a 721 px container (the radius tokens go to 0).
  *  - Selected, pressed and open states invert (white face, dark label).
  *    Focus is a 2 px white ring over a 4 px dark casing.
@@ -88,7 +89,16 @@
    casing. Outside the frozen block (the A-calm token block is pinned word for word by
    tests/web/status-ui.test.mjs): they replace --tsu-wave, which no rule uses any more.
    Print has its own values (section 18). */
-.tsu-root { --tsu-front-2: #FF6890; --tsu-front-1: #C98A99; --tsu-front-0: #B0909B; --tsu-front-casing: #09141E; }
+.tsu-root { --tsu-front-2: #FF6890; --tsu-front-1: #C98A99; --tsu-front-0: #A8939B; --tsu-front-casing: #09141E; }
+/* The faint set (a cancelled or ended model, lib/winddown.js; FRONT_COLOURS.faint), opaque
+   as on the map, and the model's own words (pale rose, the same family; never an official
+   colour, never the amber of a stale copy). */
+.tsu-root { --tsu-front-2f: #C66293; --tsu-front-1f: #9B6F7A; --tsu-front-0f: #81777B; --tsu-model-ink: #F2B8C6; }
+/* Where the line is drawn faint, so are its swatches and marks: the same tokens, faint. The
+   Key's line rows (.tsu-sw-wave: the steps row and the dashed "not read" row) follow the root
+   class like the banner, so no Key swatch is brighter than the line on the map. */
+.tsu-root.tsu-front-faint .tsu-swatch-wave, .tsu-root.tsu-front-faint .tsu-sw-wave, .tsu-root .tsu-sw-faint, .tsu-root .tsu-arr[data-model="faint"] .tsu-model-mark {
+  --tsu-front-2: var(--tsu-front-2f); --tsu-front-1: var(--tsu-front-1f); --tsu-front-0: var(--tsu-front-0f); }
 /* The model's mark beside its words ("Model: middle", lib/levels.js): a dot in the
    wave-front line's colour of the band's class, on the line's casing. */
 .tsu-root .tsu-model-mark { flex: none; display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 50%; background: var(--tsu-front-1);
@@ -138,7 +148,7 @@
 .tsu-root .tsu-kicker { display: block; font: 700 var(--tsu-fs-12)/1.3 var(--tsu-font-body); color: var(--tsu-ink-soft); }
 .tsu-root .tsu-list { list-style: disc; padding-left: 1.25em; font: 400 var(--tsu-fs-14)/1.5 var(--tsu-font-body); }
 .tsu-root .tsu-list > li + li { margin-top: 0.25rem; }
-.tsu-root .tsu-unofficial { display: inline; color: var(--tsu-amber); font: 700 var(--tsu-fs-12)/1.4 var(--tsu-font-body); }
+.tsu-root .tsu-unofficial { display: inline; color: var(--tsu-model-ink); font: 700 var(--tsu-fs-12)/1.4 var(--tsu-font-body); }
 .tsu-root p.tsu-unofficial { display: block; }
 
 /* Glyphs: a static 10 px shape that carries a state next to its words.
@@ -151,6 +161,7 @@
 .tsu-root .tsu-glyph-empty { border-style: dotted; }
 .tsu-root .tsu-glyph-struck { background: linear-gradient(to top right, transparent calc(50% - 0.75px), currentColor calc(50% - 0.75px), currentColor calc(50% + 0.75px), transparent calc(50% + 0.75px)); }
 .tsu-root .tsu-tone-amber { color: var(--tsu-amber); }
+.tsu-root .tsu-tone-model { color: var(--tsu-model-ink); }
 .tsu-root .tsu-tone-ink { color: var(--tsu-ink-soft); }
 
 /* Data swatches */
@@ -167,7 +178,11 @@
 .tsu-root [data-cz="ss-warning"] { --tsu-cz: #B524F7; }
 .tsu-root [data-cz="ss-watch"] { --tsu-cz: #DB7FF7; }
 .tsu-root .tsu-swatch-coastal { flex: none; display: inline-block; width: 0.75rem; height: 0.75rem; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); margin-top: 0.22em; }
-.tsu-root .tsu-swatch-wave { flex: none; display: inline-block; width: 1.125rem; height: 3px; background: var(--tsu-front-2); box-shadow: 0 0 0 1.5px var(--tsu-surface-base); margin-top: 0.6em; }
+/* The wave-front line as three steps, lower to higher, at the phone's widths (2, 3, 5.5 px). */
+.tsu-root .tsu-swatch-wave { flex: none; display: inline-block; width: 1.75rem; height: 6px; box-shadow: none; margin-top: calc(0.6em - 1.5px);
+  background: linear-gradient(var(--tsu-front-0), var(--tsu-front-0)) left center / 34% 2px no-repeat,
+    linear-gradient(var(--tsu-front-1), var(--tsu-front-1)) center / 33% 3px no-repeat,
+    linear-gradient(var(--tsu-front-2), var(--tsu-front-2)) right center / 34% 5.5px no-repeat; }
 
 /* Level faces. Every .tsu-lvl-<level> sets --tsu-face, so a swatch or ring can
    reuse it. Ink on the face: #010B13 (5.0:1 to 10.3:1), white on the dark
@@ -189,8 +204,8 @@
 .tsu-root .tsu-badge-big { min-height: 1.75rem; padding: 0.125rem 0.5rem; font-size: var(--tsu-fs-16); }
 /* A cancellation is not a level: an outlined word, never a face colour. */
 .tsu-root .tsu-badge.tsu-lvl-cancelled { background: transparent; color: var(--tsu-ink-strong); border: 1.5px solid currentColor; }
-/* The model band can never be read as an official level: dashed amber, no face. */
-.tsu-root .tsu-badge.tsu-badge-model { background: transparent; color: var(--tsu-amber); border: 1.5px dashed var(--tsu-amber); }
+/* The model band can never be read as an official level: dashed, in the model's ink, no face. */
+.tsu-root .tsu-badge.tsu-badge-model { background: transparent; color: var(--tsu-model-ink); border: 1.5px dashed var(--tsu-model-ink); }
 /* A flag of the official message (CANCELLED, FINAL MESSAGE) inside a sentence. */
 .tsu-root .tsu-flag { display: inline-block; padding: 0 0.3125rem; border: 1.5px solid currentColor; font: 700 var(--tsu-fs-12)/1.4 var(--tsu-font-body); letter-spacing: 0.04em; white-space: nowrap; }
 
@@ -528,6 +543,7 @@
 .tsu-root .tsu-note + .tsu-note { margin-top: 0.25rem; }
 .tsu-root .tsu-note .tsu-glyph { margin-top: 0.22em; }
 .tsu-root .tsu-note.tsu-tone-amber { color: var(--tsu-amber); }
+.tsu-root .tsu-note.tsu-tone-model { color: var(--tsu-model-ink); }
 .tsu-root .tsu-note-words { min-width: 0; }
 /* Two notes at every width, highest first (lib/statusnotes.js noteSlots);
    the rest are in Details, behind the "+n more" control. */
@@ -628,7 +644,7 @@
 .tsu-root .tsu-dstatus-headline .tsu-flag { margin-top: 0.25rem; }
 .tsu-root .tsu-dnotes > li + li { margin-top: 0.75rem; }
 .tsu-root .tsu-dnote-text { font: 700 var(--tsu-fs-14)/1.4 var(--tsu-font-body); }
-.tsu-root .tsu-dnotes .tsu-note.tsu-tone-amber .tsu-meta { font-weight: 400; }
+.tsu-root .tsu-dnotes .tsu-note.tsu-tone-amber .tsu-meta, .tsu-root .tsu-dnotes .tsu-note.tsu-tone-model .tsu-meta { font-weight: 400; }
 .tsu-root .tsu-note-words > * + * { margin-top: 0.25rem; }
 .tsu-root .tsu-dnote-rows { font: 400 var(--tsu-fs-14)/1.9 var(--tsu-font-body); color: var(--tsu-ink); }
 .tsu-root .tsu-dnote-rows > li + li { margin-top: 0.5rem; }
@@ -744,18 +760,26 @@
 .tsu-root .legend-swatch::before { content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .tsu-root .tsu-sw-dot::before { width: 12px; height: 12px; border-radius: 50%; background: var(--tsu-face, var(--tsu-lvl-not-reported)); border: 1px solid #010B13; box-shadow: 0 0 0 1px var(--tsu-keyline); }
 .tsu-root .tsu-sw-grain::before { width: 6px; height: 6px; border-radius: 50%; background: var(--tsu-ink); box-shadow: 0 0 0 1.5px #010B13; }
-.tsu-root .tsu-sw-ring::before, .tsu-root .tsu-sw-model::before { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--tsu-amber); }
+.tsu-root .tsu-sw-ring::before, .tsu-root .tsu-sw-model::before { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--tsu-model-ink); }
 .tsu-root .tsu-sw-standin::before { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--tsu-face, var(--tsu-ink)); }
 .tsu-root .tsu-sw-coastal::before { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--tsu-coastal); }
 .tsu-root .tsu-sw-coastal-warning::before { width: 10px; height: 10px; box-shadow: 0 0 0 2px var(--tsu-surface-base), 0 0 0 3.5px var(--tsu-coastal); }
 /* An NWS coastal product: a square in its colour (zone fill and outline, ring). */
 .tsu-root .tsu-sw-cz::before { width: 14px; height: 12px; background: var(--tsu-cz, var(--tsu-coastal)); border: 1px solid var(--tsu-keyline); }
-.tsu-root .tsu-sw-wave::before, .tsu-root .tsu-sw-front::before { width: 18px; height: 3px; background: var(--tsu-front-2); box-shadow: 0 0 0 1px var(--tsu-front-casing); }
-/* The wave-front line drawn faint (lib/winddown.js), at the map's factor. */
-.tsu-root .tsu-sw-faint::before { opacity: var(--tsu-pending-opacity); }
+/* The wave-front line: the three steps, lower to higher, at the phone's widths, with no casing
+   (faint while the line is, by the tokens above). */
+.tsu-root .tsu-sw-wave::before, .tsu-root .tsu-sw-front::before { width: 18px; height: 6px;
+  background: linear-gradient(var(--tsu-front-0), var(--tsu-front-0)) left center / 34% 2px no-repeat,
+    linear-gradient(var(--tsu-front-1), var(--tsu-front-1)) center / 33% 3px no-repeat,
+    linear-gradient(var(--tsu-front-2), var(--tsu-front-2)) right center / 34% 5.5px no-repeat; }
 /* Strength not read: the class-1 colour dashed 2-1, at the class-1 width (the head
    colour is clear of the official Warning red only while wide). */
 .tsu-root .tsu-sw-dashed::before { background: repeating-linear-gradient(to right, var(--tsu-front-1) 0 6px, transparent 6px 9px); }
+.tsu-root .tsu-sw-wave.tsu-sw-dashed::before { height: 3px; }
+/* One colour at one width sits on its casing; the three steps do not. */
+.tsu-root .tsu-sw-weight::before, .tsu-root .tsu-sw-dashed::before { box-shadow: 0 0 0 1px var(--tsu-front-casing); }
+/* Strength not read: no class is drawn in the banner or the Key's line row either. */
+.tsu-root.tsu-front-unread .tsu-swatch-wave, .tsu-root.tsu-front-unread .tsu-sw-wave:not(.tsu-sw-dashed)::before { height: 3px; background: repeating-linear-gradient(to right, var(--tsu-front-1) 0 6px, transparent 6px 9px); }
 /* The wave-front line's strength (lib/frontstrength.js FRONT_WIDTHS and FRONT_COLOURS):
    one row of three swatches in the three colours at the map's own widths, phone below a
    768 px map, desk from it, each on a 1 px casing. */
@@ -1203,6 +1227,8 @@
     /* The wave-front strength on paper (W5): 3:1 and more on white (6.1, 5.1, 4.7), the
        same order of colour strength, magenta-rose 22 to 29 degrees from the Warning red. */
     --tsu-front-2: #B8206A; --tsu-front-1: #985D73; --tsu-front-0: #8C6A77; --tsu-front-casing: #FFFFFF;
+    /* Paper has no fade: the faint set is the same inks; the model's words 6.5:1 on white. */
+    --tsu-front-2f: #B8206A; --tsu-front-1f: #985D73; --tsu-front-0f: #8C6A77; --tsu-model-ink: #8A4A63;
     background: #FFFFFF; color: #111111; }
   .tsu-root .tsu-shell, .tsu-root .tsu-rail, .tsu-root .tsu-listpanel { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important;
     visibility: visible !important; position: static !important; container-type: normal; }
@@ -1261,8 +1287,8 @@
 .tsu-root .tsu-ro-sw[data-sw="gauge"] { border: 1.5px solid var(--tsu-ink); background: radial-gradient(circle, var(--tsu-ink) 1.4px, transparent 1.6px); }
 .tsu-root .tsu-ro-lead { display: block; color: var(--tsu-ink-soft); }
 .tsu-root .tsu-ro-level .tsu-ro-text, .tsu-root .tsu-ro-window .tsu-ro-text { font-weight: 700; color: var(--tsu-ink-strong); font-variant-numeric: tabular-nums; }
-.tsu-root .tsu-ro-amber .tsu-ro-text { color: var(--tsu-amber); }
-.tsu-root .tsu-ro-label { font-weight: 700; color: var(--tsu-amber); }
+.tsu-root .tsu-ro-model .tsu-ro-text { color: var(--tsu-model-ink); }
+.tsu-root .tsu-ro-label { font-weight: 700; color: var(--tsu-model-ink); }
 /* No side of the mark has room for it (large text, a small map): the leads and the action
    line go, and the label moves up under the name, so it stays in view when the wiring also
    cuts the box to the room beside the mark (max-width and max-height). */

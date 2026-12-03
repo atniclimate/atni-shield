@@ -4,7 +4,8 @@
 
    One loud thing: the now line, a 2 px rule in white ink (never the wave's
    red). Everything else is quiet: grey inks, hairlines, the level colour only
-   on a level face, amber only beside the word "unofficial" or "model", sea
+   on a level face, the model's pale rose beside the word "unofficial" or
+   "model", amber for a failed or withheld part, sea
    green only for official coastal alerts.
 
    Three parts above the rows (ui/arrivals.js): the head scrolls away; the bar
@@ -151,7 +152,7 @@
    list is too narrow (below). One of the two is shown, so the name is what is seen. */
 .tsu-root .tsu-arr-fw-short { display: none; }
 .tsu-root .tsu-arr-fn { font-weight: 400; color: var(--tsu-ink-soft); }
-.tsu-root .tsu-arr-filter .tsu-arr-g { color: var(--tsu-amber); }
+.tsu-root .tsu-arr-filter .tsu-arr-g { color: var(--tsu-model-ink); }
 
 .tsu-root .tsu-arr-switch { flex: none; grid-template-columns: auto auto; }
 .tsu-root .tsu-arr-sw {
@@ -224,7 +225,7 @@
 .tsu-root .tsu-arr[data-fit="flow"] .tsu-arr-sticky { position: sticky; top: var(--tsu-arr-bar-h, 0px); }
 /* The label's dashed glyph hangs in the gutter, so the exact label keeps one
    line wherever the text fits the column (a 360 px phone, every rail). */
-.tsu-root .tsu-arr-label { position: relative; font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-amber); }
+.tsu-root .tsu-arr-label { position: relative; font: 700 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-model-ink); }
 .tsu-root .tsu-arr-label .tsu-arr-g { position: absolute; top: 0.25em; right: calc(100% + 3px); }
 .tsu-root .tsu-arr-method, .tsu-root .tsu-arr-official { font: 400 var(--tsu-fs-12)/1.35 var(--tsu-font-body); color: var(--tsu-ink-soft); }
 .tsu-root .tsu-arr-official { color: var(--tsu-ink); }
@@ -269,13 +270,13 @@
 }
 .tsu-root .tsu-arr-st { color: var(--tsu-ink); }
 .tsu-root .tsu-arr-x { display: inline-flex; gap: 6px; align-items: flex-start; min-width: 0; }
-.tsu-root .tsu-arr-x-model { color: var(--tsu-amber); }
-/* Model marks drawn faint (lib/winddown.js): the model words lose their amber.
+.tsu-root .tsu-arr-x-model { color: var(--tsu-model-ink); }
+/* Model marks drawn faint (lib/winddown.js): the model words lose their rose.
    A colour, not an opacity, so 12 px text keeps its contrast. */
 .tsu-root .tsu-arr[data-model="faint"] .tsu-arr-x-model { color: var(--tsu-ink-muted); }
-/* The model's mark (tsunami.css .tsu-model-mark) in line with the words; faint with the marks. */
+/* The model's mark (tsunami.css .tsu-model-mark) in line with the words; faint with the
+   marks, in the faint colours (tsunami.css). */
 .tsu-root .tsu-arr-x .tsu-model-mark { margin-top: 0.22em; }
-.tsu-root .tsu-arr[data-model="faint"] .tsu-model-mark { opacity: var(--tsu-pending-opacity); }
 /* The panel's one footnote: the rose marks and the wave-front line are the model's. */
 .tsu-root .tsu-arr-foot { padding: 12px var(--tsu-gutter) 16px; font: 400 var(--tsu-fs-12)/1.4 var(--tsu-font-body); color: var(--tsu-ink-soft); }
 .tsu-root .tsu-arr-x-warn { color: var(--tsu-amber); font-weight: 700; }

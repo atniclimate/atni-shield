@@ -296,7 +296,7 @@ export function createPlace(ctx) {
         if (t.key === "gauge") continue;
         // The model-beside tile exists only when the model is above official or
         // stands in for it. Its value is already the model's label ("Model: higher",
-        // lib/tracking.js), drawn as the amber dashed badge once; never an official
+        // lib/tracking.js), drawn as the model's dashed badge once; never an official
         // level's name on a model value. An official tile keeps its level face.
         const badge = t.model
           ? h("span", { class: "tsu-pc-model" }, t.value)
@@ -339,7 +339,7 @@ export function createPlace(ctx) {
     S.m = m;
     S.inited = true;
     // Faint model marks (lib/winddown.js): the card's model face and words turn
-    // from amber to muted ink (ui/place.css); the unofficial label stays.
+    // from the model's ink to muted ink (ui/place.css); the unofficial label stays.
     attr(root, "data-model", m.modelFaint === true ? "faint" : "full");
     if (!m.site || (p.site && m.site.id !== p.site.id)) S.moreSig = null;
     if (!m.site) renderHint(m);

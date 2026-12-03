@@ -77,15 +77,15 @@ export function bandInk(levelKey) {
 // Each note is one sentence after a small static glyph:
 //   struck amber  a source or the connection failed
 //   half amber    part of the copy is older than the rest
-//   dashed amber  the unofficial model
+//   dashed model  the unofficial model (tsunami.css --tsu-model-ink, pale rose)
 //   hollow ink    a fact about the official message or the chosen region
 // `long` holds the full words for Details. The order is fixed: what decides
 // whether the reader can trust the page comes first (the connection, a newer
 // build only partly loaded, the bulletin source, the message's own fields
 // disagreeing, the model run), then the fact that the official message is
 // about another earthquake (it changes what the band means beside a red
-// wave line), then the unofficial model (it also explains the amber rings on
-// the map), then the chosen region's own level.
+// wave line), then the unofficial model (it also explains the model's rings
+// on the map), then the chosen region's own level.
 
 export const NOTE_ORDER = ["conn", "partial", "bulletin", "fields", "model_error", "context", "model", "region"];
 
@@ -328,7 +328,7 @@ export function statusNotes(state, { region = "all", loading = false, connLost =
       };
     });
     notes.push({
-      key: "model", tone: "amber", glyph: "dashed", door: "notes",
+      key: "model", tone: "model", glyph: "dashed", door: "notes",
       // Region codes, as the arrival list's region switch names them; the
       // full names are in `long` and `rows`.
       text: "Model above official in " + joinWords(model.regions) + ", unofficial.",

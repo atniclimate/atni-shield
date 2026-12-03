@@ -46,7 +46,11 @@ export const MODEL_CLASS_WORDS = ["lower", "middle", "higher"];
 // The model's colours by class (palette D2): the wave-front line (lib/frontstrength.js
 // FRONT_COLOURS.cls), a model stand-in mark on the map (lib/marks.js mk-standin) and the
 // list's mark (tsunami.css --tsu-front-0/1/2, the same values). Never an official colour.
-export const MODEL_CLASS_COLOURS = ["#B0909B", "#C98A99", "#FF6890"];
+export const MODEL_CLASS_COLOURS = ["#A8939B", "#C98A99", "#FF6890"];
+// The same three classes drawn faint (a cancelled or ended model, lib/winddown.js): opaque
+// colours, darker and quieter, so the steps stay apart where an opacity would grey them into
+// one (tsunami.css --tsu-front-0f/1f/2f, the same values). Never an official colour.
+export const MODEL_CLASS_FAINT = ["#81777B", "#9B6F7A", "#C66293"];
 export const MODEL_LABEL_LEAD = "Model: ";
 // The mark's text alternative, by class (the words beside it carry the meaning).
 export const MODEL_MARK_ALT = ["grey-rose mark", "dusty rose mark", "rose mark"];

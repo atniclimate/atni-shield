@@ -620,7 +620,7 @@ export function createSections(ctx) {
     h("td", { role: "cell", "data-label": "Official level" }, lvl(r.officialKey, r.officialShort)),
     // The label also rides in each row; the sheet shows it only when the
     // table is stacked, where the label above can be a screen or more away.
-    // The badge is the place card's: "Model: middle", dashed amber, in
+    // The badge is the place card's: "Model: middle", dashed in the model's ink, in
     // every row; "above official" is said by the relation words.
     h("td", { role: "cell", "data-label": "Model band (unofficial)" }, r.model
       ? h("span", { class: "tsu-pg-model" }, r.model.text)
@@ -630,7 +630,7 @@ export function createSections(ctx) {
       h("span", { class: "tsu-pg-range" }, r.rangeText),
       h("span", { class: "tsu-pg-meta" }, r.rangeNote))),
     h("td", { role: "cell", "data-label": "Relation" },
-      h("span", { class: "tsu-pg-rel", "data-tone": r.higher ? "amber" : "quiet" }, r.relationText)))), C.h2);
+      h("span", { class: "tsu-pg-rel", "data-tone": r.higher ? "model" : "quiet" }, r.relationText)))), C.h2);
   }
 
   // ---- 3. Emergency contacts -----------------------------------------------------------

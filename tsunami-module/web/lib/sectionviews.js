@@ -297,7 +297,7 @@ export function compareTableView(state, region, { sites = null, sitesState = "lo
         ? g.places + (g.places === 1 ? " place" : " places")
         : g.estimated + " of " + g.places + " places (" + (g.places - g.estimated) + " not estimated)") + ". Method: " + methodText + ".";
     }
-    // The badge reads as on the place card: "Model: middle", dashed amber.
+    // The badge reads as on the place card: "Model: middle", dashed in the model's ink.
     let model = null;
     if (r.modelKey === "unknown") model = { key: "unknown", text: r.modelText };
     else if (r.modelKey) model = { key: r.modelKey, text: modelLabel(r.modelKey) || MODEL_LABEL_LEAD + r.modelText };
