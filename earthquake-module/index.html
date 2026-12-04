@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Earthquakes · ATNI SHIELD</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../tsunami-module/web/vendor/maplibre-gl/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="shield" aria-hidden="true"></span><strong>SHIELD</strong><span class="atni">ATNI</span></div>
+    <span class="header-module">Earthquake monitor</span>
+    <span id="health" class="health" role="status">Connecting</span>
+  </header>
+  <main>
+    <aside aria-labelledby="title">
+      <div class="intro">
+        <p class="eyebrow">North America</p><h1 id="title">Earthquakes</h1>
+        <form id="search-form" role="search">
+          <label for="search">Find a place, earthquake or station</label>
+          <input id="search" type="search" placeholder="Name or event or station ID" autocomplete="off" maxlength="120">
+        </form>
+        <div id="matches" hidden></div>
+        <p id="reference-note" role="status" hidden>Place and station reference data are unavailable.</p>
+        <div class="stats"><div><span class="stat" id="total">—</span><span>Events · 10 days</span></div>
+          <div><span class="stat" id="largest">—</span><span>Largest magnitude</span></div></div>
+      </div>
+      <section class="catalog" aria-labelledby="catalog-title">
+        <div class="section-line"><h2 id="catalog-title">Recent earthquakes</h2><button id="refresh" class="quiet">Refresh</button></div>
+        <p id="feed-note">Connecting to the USGS catalog…</p>
+        <div id="rows"></div><button id="more" class="more" hidden>Show more events</button>
+      </section>
+    </aside>
+    <section class="map-frame" aria-label="North America earthquake map">
+      <div id="globe" aria-label="Interactive earthquake globe"></div>
+      <div class="map-heading"><span class="cross" aria-hidden="true">⌖</span> North America</div>
+      <div class="map-actions"><button id="home" title="Return to North America">Reset view</button></div>
+      <div id="map-note" role="status" hidden></div>
+      <div class="map-bottom"><div class="legend">
+        <div class="legend-title">Magnitude <span class="scale"><i></i>2 <i></i>4 <i></i>6</span></div>
+        <div>Dots fade over 10 days</div>
+        <label><input id="sites" type="checkbox" checked><span class="site-symbol"></span> Seismic stations</label>
+      </div><span class="credit">NOAA ETOPO · Natural Earth</span></div>
+      <section id="detail" aria-labelledby="detail-title" hidden>
+        <div class="section-line"><span class="eyebrow">Detail</span><button id="close" aria-label="Close detail">×</button></div>
+        <h2 id="detail-title" tabindex="-1"></h2><div id="detail-body"></div>
+      </section>
+    </section>
+  </main>
+  <footer><span>Affiliated Tribes of Northwest Indians</span><a href="https://earthquake.usgs.gov/earthquakes/map/">USGS earthquake map ↗</a></footer>
+  <noscript>This monitor needs JavaScript. The USGS earthquake map is linked above.</noscript>
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>
