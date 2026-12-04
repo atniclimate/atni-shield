@@ -34,10 +34,16 @@ if __name__ == "__main__":
             lat = np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * (np.arange(size) + 0.5) / size))))
             lat_index = ((lat + 90) * rows / 180).astype(int)
             for y in range(2**z):
-                # Read a contiguous band once per tile row to avoid repeated NetCDF seeks.
                 indices = lat_index[y * tile:(y + 1) * tile]
-                band = height[indices.min():indices.max() + 1, :]
-                values = np.asarray(band)[np.ix_(indices - indices.min(), lng_index)]
+                values = np.empty((tile, size), dtype=height.dtype)
+                # Align reads to the published ETOPO chunks (about 14 MiB each).
+                for row in np.unique(indices // 1350) * 1350:
+                    dest_rows = np.flatnonzero((indices >= row) & (indices < row + 1350))
+                    for col in range(0, cols, 2700):
+                        dest_cols = np.flatnonzero((lng_index >= col) & (lng_index < col + 2700))
+                        block = np.asarray(height[row:row + 1350, col:col + 2700])
+                        values[np.ix_(dest_rows, dest_cols)] = block[np.ix_(indices[dest_rows] - row, lng_index[dest_cols] - col)]
+                        del block
                 # Use the coastline layer for land at/below sea level. Suppress bathymetry.
                 encoded = np.maximum(values, 0).round().astype('uint16') + 32768
                 rgb = np.stack((encoded >> 8, encoded % 256, np.zeros_like(encoded)), axis=2).astype('uint8')
