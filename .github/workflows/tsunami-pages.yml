@@ -27,13 +27,19 @@ on:
   push:
     branches: [main]
     paths:
+      - ".gitattributes"
+      - ".npmrc"
       - "index.html"
       - "LICENSE.md"
       - "earthquake-module/index.html"
       - "earthquake-module/style.css"
+      - "earthquake-module/package.json"
+      - "earthquake-module/package-lock.json"
+      - "earthquake-module/.npmrc"
       - "earthquake-module/*.mjs"
       - "earthquake-module/assets/**"
       - "earthquake-module/scripts/package_pages.py"
+      - "earthquake-module/tests/**"
       - "tsunami-module/src/**"
       - "tsunami-module/web/**"
       - "tsunami-module/pyproject.toml"
@@ -88,11 +94,65 @@ jobs:
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
+  validate-earthquake:
+    needs: gate
+    if: needs.gate.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Identify earthquake validation inputs
+        id: validation-inputs
+        shell: bash
+        run: |
+          node_version=$(node --version)
+          npm_version=$(npm --version)
+          source=$(git ls-files --stage -z -- \
+            .gitattributes .npmrc .github/workflows/tsunami-pages.yml \
+            ':(glob)earthquake-module/*.mjs' earthquake-module/index.html earthquake-module/style.css \
+            earthquake-module/package.json earthquake-module/package-lock.json earthquake-module/.npmrc \
+            earthquake-module/assets earthquake-module/tests earthquake-module/scripts/package_pages.py \
+            tsunami-module/web/package.json tsunami-module/web/fonts tsunami-module/web/vendor/maplibre-gl \
+            tsunami-module/web/lib/{data,globeview,mapview,time,wavefront}.js | git hash-object --stdin)
+          echo "key=earthquake-validation-$RUNNER_OS-$RUNNER_ARCH-$ImageOS-$ImageVersion-$node_version-$npm_version-$source" >> "$GITHUB_OUTPUT"
+
+      # Cache only a successful run of both suites for these inputs and runner image.
+      - name: Restore earthquake validation receipt
+        id: earthquake-validation
+        uses: actions/cache@v4
+        with:
+          path: _earthquake-validation/passed
+          key: ${{ steps.validation-inputs.outputs.key }}
+
+      - name: Test earthquake catalog and bundled reference data
+        if: steps.earthquake-validation.outputs.cache-hit != 'true'
+        working-directory: earthquake-module
+        run: npm test
+
+      - name: Test deterministic earthquake browser regressions
+        if: steps.earthquake-validation.outputs.cache-hit != 'true'
+        working-directory: earthquake-module
+        env:
+          SHIELD_LIVE_VERIFY: "0"
+        run: |
+          npm ci --ignore-scripts
+          ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+          npm run test:browser
+
+      - name: Record successful earthquake validation
+        if: steps.earthquake-validation.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p _earthquake-validation
+          touch _earthquake-validation/passed
+
   # Builds the site and uploads it as the Pages artifact. The deploy job below
   # runs separately so the artifact is finalized before deploy-pages lists it.
   build:
-    needs: gate
-    if: needs.gate.outputs.skip != 'true'
+    needs: validate-earthquake
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
