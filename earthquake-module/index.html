@@ -25,11 +25,11 @@
         </form>
         <div id="matches" hidden></div>
         <p id="reference-note" role="status" hidden>Place and station reference data are unavailable.</p>
-        <div class="stats"><div><span class="stat" id="total">—</span><span>Events · 10 days</span></div>
+        <div class="stats"><div><span class="stat" id="total">—</span><span id="total-label">Events at this time</span><time id="coverage-end" hidden></time></div>
           <div><span class="stat" id="largest">—</span><span>Largest magnitude</span></div></div>
       </div>
       <section class="catalog" aria-labelledby="catalog-title">
-        <div class="section-line"><h2 id="catalog-title">Recent earthquakes</h2><button id="refresh" class="quiet">Refresh</button></div>
+        <div class="section-line"><h2 id="catalog-title">Earthquake catalog</h2><button id="refresh" class="quiet">Refresh</button></div>
         <p id="feed-note">Connecting to the USGS catalog…</p>
         <div id="rows"></div><button id="more" class="more" hidden>Show more events</button>
       </section>
@@ -40,7 +40,15 @@
       <div class="map-actions"><button id="home" title="Return to North America">Reset view</button></div>
       <div id="map-note" role="status" hidden></div>
       <div class="map-bottom"><div class="legend">
-        <div class="legend-title">Magnitude <span class="scale"><i></i>2 <i></i>4 <i></i>6</span></div>
+        <div class="legend-title">Magnitude</div>
+        <div class="magnitude-scale" role="img" aria-label="Magnitude rises from yellow at 2 or less, through orange at 4, to red at 6. Magnitudes of 8 and above pulse red.">
+          <div class="magnitude-ramp" aria-hidden="true">
+            <div class="ramp-colors"></div>
+            <div class="ramp-values"><span>≤2</span><span>4</span><span>6</span></div>
+          </div>
+          <span class="magnitude-extreme" aria-hidden="true"><i></i> 8+</span>
+        </div>
+        <div class="magnitude-unknown">Magnitude unreported</div>
         <div>Dots fade over 10 days</div>
         <label><input id="sites" type="checkbox" checked><span class="site-symbol"></span> Seismic stations</label>
       </div><span class="credit">NOAA ETOPO · Natural Earth</span></div>
@@ -48,6 +56,18 @@
         <div class="section-line"><span class="eyebrow">Detail</span><button id="close" aria-label="Close detail">×</button></div>
         <h2 id="detail-title" tabindex="-1"></h2><div id="detail-body"></div>
       </section>
+    </section>
+    <section class="replay-bar" aria-labelledby="replay-label">
+      <div class="replay-heading">
+        <label id="replay-label" for="replay-range">30-day replay</label>
+        <div class="replay-clock"><span id="replay-mode" role="status">Live</span> <time id="replay-time">—</time></div>
+      </div>
+      <button id="replay-play" type="button" disabled>Play</button>
+      <div class="replay-track">
+        <input id="replay-range" type="range" min="0" max="43200" value="43200" step="1" disabled>
+        <div class="replay-bounds" aria-hidden="true"><span>30 days ago</span><span>Present</span></div>
+      </div>
+      <button id="replay-live" type="button" title="Return to the present" disabled>Live</button>
     </section>
   </main>
   <footer><span>Affiliated Tribes of Northwest Indians</span><a href="https://earthquake.usgs.gov/earthquakes/map/">USGS earthquake map ↗</a></footer>

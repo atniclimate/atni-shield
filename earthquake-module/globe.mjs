@@ -17,11 +17,11 @@ export function globe({ selectEvent, selectStation, mapNotice }) {
   const container = document.querySelector('#globe');
   const detail = document.querySelector('#detail');
   const overviewZoom = () => Math.max(-0.8, Math.min(2.3, Math.log2(Math.min(container.clientWidth, container.clientHeight) / 260)));
-  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const map = new gl.Map({
     container, center: home, zoom: overviewZoom(), minZoom: -1, maxZoom: 8,
     pitchWithRotate: false, dragRotate: false, attributionControl: false,
-    canvasContextAttributes: { antialias: true }, renderWorldCopies: false,
+    canvasContextAttributes: { antialias: true }, renderWorldCopies: true,
     style: {
       version: 8, projection: projectionSpec(), sky: skyOff(),
       sources: {
@@ -45,8 +45,12 @@ export function globe({ selectEvent, selectStation, mapNotice }) {
         { id: 'grid', type: 'line', source: 'grid', paint: { 'line-color': '#c5d8d7', 'line-width': 0.65, 'line-opacity': 0.18 } },
         { id: 'stations', type: 'circle', source: 'stations', paint: { 'circle-radius': 3.4, 'circle-opacity': 0.95,
           'circle-color': '#153b43', 'circle-stroke-width': 1.5, 'circle-stroke-color': '#91f3e5' } },
+        { id: 'major-pulse', type: 'circle', source: 'events', filter: ['==', ['get', 'major'], true], paint: {
+          'circle-radius': ['+', ['get', 'radius'], 4], 'circle-opacity': 0,
+          'circle-stroke-color': ['get', 'color'], 'circle-stroke-opacity': ['*', 0.8, ['get', 'opacity']],
+          'circle-stroke-width': 3, 'circle-stroke-width-transition': { duration: 750, delay: 0 } } },
         { id: 'events', type: 'circle', source: 'events', layout: { 'circle-sort-key': ['get', 'time'] }, paint: {
-          'circle-radius': ['get', 'radius'], 'circle-color': '#ff594f', 'circle-stroke-color': '#4e2425',
+          'circle-radius': ['get', 'radius'], 'circle-color': ['get', 'color'], 'circle-stroke-color': '#4e2425',
           'circle-stroke-width': 0.9, 'circle-opacity': ['get', 'opacity'], 'circle-stroke-opacity': ['get', 'opacity'] } },
         { id: 'focus', type: 'circle', source: 'focus', paint: { 'circle-radius': ['get', 'radius'],
           'circle-opacity': 0, 'circle-stroke-color': '#fff3d9', 'circle-stroke-width': 2 } }
@@ -55,6 +59,7 @@ export function globe({ selectEvent, selectStation, mapNotice }) {
   });
   let data = collection([]), stations = collection([]), focus = collection([]), showSites = true;
   let ready = false, pendingCamera, contextLost = false, startupFault = false;
+  let majorEvents = [], pulseTimer;
   const sourceFaults = new Set();
   const terrainFaults = new Set();
   function notice() {
@@ -68,7 +73,27 @@ export function globe({ selectEvent, selectStation, mapNotice }) {
     const bounds = container.getBoundingClientRect();
     const panel = detail.getBoundingClientRect();
     const offset = !detail.hidden && panel.top < bounds.bottom ? [(panel.left - bounds.right) / 2, 0] : [0, 0];
-    map.flyTo({ center: coords, zoom: 5.3, offset, duration: motion ? 900 : 0 });
+    map.flyTo({ center: coords, zoom: 5.3, offset, duration: reducedMotion.matches ? 0 : 900 });
+  }
+  function updatePulse() {
+    const animate = ready && !contextLost && !document.hidden && !reducedMotion.matches && majorEvents.some(event => {
+      const { x, y } = map.project(event.coords);
+      return x >= 0 && y >= 0 && x <= container.clientWidth && y <= container.clientHeight &&
+        map.queryRenderedFeatures([x, y], { layers: ['major-pulse'] }).length > 0;
+    });
+    if (animate && !pulseTimer) {
+      let wide = false;
+      const beat = () => {
+        wide = !wide;
+        map.setPaintProperty('major-pulse', 'circle-stroke-width', wide ? 8 : 1.5);
+      };
+      beat();
+      pulseTimer = setInterval(beat, 950);
+    } else if (!animate && pulseTimer) {
+      clearInterval(pulseTimer);
+      pulseTimer = undefined;
+      if (!contextLost) map.setPaintProperty('major-pulse', 'circle-stroke-width', 3);
+    }
   }
   function sync() {
     if (!ready) return;
@@ -92,24 +117,29 @@ export function globe({ selectEvent, selectStation, mapNotice }) {
     notice();
   });
   map.on('sourcedata', ({ sourceId, sourceDataType, coord }) => {
+    if (majorEvents.length && sourceId === 'events' && sourceDataType === 'content') updatePulse();
     if (sourceId === 'terrain' && coord && terrainFaults.delete(coord.key)) notice();
     else if (sourceDataType === 'content' && sourceFaults.delete(sourceId)) notice();
   });
   map.on('idle', () => {
+    updatePulse();
     if (!terrainFaults.size) return;
     // The vendored tile manager tracks the tiles required by the current view.
     const manager = map.style.tileManagers.terrain;
     for (const key of terrainFaults) if (!manager.getTileByID(key)) terrainFaults.delete(key);
     notice();
   });
-  map.on('webglcontextlost', () => { contextLost = true; notice(); });
-  map.on('webglcontextrestored', () => { contextLost = false; notice(); });
+  map.on('moveend', updatePulse);
+  map.on('webglcontextlost', () => { contextLost = true; updatePulse(); notice(); });
+  map.on('webglcontextrestored', () => { contextLost = false; updatePulse(); notice(); });
+  reducedMotion.addEventListener('change', updatePulse);
+  document.addEventListener('visibilitychange', updatePulse);
   map.addControl(new gl.NavigationControl({ showCompass: false }), 'top-right');
   map.on('click', e => {
     if (!ready) return;
     const { x, y } = e.point;
     const reach = 14;
-    const options = { layers: ['events', 'stations'] };
+    const options = { layers: ['events', 'major-pulse', 'stations'] };
     let [hit] = map.queryRenderedFeatures(e.point, options);
     if (!hit) {
       let nearest = reach;
@@ -122,10 +152,10 @@ export function globe({ selectEvent, selectStation, mapNotice }) {
         }
       }
     }
-    if (hit?.layer.id === 'events') selectEvent(hit.properties.id);
-    else if (hit) selectStation(hit.properties.id);
+    if (hit?.layer.id === 'stations') selectStation(hit.properties.id);
+    else if (hit) selectEvent(hit.properties.id);
   });
-  for (const layer of ['events', 'stations']) {
+  for (const layer of ['events', 'major-pulse', 'stations']) {
     map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
   }
@@ -133,8 +163,11 @@ export function globe({ selectEvent, selectStation, mapNotice }) {
   resize.observe(container);
   return {
     events(rows, now) {
-      data = collection(rows.map(e => point(e.coords, { id: e.id, time: e.time, ...marker(e.mag, e.time, now) })));
+      majorEvents = rows.filter(e => e.mag >= 8);
+      data = collection(rows.map(e => point(e.coords, { id: e.id, time: e.time, major: e.mag >= 8,
+        ...marker(e.mag, e.time, now) })));
       if (ready) map.getSource('events').setData(data);
+      if (!majorEvents.length) updatePulse();
     },
     stations(rows) {
       stations = collection(rows.map(([id, , lon, lat]) => point([lon, lat], { id })));
@@ -153,7 +186,7 @@ export function globe({ selectEvent, selectStation, mapNotice }) {
     },
     home() {
       this.focus(null);
-      map.flyTo({ center: home, zoom: overviewZoom(), duration: motion ? 850 : 0 });
+      map.flyTo({ center: home, zoom: overviewZoom(), duration: reducedMotion.matches ? 0 : 850 });
     }
   };
 }

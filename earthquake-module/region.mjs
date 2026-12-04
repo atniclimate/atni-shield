@@ -1,7 +1,8 @@
 // Monitoring footprint including the Aleutians, Greenland, Central America and
 // the Caribbean. Vertices follow offshore margins, not political boundaries.
 export const footprint = [
-  [-191, 49], [-191, 54.5], [-172, 60], [-168.9, 65.8], [-168, 67],
+  [-191, 49], [-191, 54.5], [-174, 60], [-173, 63.6], [-170.8, 64.85],
+  [-168.99, 65.8], [-168, 67],
   [-169, 72], [-145, 76], [-100, 84.5], [-32, 84.5], [-10, 82],
   [-16, 78], [-18, 73], [-20.5, 70], [-26, 66.5], [-29, 60],
   [-44, 57], [-49, 47], [-56, 41], [-61, 32], [-58, 20], [-59, 12],
