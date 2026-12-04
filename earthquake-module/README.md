@@ -1,5 +1,7 @@
 # SHIELD Earthquakes
 
+[Open the earthquake map on SHIELD](https://atniclimate.github.io/atni-shield/earthquakes/).
+
 A North American earthquake monitor for ATNI SHIELD. It uses the tsunami module's vendored MapLibre globe, projection, and fonts. Land elevation and hillshade come from NOAA ETOPO 2022. Select an epicenter to zoom to it and open its Detail panel. The event list provides the same action by keyboard.
 
 ## Run locally
@@ -32,6 +34,7 @@ npm run test:browser
 ```
 
 Set `SHIELD_LIVE_VERIFY=1` for the optional browser check against the current USGS catalog and event detail service.
+Set `SHIELD_PAGES_URL` to the published SHIELD homepage to run that check through its module links.
 
 ## Refresh the reference assets
 

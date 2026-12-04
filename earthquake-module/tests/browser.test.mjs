@@ -132,18 +132,29 @@ test('globe renders terrain and selectable events, handles search, expiry, refre
 
 if (process.env.SHIELD_LIVE_VERIFY === '1') {
   test('live USGS catalog and selected event detail work in the normal browser entry point', async t => {
-    const url = await serve(t), browser = await startBrowser(t);
+    const homepage = process.env.SHIELD_PAGES_URL;
+    const url = homepage || await serve(t), browser = await startBrowser(t);
     const page = await browser.newPage({viewport:{width:1440,height:960}});
     page.setDefaultTimeout(20_000);
-    const liveFeed = page.waitForResponse(r => r.url() === FEED && r.ok());
-    await page.goto(url);
+    if (homepage) {
+      await page.goto(homepage);
+      const tsunami = page.getByRole('link', {name:'Open the tsunami map'});
+      assert.ok((await page.request.get(await tsunami.evaluate(a => a.href))).ok());
+    }
+    const navigate = () => homepage ? page.getByRole('link', {name:'Open the earthquake map'}).click() : page.goto(url);
+    const [feedResponse] = await Promise.all([
+      page.waitForResponse(r => r.url() === FEED && r.ok(), {timeout:35_000}),
+      page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/maplibre-gl-worker.mjs') && r.ok()),
+      page.waitForResponse(r => new URL(r.url()).pathname.includes('/assets/terrain/') && r.ok()),
+      navigate()
+    ]);
     await page.locator('.event-row').first().waitFor({timeout:35_000});
     await page.locator('.event-row').first().click();
     await page.waitForFunction(() => !document.querySelector('#detail-body').innerText.includes('Checking USGS'));
     assert.doesNotMatch(await page.locator('#detail-body').innerText(),/lookup unavailable/);
     console.log('Live browser:', await page.locator('#total').innerText(), 'events.',
       await page.locator('#feed-note').innerText(), await page.locator('#detail-title').innerText());
-    const json = await (await liveFeed).json();
+    const json = await feedResponse.json();
     // A catalog window can legitimately contain neither product type.
     const {readFeed} = await import('../catalog.mjs');
     const inWindow = new Set(readFeed(json,Date.now()).events.map(e => e.id));

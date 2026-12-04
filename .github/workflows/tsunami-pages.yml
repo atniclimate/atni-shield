@@ -1,6 +1,6 @@
 name: Tsunami page
 
-# Rebuilds and publishes the public tsunami map on GitHub Pages.
+# Publishes the project homepage and both hazard maps in one Pages artifact.
 #
 # Started by the Cloudflare watcher (tsunami-module/ops/cloudflare/tsunami-watch.js)
 # when an official feed changes, and at least every 10 minutes. The schedule
@@ -27,6 +27,13 @@ on:
   push:
     branches: [main]
     paths:
+      - "index.html"
+      - "LICENSE.md"
+      - "earthquake-module/index.html"
+      - "earthquake-module/style.css"
+      - "earthquake-module/*.mjs"
+      - "earthquake-module/assets/**"
+      - "earthquake-module/scripts/package_pages.py"
       - "tsunami-module/src/**"
       - "tsunami-module/web/**"
       - "tsunami-module/pyproject.toml"
@@ -96,14 +103,6 @@ jobs:
       - name: Source
         uses: actions/checkout@v6
 
-      - name: Project page (root index.html lives on the gh-pages branch)
-        uses: actions/checkout@v6
-        with:
-          ref: gh-pages
-          path: _ghp
-          sparse-checkout: index.html
-          sparse-checkout-cone-mode: false
-
       - name: Python
         uses: actions/setup-python@v5
         with:
@@ -145,8 +144,9 @@ jobs:
           TSUNAMI_EVENT_ID: ${{ vars.TSUNAMI_EVENT_ID }}
           MPLBACKEND: Agg
         run: |
-          python -m tsunami.pipeline.publish --out _site --project-page _ghp/index.html \
+          python -m tsunami.pipeline.publish --out _site --project-page index.html \
             --event-id "$TSUNAMI_EVENT_ID" --cadence-minutes 10 --previous-data "$PUBLISHED_DATA"
+          python earthquake-module/scripts/package_pages.py _site
 
       - name: Pages
         uses: actions/configure-pages@v5

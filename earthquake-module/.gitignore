@@ -12,6 +12,7 @@
 !/package-lock.json
 !/scripts/
 /scripts/*
+!/scripts/package_pages.py
 !/scripts/reference.mjs
 !/scripts/terrain.py
 !/tests/

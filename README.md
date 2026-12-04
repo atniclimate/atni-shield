@@ -15,7 +15,7 @@ Project page: https://atniclimate.github.io/atni-shield/
 | Module | Folder | Status |
 | --- | --- | --- |
 | Tsunami | `tsunami-module/` | In development |
-| Earthquakes | [Earthquake module](earthquake-module/README.md) | Live USGS catalog and North American seismic stations |
+| Earthquakes | [Earthquake module](earthquake-module/README.md) | [Open the North American earthquake map](https://atniclimate.github.io/atni-shield/earthquakes/) |
 
 ### Tsunami Module
 
