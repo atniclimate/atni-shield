@@ -6,15 +6,15 @@ ATNI-SHIELD is a hazards dashboard for Tribal Nations and coastal communities in
 the Affiliated Tribes of Northwest Indians (ATNI). It brings official alerts, instrument observations and public
 reference data into one place so that emergency managers can see what is happening and plan a response.
 
-SHIELD is built in modules, one hazard at a time. The first is the Tsunami Module.
+The public site has two specialist viewers. The tsunami viewer tracks warning-center bulletins and water-level observations. The earthquake viewer maps USGS events and supports historical replay.
 
-Project page: https://atniclimate.github.io/atni-shield/
+[Open the SHIELD project page](https://atniclimate.github.io/atni-shield/)
 
 ## Modules
 
 | Module | Folder | Status |
 | --- | --- | --- |
-| Tsunami | `tsunami-module/` | In development |
+| Tsunami | [Tsunami module](tsunami-module/README.md) | [Open the tsunami alert and tracking view](https://atniclimate.github.io/atni-shield/tsunami/) |
 | Earthquakes | [Earthquake module](earthquake-module/README.md) | [Open the North American earthquake map](https://atniclimate.github.io/atni-shield/earthquakes/) |
 
 ### Tsunami Module
